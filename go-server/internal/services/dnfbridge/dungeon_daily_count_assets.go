@@ -83,7 +83,7 @@ func (s *Service) currentDailyCountEntryAssets(session *gameSession, dungeon wor
 	}
 	account := dnfrepo.AccountRecord{}
 	if repos, ok := s.repositoryGroup(); ok && repos.Account != nil {
-		loaded, _, err := repos.Account.Load(context.Background(), s.accountIDForSession(session))
+		loaded, _, err := loadReadOnlyAccountMetadata(context.Background(), repos.Account, s.accountIDForSession(session), premium.MetadataKey(premium.TypeBlackDiamond))
 		if err != nil {
 			return currentDailyCountEntryAssets{}, err
 		}

@@ -188,7 +188,7 @@ func (s *Service) prepareQuestMaterialDeath(p *gameSession, rt *runtimeDungeonSt
 			helper := false
 			growth := int64(0)
 			if len(candidates) > 0 && repos.Account != nil {
-				a, found, e := repos.Account.Load(ctx, accounts[id])
+				a, found, e := loadReadOnlyAccountMetadata(ctx, repos.Account, accounts[id], premium.MetadataKey(premium.DevilSlotType(premium.DevilSlotQuestHelper)))
 				if e != nil {
 					return nil, e
 				}

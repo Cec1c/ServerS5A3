@@ -59,9 +59,10 @@ func loadStringMap(
 	}
 	defer rows.Close()
 	var values map[string]string
+	var key, value string
+	dest := []any{&key, &value}
 	for rows.Next() {
-		var key, value string
-		if err := rows.Scan(&key, &value); err != nil {
+		if err := rows.Scan(dest...); err != nil {
 			return nil, err
 		}
 		if values == nil {

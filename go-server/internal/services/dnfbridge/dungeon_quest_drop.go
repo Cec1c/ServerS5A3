@@ -127,7 +127,7 @@ func (s *Service) grantCurrentDungeonQuestEnemyDropsWithContext(parent context.C
 	questHelperActive := false
 	growthQuestDropPercent := int64(0)
 	if repositories.Account != nil {
-		account, accountFound, accountErr := repositories.Account.Load(ctx, s.accountIDForSession(session))
+		account, accountFound, accountErr := loadReadOnlyAccountMetadata(ctx, repositories.Account, s.accountIDForSession(session), premium.MetadataKey(premium.DevilSlotType(premium.DevilSlotQuestHelper)))
 		questHelperActive = accountErr == nil && accountFound &&
 			premium.Active(account, premium.DevilSlotType(premium.DevilSlotQuestHelper), time.Now().UTC())
 	}
