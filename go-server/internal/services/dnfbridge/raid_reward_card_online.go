@@ -133,11 +133,53 @@ func currentAntonResultDelivered(session *gameSession, state runtimeRaidState) b
 	if session == nil || state.Battle == nil {
 		return false
 	}
+	return currentAntonResultDeliveredTarget(session, currentRaidMoviePromptTarget{instanceID: state.Battle.InstanceID, phase: state.Battle.Phase})
+}
+
+func currentAntonResultDeliveredTarget(session *gameSession, target currentRaidMoviePromptTarget) bool {
+	if session == nil {
+		return false
+	}
 	o := &session.raidProjection
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	identity := currentRaidProjectionIdentity{InstanceID: state.Battle.InstanceID, Phase: state.Battle.Phase, CharID: session.selectedCharacterID, Generation: session.characterGeneration}
+	identity := currentRaidProjectionIdentity{InstanceID: target.instanceID, Phase: target.phase, CharID: session.selectedCharacterID, Generation: session.characterGeneration}
 	return !o.failed && o.resultSent && o.resultIdentity == identity
+}
+
+// currentAntonMoviePromptTarget keeps the result/ownership gate used by the
+// reward-card owner while reading the live projection in place. The 659/0 path
+// does not need a mutable raid snapshot, so it must not clone the whole raid.
+func (s *Service) currentAntonMoviePromptTarget(session *gameSession) (currentRaidMoviePromptTarget, error) {
+	if !s.currentRaidAuthenticated(session) {
+		return currentRaidMoviePromptTarget{}, raid.ErrRewardOwnership
+	}
+	s.raidMu.Lock()
+	live, err := s.currentRaidLiveProjectionLocked(session, currentRaidProjectionExpectation{})
+	if err != nil {
+		s.raidMu.Unlock()
+		return currentRaidMoviePromptTarget{}, raid.ErrRewardOwnership
+	}
+	b := live.Battle
+	committed := (!b.Single && b.Phase == 0) || s.currentAntonFinalWeeklyCommittedLocked(*live)
+	target := currentRaidMoviePromptTarget{
+		raidKey:    live.RaidKey,
+		instanceID: b.InstanceID,
+		phase:      b.Phase,
+	}
+	if !committed {
+		s.raidMu.Unlock()
+		return currentRaidMoviePromptTarget{}, raid.ErrRewardOwnership
+	}
+	result, resultErr := prepareCurrentAntonResultProjection(*live, 0)
+	s.raidMu.Unlock()
+	if !currentAntonResultDeliveredTarget(session, target) {
+		return currentRaidMoviePromptTarget{}, raid.ErrRewardOwnership
+	}
+	if resultErr != nil || result.Failed {
+		return currentRaidMoviePromptTarget{}, raid.ErrRewardIneligible
+	}
+	return target, nil
 }
 
 func (s *Service) currentAntonRewardState(session *gameSession) (runtimeRaidState, error) {
@@ -179,12 +221,16 @@ func (s *Service) handleCurrentAntonMovieCompletion(session *gameSession, op uin
 	if handled, err := s.handleCurrentRaidFailureMovieCompletion(session, op, req.Completed); handled {
 		return err
 	}
+	if !req.Completed {
+		target, err := s.currentAntonMoviePromptTarget(session)
+		if err != nil {
+			return s.sendRaidCommandFailure(session, op)
+		}
+		return s.sendCurrentRaidMovieSkipPrompt(session, target, op)
+	}
 	state, err := s.currentAntonRewardState(session)
 	if err != nil {
 		return s.sendRaidCommandFailure(session, op)
-	}
-	if !req.Completed {
-		return s.sendCurrentRaidMovieSkipPrompt(session, state, op)
 	}
 	s.raidMu.Lock()
 	live := s.runtimeRaidByMemberLocked(session.selectedCharacterID)
