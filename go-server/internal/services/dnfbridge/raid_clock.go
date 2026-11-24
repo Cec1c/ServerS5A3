@@ -143,17 +143,28 @@ func (s *Service) advanceCurrentRaidClocks(now time.Time) ([]runtimeRaidState, [
 			continue
 		}
 		if b.FiendWar != nil {
-			next := b.FiendWar.Clone()
+			previous := b.FiendWar
+			changed := false
+			if previous.TickDue(now) {
+				next := previous.Clone()
 			if err := next.Tick(now); err != nil {
 				errors = append(errors, err)
 				continue
 			}
-			changed := !b.FiendWar.SameProjection(next)
 			b.FiendWar = next
-			if changed {
-				syncCurrentFiendWarDungeons(b)
+				changed = !previous.SameProjection(next)
+			}
+			// Moves, retreats and confirmed returns can change the board
+			// between ticks. Publish their existing revision once even when
+			// the timer reducer itself had nothing to do.
+			if changed || b.FiendWar.Failed {
 				b.ProgressVersion++
-				if next.Failed {
+			} else if b.fiendWarClockVersion == b.ProgressVersion {
+				continue
+			}
+			b.fiendWarClockVersion = b.ProgressVersion
+			syncCurrentFiendWarDungeons(b)
+			if b.FiendWar.Failed {
 					b.FiendWarEndedAt = now
 					b.TimedOut = true
 					if err := s.freezeCurrentRaidFailureRefundLocked(*state, now); err != nil {
@@ -161,7 +172,6 @@ func (s *Service) advanceCurrentRaidClocks(now time.Time) ([]runtimeRaidState, [
 					}
 				}
 				states = append(states, cloneRuntimeRaidState(*state))
-			}
 			continue
 		}
 		if b.Single || b.Anton == nil {

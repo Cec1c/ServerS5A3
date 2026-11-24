@@ -1,11 +1,11 @@
 package dnfbridge
 
 import (
-	"context"
 	"fmt"
-	"longheng.io/server/internal/modules/dnf/worldmap"
 	"strings"
 	"time"
+
+	"longheng.io/server/internal/modules/dnf/worldmap"
 )
 
 // Called with raidMu. The exact run owns cleanup; an old runtime cannot free
@@ -140,20 +140,31 @@ func (s *Service) queueCurrentFiendWarMaintenance() {
 		}
 	}
 	s.raidMu.Unlock()
-	var peers []*gameSession
 	for _, id := range ids {
-		if p, ok := s.onlineGameSession(id); ok {
-			peers = append(peers, p)
+		identity, ok := s.onlineGameSessionCharacterSnapshot(id)
+		if !ok {
+			continue
 		}
-	}
-	for _, p := range peers {
-		go func(p *gameSession) {
-			ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
-			defer cancel()
-			if err := s.callGameSession(ctx, p, "超时空战场维护", func() error { return s.maintainCurrentFiendWarSession(p) }); err != nil {
-				s.logGameEvent(p, "超时空维护等待重试", "error", err)
+		peer := identity.session
+		pending := &peer.raidRefresh.fiendWarMaintenancePending
+		if !pending.CompareAndSwap(false, true) {
+			continue
+		}
+		release := func() { pending.Store(false) }
+		run := func() error {
+			defer release()
+			if !s.boundGameSessionCharacterCurrent(identity) {
+				return nil
 			}
-		}(p)
+			if err := s.maintainCurrentFiendWarSession(peer); err != nil {
+				s.logGameEvent(peer, "超时空维护等待重试", "error", err)
+			}
+			return nil
+		}
+		if err := s.tryPostGameSessionCharacterEventWithDiscard(peer, "超时空战场维护", identity.character, identity.generation, run, release); err != nil {
+			release()
+			s.logGameEvent(peer, "超时空维护投递失败", "source", "raid-clock", "error", err)
+		}
 	}
 }
 func (s *Service) maintainCurrentFiendWarSession(p *gameSession) error {
@@ -184,15 +195,16 @@ func (s *Service) maintainCurrentFiendWarSession(p *gameSession) error {
 		retreat = b.FiendWarRetreatRuns[e.RunID]
 		exit = b.PhaseCompleted || b.TimedOut || !owned || ok && !b.FiendWar.Areas[a.Index].Deadline.After(time.Now()) || cleared || retreat
 	}
-	var snapshot runtimeRaidState
-	if state != nil {
-		snapshot = cloneRuntimeRaidState(*state)
-	}
-	s.raidMu.Unlock()
-	p.dungeon.mu.Unlock()
+	// The common in-progress tick must not copy the aggregate. Resolve every
+	// no-op gate first, then snapshot only for an actual exit path.
 	if !exit || pending && (!retreat || op24Sent) {
+		s.raidMu.Unlock()
+		p.dungeon.mu.Unlock()
 		return nil
 	}
+	snapshot := cloneRuntimeRaidState(*state)
+	s.raidMu.Unlock()
+	p.dungeon.mu.Unlock()
 	if snapshot.Battle != nil && (snapshot.Battle.PhaseCompleted || snapshot.Battle.TimedOut) {
 		if err := s.sendCurrentRaidProgressProjection(p, snapshot, false, false); err != nil {
 			return err
