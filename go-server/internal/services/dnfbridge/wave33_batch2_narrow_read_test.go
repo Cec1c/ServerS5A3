@@ -70,3 +70,30 @@ func TestWave33Batch2OwnedFallbackKeepsActualIdentity(t *testing.T) {
 		t.Fatal(record, found, err)
 	}
 }
+
+func TestWave33Batch2MemoAccountOwnerPassthrough(t *testing.T) {
+	inner := &wave33bAccount{}
+	memo := &repositoryMemo{}
+	store := memoAccountRepository{memo: memo, inner: inner}
+	got, found, err := store.LoadAccountMetadataOwner(context.Background(), "requested", "k")
+	if err != nil || !found || got.AccountID != "actual-owner" || got.Metadata["k"] != "v" || !reflect.DeepEqual(inner.keys, []string{"k"}) {
+		t.Fatal(got, found, err, inner.keys)
+	}
+	inner.keys = nil
+	memo.account = map[string]memoAccountEntry{
+		"requested": {record: r.AccountRecord{AccountID: "cached-owner", Metadata: map[string]string{"k": "cached", "extra": "skip"}}, found: true},
+	}
+	got, found, err = store.LoadAccountMetadataOwner(context.Background(), "requested", "k")
+	if err != nil || !found || got.AccountID != "cached-owner" || len(got.Metadata) != 1 || got.Metadata["k"] != "cached" || len(inner.keys) != 0 {
+		t.Fatal(got, found, err, inner.keys)
+	}
+	got.Metadata["k"] = "mutated"
+	if memo.account["requested"].record.Metadata["k"] != "cached" {
+		t.Fatal("memo metadata aliased")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, _, err := store.LoadAccountMetadataOwner(ctx, "requested", "k"); err != context.Canceled {
+		t.Fatal(err)
+	}
+}
