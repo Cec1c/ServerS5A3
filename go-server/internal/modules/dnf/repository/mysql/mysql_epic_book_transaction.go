@@ -80,6 +80,7 @@ func (u *mysqlAccountCharacterAssetUnitOfWork) WithinEpicBookAssets(ctx context.
 	router.writeDBs = append([]string(nil), u.router.writeDBs...)
 	router.lockReads = true
 	group := newMySQLGroupFromRouter(router, false)
+	enableInventoryDeltaTracking(group)
 	// Match AddAccountEpicPieceBalance's account-before-metadata lock order.
 	account, found, err := group.Account.Load(ctx, accountID)
 	if err != nil {

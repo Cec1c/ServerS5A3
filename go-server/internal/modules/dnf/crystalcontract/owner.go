@@ -148,11 +148,18 @@ func (o *Owner) State(
 	if !valid {
 		return State{Active: true, Selection: SelectionNone}, nil
 	}
-	accountInventory, found, err := o.repositories.AccountInventory.Load(ctx, accountID)
+	slot, validSlot := o.catalog.AccountSlot(selection)
+	var keys []string
+	if validSlot {
+		keys = []string{dnfrepo.AccountSharedInventorySlotKey(slot)}
+	}
+	// Keep the historical Load/error behavior even for a catalog without a slot.
+	accountInventory, found, err := dnfrepo.LoadAccountInventorySlotKeys(ctx, o.repositories.AccountInventory, accountID, keys)
 	if err != nil {
 		return State{}, err
 	}
-	if !found || !accountInventoryHasSelectedCube(accountInventory, o.catalog, selection, itemID) {
+	stack := accountInventory.Slots[dnfrepo.AccountSharedInventorySlotKey(slot)]
+	if !found || !validSlot || stack.ItemID != itemID || stack.Count <= 0 {
 		return State{Active: true, Selection: SelectionNone}, nil
 	}
 	return State{Active: true, Selection: selection, CubeItemID: itemID}, nil

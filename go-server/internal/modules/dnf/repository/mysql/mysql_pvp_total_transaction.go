@@ -32,6 +32,7 @@ func (u *mysqlRentalAssetUnitOfWork) WithinPVPTotal(ctx context.Context, account
 	router.writeDBs = append([]string(nil), u.router.writeDBs...)
 	router.lockReads = true
 	group := newMySQLGroupFromRouter(router, false)
+	group.Account.(*mysqlAccountStore).trackMetadataChanges = true
 	accounts := &rentalScopedAccountRepository{accountID: accountID, base: group.Account}
 	allowed := map[string]struct{}{}
 	for _, id := range ids {
@@ -40,9 +41,9 @@ func (u *mysqlRentalAssetUnitOfWork) WithinPVPTotal(ctx context.Context, account
 	characters := &characterTradeScopedCharacterRepository{allowed: allowed, base: group.Character}
 	// Lock account first and characters in sorted order, including callers that
 	// need to project in the user-selected order later.
-	if _, _, err = accounts.Load(ctx, accountID); err == nil {
+	if _, err = router.lockAccountRow(ctx, accountID); err == nil {
 		for _, id := range ids {
-			if _, _, err = characters.Load(ctx, id); err != nil {
+			if _, _, err = repository.LoadCharacterIdentity(ctx, characters, id); err != nil {
 				break
 			}
 		}

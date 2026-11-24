@@ -34,6 +34,13 @@ func (u *mysqlCharacterTradeUnitOfWork) WithinCharacterWarehouseTrade(ctx contex
 	router.writeDBs = append([]string(nil), u.router.writeDBs...)
 	router.lockReads = true
 	group := newMySQLGroupFromRouter(router, false)
+	if len(c) == 1 {
+		group.Character.(*mysqlCharStore).trackStatChanges = true
+		group.Inventory.(*mysqlBagStore).trackSlotChanges = true
+	}
+	if len(a) == 1 {
+		group.AccountInventory.(*mysqlAccountInventoryStore).trackSlotChanges = true
+	}
 	// A first-time recipient has no warehouse parent row. Materialize and lock
 	// each parent before loading balances so correctness does not depend on gap
 	// locks or the database's transaction isolation setting.

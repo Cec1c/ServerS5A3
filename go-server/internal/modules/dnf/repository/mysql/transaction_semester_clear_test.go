@@ -111,14 +111,31 @@ func (c semesterSQLConn) QueryContext(_ context.Context, q string, args []driver
 	}
 	fields := strings.Split(strings.Split(strings.TrimPrefix(q, "SELECT "), " FROM ")[0], ",")
 	rows := &pairSQLRows{columns: fields}
-	if strings.HasPrefix(q, "SELECT character_id, account_id,") {
+	if strings.HasPrefix(q, "SELECT character_id, account_id FROM ") {
+		id := fmt.Sprint(args[0].Value)
+		owner := "a" + id
+		if c.s.scenario == "foreign-physical-owner" && id == "4" {
+			owner = "wrong"
+		}
+		if c.s.scenario == "wrong-physical-record" && id == "4" {
+			id = "5"
+		}
+		rows.rows = [][]driver.Value{{id, owner}}
+	} else if strings.HasPrefix(q, "SELECT character_id, account_id,") || strings.HasPrefix(q, "SELECT c.character_id, c.account_id,") {
 		id := fmt.Sprint(args[0].Value)
 		vals := make([]driver.Value, len(fields))
-		for i := range vals {
-			vals[i] = int64(0)
+		for i, rawField := range fields {
+			f := strings.TrimSpace(rawField)
+			if strings.HasPrefix(f, "l.") || strings.HasPrefix(f, "r.") || f == "c.created_at" || f == "c.updated_at" {
+				vals[i] = nil
+			} else {
+				vals[i] = int64(0)
+			}
 		}
 		vals[0], vals[1], vals[2], vals[3], vals[4], vals[5] = id, "a"+id, int64(0), "name", int64(0), int64(17)
-		vals[len(vals)-1], vals[len(vals)-2] = nil, nil
+		if strings.HasPrefix(q, "SELECT character_id, account_id,") {
+			vals[len(vals)-1], vals[len(vals)-2] = nil, nil
+		}
 		if c.s.scenario == "foreign-physical-owner" && id == "4" {
 			vals[1] = "wrong"
 		}

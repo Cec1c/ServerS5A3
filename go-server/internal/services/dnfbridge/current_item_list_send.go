@@ -150,7 +150,7 @@ func (s *Service) sendSelectedIncrementalItemSlotRefreshes(
 	ctx, cancel := context.WithTimeout(context.Background(), currentRepositorySnapshotTimeout)
 	defer cancel()
 	characterID := strconv.Itoa(int(session.selectedCharacterID))
-	var slotKeys, warehouseKeys []string
+	var slotKeys, warehouseKeys, accountKeys []string
 	for _, refresh := range refreshes {
 		if !dnfrepo.IsAccountSharedInventorySlot(refresh.ListType, refresh.SlotIndex) {
 			key := fmt.Sprintf("%d:%d", refresh.ListType, refresh.SlotIndex)
@@ -158,6 +158,8 @@ func (s *Service) sendSelectedIncrementalItemSlotRefreshes(
 			if refresh.ListType == 2 {
 				warehouseKeys = append(warehouseKeys, key)
 			}
+		} else {
+			accountKeys = append(accountKeys, fmt.Sprintf("%d:%d", refresh.ListType, refresh.SlotIndex))
 		}
 	}
 	inventory, found, err := dnfrepo.LoadInventorySlotKeys(ctx, repos.Inventory, characterID, slotKeys, warehouseKeys)
@@ -167,7 +169,7 @@ func (s *Service) sendSelectedIncrementalItemSlotRefreshes(
 	if !found {
 		return fmt.Errorf("aligned item-slot refresh inventory %s not found", characterID)
 	}
-	var account dnfrepo.AccountInventoryRecord
+	var account dnfrepo.AccountInventorySlotKeys
 	accountLoaded := false
 	loadAccount := func() error {
 		if accountLoaded {
@@ -180,7 +182,7 @@ func (s *Service) sendSelectedIncrementalItemSlotRefreshes(
 		if accountID == "" {
 			return fmt.Errorf("aligned item-slot refresh requires account id for shared slot")
 		}
-		loaded, _, err := repos.AccountInventory.Load(ctx, accountID)
+		loaded, _, err := dnfrepo.LoadAccountInventorySlotKeys(ctx, repos.AccountInventory, accountID, accountKeys)
 		if err != nil {
 			return fmt.Errorf("aligned item-slot refresh load account %s: %w", accountID, err)
 		}

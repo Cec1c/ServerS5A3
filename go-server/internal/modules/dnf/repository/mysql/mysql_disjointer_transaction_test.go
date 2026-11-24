@@ -84,6 +84,17 @@ func (c *disjointerSQLConn) QueryContext(ctx context.Context, query string, args
 
 	columns := disjointerSQLColumns(query)
 	switch {
+	case strings.HasPrefix(query, "SELECT account_id FROM "):
+		return &disjointerSQLRows{columns: columns, values: [][]driver.Value{{"a"}}}, nil
+	case strings.HasPrefix(query, "SELECT character_id, account_id FROM "):
+		id := disjointerSQLStringArg(args, 0)
+		owner := c.state.charAccounts[id]
+		rows := &disjointerSQLRows{columns: columns}
+		if owner != "" {
+			rows.values = [][]driver.Value{{id, owner}}
+		}
+		return rows, nil
+
 	case strings.HasPrefix(query, "SELECT account_id, state, honor_exp, represent_account_name, created_at, updated_at FROM "):
 		values := make([]driver.Value, len(columns))
 		copy(values, []driver.Value{"a", "active", int64(0), "account", nil, nil})
@@ -200,7 +211,7 @@ func assertDisjointerOnePhysicalTransaction(t *testing.T, state *disjointerSQLSt
 func disjointerCharacterLockIDs(state *disjointerSQLState) []string {
 	ids := make([]string, 0, 2)
 	for _, call := range state.calls {
-		if strings.HasPrefix(call.query, "SELECT character_id, account_id, ") {
+		if strings.HasPrefix(call.query, "SELECT character_id, account_id FROM ") {
 			ids = append(ids, disjointerSQLStringArg(call.args, 0))
 		}
 	}
@@ -239,10 +250,10 @@ func TestMySQLDisjointerAssetsLocksAccountBeforeSortedCharactersInOneTransaction
 	accountIndex := -1
 	firstCharacterIndex := -1
 	for index, call := range state.calls {
-		if accountIndex < 0 && strings.HasPrefix(call.query, "SELECT account_id, state, honor_exp,") {
+		if accountIndex < 0 && strings.HasPrefix(call.query, "SELECT account_id FROM ") {
 			accountIndex = index
 		}
-		if firstCharacterIndex < 0 && strings.HasPrefix(call.query, "SELECT character_id, account_id, ") {
+		if firstCharacterIndex < 0 && strings.HasPrefix(call.query, "SELECT character_id, account_id FROM ") {
 			firstCharacterIndex = index
 		}
 	}

@@ -461,7 +461,7 @@ func (s *Service) currentAuctionSourceSlots(
 	if accountID == "" {
 		return nil, dnfauction.ErrUnavailable
 	}
-	account, found, err := repositories.AccountInventory.Load(ctx, accountID)
+	account, found, err := dnfrepo.LoadAccountInventorySlotKeys(ctx, repositories.AccountInventory, accountID, []string{inventorySlotKey(request.ListType, request.Slot)})
 	if err != nil {
 		return nil, err
 	}

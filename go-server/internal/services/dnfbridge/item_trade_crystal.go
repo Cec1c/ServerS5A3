@@ -53,7 +53,7 @@ func (s *Service) loadOnlineItemTradeOfferStack(ctx context.Context, repositorie
 	if err != nil || !found || strings.TrimSpace(character.AccountID) != accountID {
 		return repo.ItemStack{}, false, err
 	}
-	account, found, err := repositories.AccountInventory.Load(ctx, accountID)
+	account, found, err := repo.LoadAccountInventorySlotKeys(ctx, repositories.AccountInventory, accountID, []string{key})
 	if err != nil || !found || account.AccountID != accountID {
 		return repo.ItemStack{}, false, err
 	}

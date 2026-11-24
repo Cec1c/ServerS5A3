@@ -130,7 +130,7 @@ func TestMySQLAccountTradeMailboxLocksAccountBeforeParticipantsAndRollsBack(t *t
 			if len(state.queries) == 0 {
 				t.Fatal("transaction issued no locked read")
 			}
-			if first := state.queries[0]; !strings.HasPrefix(first, "SELECT account_id,") || !strings.HasSuffix(first, " FOR UPDATE") {
+			if first := state.queries[0]; !strings.HasPrefix(first, "SELECT account_id FROM ") || !strings.HasSuffix(first, " FOR UPDATE") {
 				t.Fatalf("first locked read is not the account: %s", first)
 			}
 			characterIndex := -1

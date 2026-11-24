@@ -825,7 +825,7 @@ func (s *Service) refreshReplayedPickupSlot(session *gameSession, drop *runtimeD
 		if account == "" || repos.AccountInventory == nil {
 			return errDungeonPickupInventoryMissing
 		}
-		record, found, err := repos.AccountInventory.Load(ctx, account)
+		record, found, err := dnfrepo.LoadAccountInventorySlotKeys(ctx, repos.AccountInventory, account, []string{key})
 		if err != nil {
 			return err
 		}

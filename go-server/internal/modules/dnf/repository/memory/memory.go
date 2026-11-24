@@ -29,7 +29,7 @@ func NewMemoryGroup() repository.Group {
 		LevelUpChanges:       levelUpChanges,
 		Activity:             activity,
 		Account:              accounts,
-		AccountInventory:     accountInventory,
+		AccountInventory:     &memoryAccountInventoryStore{accountInventory},
 		Character:            characters,
 		Inventory:            inventory,
 		Equipment:            equipment,

@@ -416,6 +416,7 @@ func (u *mysqlCharacterTradeUnitOfWork) withinCharacterInventoryGroup(ctx contex
 	}
 	var warehouse repository.AccountInventoryRepository
 	if warehouseOwner != "" {
+		txGroup.AccountInventory.(*mysqlAccountInventoryStore).trackSlotChanges = true
 		warehouse = &characterSettlementAccountInventoryRepository{characterID: warehouseOwner, characters: characters, accounts: txGroup.AccountInventory}
 	}
 	if err := apply(characters, inventories, warehouse); err != nil {
@@ -598,6 +599,8 @@ func (u *mysqlRentalAssetUnitOfWork) WithinRentalAssets(
 	txRouter.lockReads = true
 	txGroup := newMySQLGroupFromRouter(txRouter, false)
 	enableInventoryDeltaTracking(txGroup)
+	txGroup.Account.(*mysqlAccountStore).trackMetadataChanges = true
+	txGroup.Character.(*mysqlCharStore).trackStatChanges = true
 	// 账本按账号键分库；仍然复用本次物理事务，不能沿用角色单库路由。
 	activityRouter := txRouter
 	activityRouter.readDBs = append([]string(nil), u.router.writeDBs...)
@@ -670,6 +673,9 @@ func (u *mysqlCeraShopAssetUnitOfWork) withinCeraShopSkillAssets(ctx context.Con
 	txRouter.lockReads = true
 	txGroup := newMySQLGroupFromRouter(txRouter, false)
 	enableInventoryDeltaTracking(txGroup)
+	txGroup.Account.(*mysqlAccountStore).trackMetadataChanges = true
+	txGroup.Character.(*mysqlCharStore).trackStatChanges = true
+	txGroup.Settings.(*mysqlSettingsStore).cacheLockedReads = true
 	accounts := &rentalScopedAccountRepository{accountID: accountID, base: txGroup.Account}
 	characters := &rentalScopedCharacterRepository{characterID: characterID, base: txGroup.Character}
 	inventories := &rentalScopedInventoryRepository{characterID: characterID, base: txGroup.Inventory}

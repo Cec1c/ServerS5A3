@@ -35,13 +35,19 @@ func (u *mysqlCharacterTradeUnitOfWork) WithinDisjointerAssets(ctx context.Conte
 	router.writeDBs = append([]string(nil), u.router.writeDBs...)
 	router.lockReads = true
 	group := newMySQLGroupFromRouter(router, false)
+	group.Account.(*mysqlAccountStore).trackMetadataChanges = true
 	// Same account-before-character lock order as the epic book and pickup.
-	a, found, err := group.Account.Load(ctx, accountID)
+	found, err := router.lockAccountRow(ctx, accountID)
 	if err != nil {
 		return err
 	}
-	if !found || a.AccountID != accountID {
+	if !found {
 		return repository.ErrEpicBookOwnership
+	}
+	group.AccountInventory.(*mysqlAccountInventoryStore).trackSlotChanges = true
+	if requesterID == ownerID {
+		enableInventoryDeltaTracking(group)
+		group.Character.(*mysqlCharStore).trackStatChanges = true
 	}
 	allowed := map[string]struct{}{requesterID: {}, ownerID: {}}
 	characters := &characterTradeScopedCharacterRepository{allowed: allowed, base: group.Character, activity: group.Activity}
@@ -54,7 +60,7 @@ func (u *mysqlCharacterTradeUnitOfWork) WithinDisjointerAssets(ctx context.Conte
 		return err
 	}
 	for _, id := range ids {
-		c, exists, loadErr := characters.Load(ctx, id)
+		c, exists, loadErr := repository.LoadCharacterIdentity(ctx, characters, id)
 		if loadErr != nil {
 			return loadErr
 		}
