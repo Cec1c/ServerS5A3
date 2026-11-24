@@ -168,7 +168,7 @@ func (s *Service) projectCurrentGuildChatContribution(identity boundGameSessionC
 		if income.Delivery.Slot < 0 || repos.Inventory == nil {
 			return guild.ErrContributionState
 		}
-		inventory, found, err := repos.Inventory.Load(ctx, id)
+		inventory, found, err := r.LoadInventorySlotKeys(ctx, repos.Inventory, id, []string{"0:" + strconv.Itoa(int(income.Delivery.Slot))}, nil)
 		if err != nil {
 			return err
 		}

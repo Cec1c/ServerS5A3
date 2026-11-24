@@ -240,10 +240,13 @@ func (s *Service) sendCurrentDungeonQuestDropRefresh(
 	grantedSlots []int16,
 	enemyCode int64,
 ) error {
+	return s.sendCurrentDungeonQuestDropSlotsRefresh(session, inventory.Slots, grantedSlots, enemyCode)
+}
+func (s *Service) sendCurrentDungeonQuestDropSlotsRefresh(session *gameSession, slots map[string]dnfrepo.ItemStack, grantedSlots []int16, enemyCode int64) error {
 	updates := make([]currentItemListEntry, 0, len(grantedSlots))
 	for _, slot := range grantedSlots {
 		key := currentCeraShopInventorySlotKey(dnfrepo.MainInventoryListType, slot)
-		if stack, stackFound := inventory.Slots[key]; stackFound {
+		if stack, stackFound := slots[key]; stackFound {
 			updates = append(updates, currentItemListEntryFromStack(dnfrepo.MainInventoryListType, slot, stack))
 		}
 	}

@@ -104,6 +104,10 @@ func loadItemStackCollection(
 }
 
 func loadItemStackCollectionPrefix(ctx context.Context, database SQLDB, itemTable, extraTable, ownerColumn, ownerID, collection string, withCollection bool, prefix string) (map[string]repository.ItemStack, error) {
+	return loadItemStackCollectionFilter(ctx, database, itemTable, extraTable, ownerColumn, ownerID, collection, withCollection, prefix, nil)
+}
+
+func loadItemStackCollectionFilter(ctx context.Context, database SQLDB, itemTable, extraTable, ownerColumn, ownerID, collection string, withCollection bool, prefix string, keys []string) (map[string]repository.ItemStack, error) {
 	where := quoteSQLIdentifier(ownerColumn) + " = ?"
 	args := []any{ownerID}
 	if withCollection {
@@ -113,6 +117,22 @@ func loadItemStackCollectionPrefix(ctx context.Context, database SQLDB, itemTabl
 	if prefix != "" {
 		where += " AND entry_key LIKE ? ESCAPE '!'"
 		args = append(args, strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(prefix)+"%")
+	}
+	var wanted map[string]bool
+	if keys != nil {
+		if len(keys) == 0 {
+			return nil, nil
+		}
+		wanted = make(map[string]bool, len(keys))
+		marks := make([]string, 0, len(keys))
+		for _, key := range keys {
+			if !wanted[key] {
+				wanted[key] = true
+				marks = append(marks, "?")
+				args = append(args, key)
+			}
+		}
+		where += " AND entry_key IN (" + strings.Join(marks, ",") + ")"
 	}
 	query := "SELECT entry_key, item_id, item_count, bind_flag, expire_at, raw_entry FROM " + itemTable + " WHERE " + where + " ORDER BY entry_key"
 	rows, err := database.QueryContext(ctx, query, args...)
@@ -130,6 +150,9 @@ func loadItemStackCollectionPrefix(ctx context.Context, database SQLDB, itemTabl
 		if err := rows.Scan(dest...); err != nil {
 			rows.Close()
 			return nil, err
+		}
+		if wanted != nil && !wanted[key] {
+			continue
 		}
 		stack.ExpireAt = scanTime(expireAt)
 		stack.RawEntry = append([]byte(nil), rawEntry...)

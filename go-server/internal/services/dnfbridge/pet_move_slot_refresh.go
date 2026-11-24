@@ -8,6 +8,7 @@ import (
 
 	"longheng.io/server/internal/modules/dnf/alignedcmd"
 	"longheng.io/server/internal/modules/dnf/dnfenum"
+	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 )
 
 // sendSelectedPetMoveSlotRefreshes 是宠物/神器穿戴（op19 落点 list 3 槽 26..29）
@@ -58,7 +59,11 @@ func (s *Service) sendSelectedPetMoveSlotRefreshes(
 	ctx, cancel := context.WithTimeout(context.Background(), currentRepositorySnapshotTimeout)
 	defer cancel()
 	characterID := strconv.Itoa(int(session.selectedCharacterID))
-	inventory, found, err := repositories.Inventory.Load(ctx, characterID)
+	keys := make([]string, 0, len(list7))
+	for _, slot := range list7 {
+		keys = append(keys, fmt.Sprintf("%d:%d", currentPetInventoryListType, slot))
+	}
+	inventory, found, err := dnfrepo.LoadInventorySlotKeys(ctx, repositories.Inventory, characterID, keys, nil)
 	if err != nil {
 		return fmt.Errorf("pet move slot refresh load character %s: %w", characterID, err)
 	}

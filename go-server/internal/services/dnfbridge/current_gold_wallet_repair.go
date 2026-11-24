@@ -33,18 +33,20 @@ func (s *Service) repairCurrentGoldWalletReservedSlotFromSnapshot(ctx context.Co
 	if repositories.Inventory == nil {
 		return dnfinventory.ReservedMainSlotRelocation{}, dnfinventory.ErrOwnerUnavailable
 	}
-	var record dnfrepo.InventoryRecord
+	var slots map[string]dnfrepo.ItemStack
 	if snapshot != nil {
-		record = *snapshot
+		slots = snapshot.Slots
 	} else {
 		var found bool
 		var err error
-		record, found, err = repositories.Inventory.Load(ctx, characterID)
+		var projection dnfrepo.InventorySlotKeys
+		projection, found, err = dnfrepo.LoadInventorySlotKeys(ctx, repositories.Inventory, characterID, []string{currentCeraShopInventorySlotKey(dnfrepo.MainInventoryListType, currentGoldWalletReservedSlot)}, nil)
+		slots = projection.Slots
 		if err != nil || !found {
 			return dnfinventory.ReservedMainSlotRelocation{}, err
 		}
 	}
-	stack, found := record.Slots[currentCeraShopInventorySlotKey(dnfrepo.MainInventoryListType, currentGoldWalletReservedSlot)]
+	stack, found := slots[currentCeraShopInventorySlotKey(dnfrepo.MainInventoryListType, currentGoldWalletReservedSlot)]
 	if !found || stack.ItemID == 0 {
 		return dnfinventory.ReservedMainSlotRelocation{}, nil
 	}

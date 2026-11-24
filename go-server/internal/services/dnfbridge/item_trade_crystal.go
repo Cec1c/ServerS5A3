@@ -33,7 +33,7 @@ func (s *Service) loadOnlineItemTradeOfferStack(ctx context.Context, repositorie
 	key := repo.AccountSharedInventorySlotKey(request.SourceSlotIndex)
 	characterID := strconv.Itoa(int(session.selectedCharacterID))
 	if !repo.IsAccountSharedInventorySlot(request.SourceListType, request.SourceSlotIndex) {
-		record, found, err := repositories.Inventory.Load(ctx, characterID)
+		record, found, err := repo.LoadInventorySlotKeys(ctx, repositories.Inventory, characterID, []string{strconv.Itoa(int(request.SourceListType)) + ":" + strconv.Itoa(int(request.SourceSlotIndex))}, nil)
 		if err != nil || !found {
 			return repo.ItemStack{}, false, err
 		}

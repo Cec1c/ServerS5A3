@@ -150,7 +150,17 @@ func (s *Service) sendSelectedIncrementalItemSlotRefreshes(
 	ctx, cancel := context.WithTimeout(context.Background(), currentRepositorySnapshotTimeout)
 	defer cancel()
 	characterID := strconv.Itoa(int(session.selectedCharacterID))
-	inventory, found, err := repos.Inventory.Load(ctx, characterID)
+	var slotKeys, warehouseKeys []string
+	for _, refresh := range refreshes {
+		if !dnfrepo.IsAccountSharedInventorySlot(refresh.ListType, refresh.SlotIndex) {
+			key := fmt.Sprintf("%d:%d", refresh.ListType, refresh.SlotIndex)
+			slotKeys = append(slotKeys, key)
+			if refresh.ListType == 2 {
+				warehouseKeys = append(warehouseKeys, key)
+			}
+		}
+	}
+	inventory, found, err := dnfrepo.LoadInventorySlotKeys(ctx, repos.Inventory, characterID, slotKeys, warehouseKeys)
 	if err != nil {
 		return fmt.Errorf("aligned item-slot refresh load character %s: %w", characterID, err)
 	}
