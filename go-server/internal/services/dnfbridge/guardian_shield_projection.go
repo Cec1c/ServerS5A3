@@ -145,14 +145,14 @@ func (s *Service) sendSelectedGuardianShieldTownAppearanceRefreshOnce(session *g
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
 	defer cancel()
-	record, found, err := repositories.Equipment.Load(ctx, strconv.Itoa(int(session.selectedCharacterID)))
+	record, found, err := dnfrepo.LoadEquipmentEntryKeys(ctx, repositories.Equipment, strconv.Itoa(int(session.selectedCharacterID)), strconv.Itoa(int(dnfguardianshield.ActorSlot)))
 	if err != nil {
 		return false, fmt.Errorf("load guardian shield appearance equipment: %w", err)
 	}
 	if !found {
-		record = dnfrepo.EquipmentRecord{CharacterID: strconv.Itoa(int(session.selectedCharacterID))}
+		record = dnfrepo.EquipmentEntrySubset{CharacterID: strconv.Itoa(int(session.selectedCharacterID))}
 	}
-	itemID, equipped := dnfguardianshield.MainProjectionItemID(record)
+	itemID, equipped := dnfguardianshield.MainProjectionItemID(dnfrepo.EquipmentRecord{CharacterID: record.CharacterID, Entries: record.Entries})
 	if !equipped {
 		session.initialTownGuardianShieldAppearanceSent = true
 		return false, nil

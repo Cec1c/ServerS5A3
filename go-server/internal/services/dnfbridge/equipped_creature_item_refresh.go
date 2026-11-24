@@ -28,11 +28,11 @@ func (s *Service) sendSelectedEquippedCreatureItemRefresh(session *gameSession, 
 	ctx, cancel := context.WithTimeout(context.Background(), currentRepositorySnapshotTimeout)
 	defer cancel()
 	characterID := strconv.Itoa(int(session.selectedCharacterID))
-	record, found, err := repositories.Equipment.Load(ctx, characterID)
+	record, found, err := dnfrepo.LoadEquipmentEntriesBySlots(ctx, repositories.Equipment, characterID, 26)
 	if err != nil {
 		return fmt.Errorf("load equipped creature item refresh: %w", err)
 	}
-	equipped, worn := currentEquippedCreatureEquipmentEntry(record)
+	equipped, worn := currentEquippedCreatureEquipmentEntries(record.Entries)
 	if !found || !worn {
 		s.logPacketEvent("game-upper-current-equipped-creature-item-refresh-skipped",
 			"conn_id", session.connID,

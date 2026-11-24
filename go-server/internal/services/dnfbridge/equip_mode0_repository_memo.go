@@ -449,3 +449,18 @@ func (r memoAccountRepository) LoadAccountMetadataKeys(ctx context.Context, id s
 	}
 	return dnfrepo.LoadAccountMetadataKeys(ctx, r.inner, id, keys...)
 }
+
+func (r memoEquipmentRepository) LoadEquipmentEntrySubset(ctx context.Context, id string, keys []string, slots []int) (dnfrepo.EquipmentEntrySubset, bool, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return dnfrepo.EquipmentEntrySubset{}, false, err
+		}
+	}
+	r.memo.mu.Lock()
+	entry, ok := r.memo.equipment[id]
+	r.memo.mu.Unlock()
+	if ok {
+		return dnfrepo.SelectEquipmentEntrySubset(entry.record, keys, slots), entry.found, nil
+	}
+	return dnfrepo.LoadEquipmentEntrySubset(ctx, r.inner, id, keys, slots)
+}

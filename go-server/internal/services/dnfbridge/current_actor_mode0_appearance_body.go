@@ -102,7 +102,7 @@ func (s *Service) loadCurrentSelectedActorNameTagState(
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	record, found, err := repos.Equipment.Load(ctx, strconv.FormatUint(uint64(charID), 10))
+	record, found, err := dnfrepo.LoadEquipmentEntryKeys(ctx, repos.Equipment, strconv.FormatUint(uint64(charID), 10), "30")
 	if err != nil || !found {
 		return 0, 0, false, err
 	}

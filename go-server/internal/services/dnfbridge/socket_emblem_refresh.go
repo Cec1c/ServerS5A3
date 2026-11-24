@@ -2,6 +2,7 @@ package dnfbridge
 
 import (
 	"context"
+	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 	"strconv"
 
 	"longheng.io/server/internal/modules/dnf/dnfenum"
@@ -82,7 +83,7 @@ func (s *Service) sendCurrentSocketEquipmentSlotUpdate(session *gameSession, slo
 	ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
 	defer cancel()
 	characterID := strconv.Itoa(int(session.selectedCharacterID))
-	equipment, found, err := repositories.Equipment.Load(ctx, characterID)
+	equipment, found, err := dnfrepo.LoadEquipmentEntriesBySlots(ctx, repositories.Equipment, characterID, int(slot))
 	if err != nil {
 		return err
 	}
