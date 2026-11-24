@@ -89,6 +89,17 @@ func (c *phase2SettingsCacheConn) QueryContext(_ context.Context, query string, 
 	}
 
 	switch {
+	case strings.HasPrefix(query, "SELECT s.scope, s.updated_at, v.entry_key, v.entry_value"):
+		var rows [][]driver.Value
+		if exists {
+			for k, v := range values {
+				rows = append(rows, []driver.Value{repository.GuildRegistryScope, updatedAt, k, v})
+			}
+			if len(rows) == 0 {
+				rows = append(rows, []driver.Value{repository.GuildRegistryScope, updatedAt, nil, nil})
+			}
+		}
+		return &wave2PresenceRows{cols: []string{"scope", "updated_at", "entry_key", "entry_value"}, rows: rows}, nil
 	case strings.Contains(query, "FROM `dnf_local`.`dnf_settings`"):
 		if !exists {
 			return &pairSQLRows{columns: []string{"scope", "updated_at"}}, nil
@@ -235,7 +246,7 @@ func TestPhase2NonLockingSettingsStoreNeverCachesReads(t *testing.T) {
 	}
 	valuesSelects := 0
 	for _, q := range state.queries {
-		if strings.Contains(q, "SELECT entry_key, entry_value FROM `dnf_local`.`dnf_setting_values`") {
+		if strings.HasPrefix(q, "SELECT s.scope, s.updated_at, v.entry_key, v.entry_value") {
 			valuesSelects++
 		}
 	}

@@ -169,6 +169,9 @@ func loadItemStackCollectionFilter(ctx context.Context, database SQLDB, itemTabl
 		return nil, err
 	}
 
+	if len(values) == 0 {
+		return nil, nil
+	}
 	extraWhere, extraArgs := where, args
 	extraQuery := "SELECT entry_key, extra_key, extra_value FROM " + extraTable + " WHERE " + extraWhere + " ORDER BY entry_key, extra_key"
 	extras, err := database.QueryContext(ctx, extraQuery, extraArgs...)

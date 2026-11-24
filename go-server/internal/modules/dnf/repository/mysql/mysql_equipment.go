@@ -229,6 +229,9 @@ func loadEquipmentEntries(
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
+	if !router.lockReads && len(entries) == 0 {
+		return nil, nil
+	}
 	extras, err := router.db.QueryContext(ctx, router.selectQuery("SELECT entry_key, extra_key, extra_value FROM "+extraTable+" WHERE character_id = ? ORDER BY entry_key, extra_key"), characterID)
 	if err != nil {
 		return nil, err

@@ -50,7 +50,7 @@ func TestWave32BInventoryLockedTracked(t *testing.T) {
 		store.trackSlotChanges = tracked
 		store.router.lockReads = !tracked
 		got, found, err := store.LoadInventorySlotKeys(nil, "c", []string{"0:0"}, nil)
-		if err != nil || !found || len(got.Slots) != 1 || len(db.execs) != 5 {
+		if err != nil || !found || len(got.Slots) != 1 || len(db.execs) != 4 {
 			t.Fatalf("%+v %v", got, err)
 		}
 		if tracked && (store.loadedSnapshot == nil || len(store.loadedSnapshot.Slots) != 3) {
