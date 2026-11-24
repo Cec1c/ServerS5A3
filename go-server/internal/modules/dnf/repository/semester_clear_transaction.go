@@ -139,3 +139,15 @@ func (r *semesterSettings) Save(ctx context.Context, rec SettingsRecord) error {
 	}
 	return r.base.Save(ctx, rec)
 }
+
+func (r *semesterCharacters) LoadCharacterMirrorStats(ctx context.Context, id string, keys ...string) (CharacterMirrorStats, bool, error) {
+	account, ok := r.allowed[id]
+	if !ok {
+		return CharacterMirrorStats{}, false, ErrSemesterClearTransaction
+	}
+	record, found, err := LoadCharacterMirrorStats(ctx, r.base, id, keys...)
+	if err == nil && (!found || record.CharacterID != id || record.AccountID != account) {
+		return CharacterMirrorStats{}, false, ErrSemesterClearTransaction
+	}
+	return record, found, err
+}

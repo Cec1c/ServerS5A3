@@ -404,14 +404,13 @@ func (o *Owner) Plan(ctx context.Context, cmd Command) (PlanResult, error) {
 		return PlanResult{}, ErrCharacterRequired
 	}
 	characterID := strconv.FormatUint(uint64(cmd.SelectedCharacterID), 10)
-	character, ok, err := o.characters.Load(ctx, characterID)
+	character, ok, err := dnfrepo.LoadCharacterIdentity(ctx, o.characters, characterID)
 	if err != nil {
 		return PlanResult{}, err
 	}
 	if !ok {
 		return PlanResult{}, ErrCharacterNotFound
 	}
-	character = dnfrepo.CloneCharacter(character)
 	if accountID := strings.TrimSpace(cmd.AccountID); accountID != "" && accountID != strings.TrimSpace(character.AccountID) {
 		return PlanResult{}, ErrCharacterOwner
 	}

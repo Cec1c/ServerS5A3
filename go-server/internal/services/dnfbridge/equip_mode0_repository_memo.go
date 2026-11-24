@@ -479,3 +479,20 @@ func (r memoAccountRepository) LoadAccountMetadataOwner(ctx context.Context, id 
 	}
 	return dnfrepo.LoadAccountMetadataOwner(ctx, r.inner, id, keys...)
 }
+
+func (r memoCharacterRepository) LoadCharacterMirrorStats(ctx context.Context, id string, keys ...string) (dnfrepo.CharacterMirrorStats, bool, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return dnfrepo.CharacterMirrorStats{}, false, err
+		}
+	}
+	r.memo.mu.Lock()
+	entry, ok := r.memo.character[id]
+	if ok {
+		record := dnfrepo.SelectCharacterMirrorStats(entry.record, keys...)
+		r.memo.mu.Unlock()
+		return record, entry.found, nil
+	}
+	r.memo.mu.Unlock()
+	return dnfrepo.LoadCharacterMirrorStats(ctx, r.inner, id, keys...)
+}

@@ -246,3 +246,15 @@ func (r *guildSettings) Save(ctx context.Context, record SettingsRecord) error {
 	}
 	return r.base.Save(ctx, record)
 }
+
+func (r *guildCharacters) LoadCharacterMirrorStats(ctx context.Context, id string, keys ...string) (CharacterMirrorStats, bool, error) {
+	account, ok := r.allowed[id]
+	if !ok {
+		return CharacterMirrorStats{}, false, ErrGuildTransaction
+	}
+	record, found, err := LoadCharacterMirrorStats(ctx, r.base, id, keys...)
+	if err == nil && (!found || record.CharacterID != id || record.AccountID != account) {
+		return CharacterMirrorStats{}, false, ErrGuildTransaction
+	}
+	return record, found, err
+}

@@ -129,7 +129,7 @@ func (o *Owner) State(
 	if !found {
 		return State{}, ErrAccountNotFound
 	}
-	character, found, err := o.repositories.Character.Load(ctx, characterID)
+	character, found, err := dnfrepo.LoadCharacterMirrorStats(ctx, o.repositories.Character, characterID, selectionStatKey)
 	if err != nil {
 		return State{}, err
 	}
@@ -143,7 +143,7 @@ func (o *Owner) State(
 	if !active {
 		return State{Active: false, Selection: SelectionNone}, nil
 	}
-	selection := storedSelection(character)
+	selection := storedSelectionStats(character.Stats)
 	itemID, valid := o.catalog.ItemID(selection)
 	if !valid {
 		return State{Active: true, Selection: SelectionNone}, nil
@@ -379,10 +379,14 @@ func normalizeOwnerIDs(accountID string, characterID string) (string, string, er
 }
 
 func storedSelection(character dnfrepo.CharacterRecord) int8 {
-	if character.Stats == nil {
+	return storedSelectionStats(character.Stats)
+}
+
+func storedSelectionStats(stats map[string]int64) int8 {
+	if stats == nil {
 		return SelectionNone
 	}
-	value, found := character.Stats[selectionStatKey]
+	value, found := stats[selectionStatKey]
 	if !found || value < 0 || value >= SelectionCount {
 		return SelectionNone
 	}
