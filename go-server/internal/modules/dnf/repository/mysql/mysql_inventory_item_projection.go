@@ -39,31 +39,39 @@ func (s *mysqlBagStore) LoadInventorySlotItemPrefix(ctx context.Context, charact
 	}
 	defer rows.Close()
 	var result map[string]repository.ItemStack
-	for rows.Next() {
+	{
 		var key string
 		var stack repository.ItemStack
 		var expiry sql.NullTime
 		var raw []byte
 		var extraKey, extraValue sql.NullString
-		if err := rows.Scan(&key, &stack.ItemID, &stack.Count, &stack.Bind, &expiry, &raw, &extraKey, &extraValue); err != nil {
-			return nil, err
-		}
-		stack.ExpireAt = scanTime(expiry)
-		if previous, found := result[key]; found {
-			stack.RawEntry, stack.Extra = previous.RawEntry, previous.Extra
-		} else {
-			stack.RawEntry = append([]byte(nil), raw...)
-		}
-		if extraKey.Valid && extraValue.Valid {
-			if stack.Extra == nil {
-				stack.Extra = make(map[string]string)
+		dest := []any{&key, &stack.ItemID, &stack.Count, &stack.Bind, &expiry, &raw, &extraKey, &extraValue}
+		for rows.Next() {
+			stack = repository.ItemStack{}
+			expiry = sql.NullTime{}
+			raw = nil
+			extraKey = sql.NullString{}
+			extraValue = sql.NullString{}
+			if err := rows.Scan(dest...); err != nil {
+				return nil, err
 			}
-			stack.Extra[extraKey.String] = extraValue.String
+			stack.ExpireAt = scanTime(expiry)
+			if previous, found := result[key]; found {
+				stack.RawEntry, stack.Extra = previous.RawEntry, previous.Extra
+			} else {
+				stack.RawEntry = append([]byte(nil), raw...)
+			}
+			if extraKey.Valid && extraValue.Valid {
+				if stack.Extra == nil {
+					stack.Extra = make(map[string]string)
+				}
+				stack.Extra[extraKey.String] = extraValue.String
+			}
+			if result == nil {
+				result = make(map[string]repository.ItemStack)
+			}
+			result[key] = stack
 		}
-		if result == nil {
-			result = make(map[string]repository.ItemStack)
-		}
-		result[key] = stack
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

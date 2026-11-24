@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"fmt"
 	"longheng.io/server/internal/modules/dnf/repository"
-	"reflect"
 	"strings"
 	"time"
 )
@@ -169,7 +168,7 @@ func (s *mysqlEquipmentStore) SaveEquipmentEntryDelta(
 func changedEquipmentEntryKeys(before, after map[string]repository.EquipmentEntry) []string {
 	var keys []string
 	for key, old := range before {
-		if next, found := after[key]; !found || !reflect.DeepEqual(old, next) {
+		if next, found := after[key]; !found || !equipmentEntryEqual(old, next) {
 			keys = append(keys, key)
 		}
 	}

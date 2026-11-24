@@ -48,7 +48,7 @@ func (s *mysqlPacketStore) Load(ctx context.Context, templateID string) (reposit
 		return repository.PacketTemplateRecord{}, false, err
 	}
 	record.UpdatedAt = scanTime(updatedAt)
-	return repository.ClonePacketTemplate(record), true, nil
+	return record, true, nil
 }
 
 // Save 保存完整 DNF packet 模板到 MySQL。

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"maps"
 	"math"
-	"reflect"
 	"slices"
 	"strings"
 
@@ -32,7 +31,7 @@ func (s *mysqlPetStore) SavePetGrowth(ctx context.Context, after repository.PetR
 	unchanged.ItemID, unchanged.Level, unchanged.Exp = before.ItemID, before.Level, before.Exp
 	unchanged.Satiety, unchanged.SatietyMicros = before.Satiety, before.SatietyMicros
 	unchanged.AppliedClearTokens, unchanged.AppliedClearTokenOrder = before.AppliedClearTokens, before.AppliedClearTokenOrder
-	if !reflect.DeepEqual(unchanged, before) {
+	if !petEntryEqual(unchanged, before) {
 		return errors.New("pet growth delta contains unsupported field changes")
 	}
 	parent, err := s.router.writeTable(mysqlPetTable, id)

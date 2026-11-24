@@ -838,8 +838,11 @@ func (db sqlTransactionDB) ExecContext(ctx context.Context, q string, args ...an
 	if timing != nil {
 		timing.Record(repository.TransactionWrite, time.Since(timedStart), 1)
 	}
-	db.observation.finish(1, sqlObserveExec, start, 0, err)
-	db.observation.finishFamily(sqlObserveExec, start, 0, []sqlFamilyObservation{sqlFamily(q)})
+	if db.observation != nil {
+		d := time.Since(start)
+		db.observation.finishWithDuration(1, sqlObserveExec, d, 0, err)
+		db.observation.finishFamily(sqlObserveExec, d, 0, sqlFamily(q))
+	}
 	return result, err
 }
 func (db sqlTransactionDB) QueryContext(ctx context.Context, q string, args ...any) (SQLRows, error) {

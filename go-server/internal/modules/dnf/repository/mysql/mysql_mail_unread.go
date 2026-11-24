@@ -35,27 +35,27 @@ func (s *mysqlMailboxStore) ListUnreadHeaders(ctx context.Context, characterID s
 		return nil, err
 	}
 	headers := make([]repository.MailboxUnreadHeader, 0)
-	for rows.Next() {
+	{
 		var header repository.MailboxUnreadHeader
 		var createdAt, expireAt sql.NullTime
 		var saved sql.NullString
-		if err := rows.Scan(
-			&header.MailID,
-			&header.Read,
-			&header.Deleted,
-			&createdAt,
-			&expireAt,
-			&saved,
-		); err != nil {
-			rows.Close()
-			return nil, err
+		dest := []any{&header.MailID, &header.Read, &header.Deleted, &createdAt, &expireAt, &saved}
+		for rows.Next() {
+			header = repository.MailboxUnreadHeader{}
+			createdAt = sql.NullTime{}
+			expireAt = sql.NullTime{}
+			saved = sql.NullString{}
+			if err := rows.Scan(dest...); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			header.CreatedAt = scanTime(createdAt)
+			header.ExpireAt = scanTime(expireAt)
+			if saved.Valid {
+				header.MailboxSaved = saved.String
+			}
+			headers = append(headers, header)
 		}
-		header.CreatedAt = scanTime(createdAt)
-		header.ExpireAt = scanTime(expireAt)
-		if saved.Valid {
-			header.MailboxSaved = saved.String
-		}
-		headers = append(headers, header)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()

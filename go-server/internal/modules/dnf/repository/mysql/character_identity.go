@@ -27,13 +27,17 @@ func (s *mysqlCharStore) ListCharacterIdentities(ctx context.Context, account st
 		if err != nil {
 			return nil, err
 		}
-		for rows.Next() {
+		{
 			var row repository.CharacterRecord
-			if err := rows.Scan(&row.CharacterID, &row.AccountID, &row.Slot); err != nil {
-				rows.Close()
-				return nil, err
+			dest := []any{&row.CharacterID, &row.AccountID, &row.Slot}
+			for rows.Next() {
+				row = repository.CharacterRecord{}
+				if err := rows.Scan(dest...); err != nil {
+					rows.Close()
+					return nil, err
+				}
+				out = append(out, row)
 			}
-			out = append(out, row)
 		}
 		err = rows.Err()
 		rows.Close()

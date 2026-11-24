@@ -46,7 +46,7 @@ func (s *mysqlAccountInventoryStore) Load(ctx context.Context, accountID string)
 		snapshot := repository.CloneAccountInventory(record)
 		s.loadedSnapshot = &snapshot
 	}
-	return repository.CloneAccountInventory(record), true, nil
+	return record, true, nil
 }
 
 func (s *mysqlAccountInventoryStore) Save(ctx context.Context, record repository.AccountInventoryRecord) error {

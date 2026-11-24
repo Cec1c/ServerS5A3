@@ -207,16 +207,12 @@ func replaceCharacterExtraStats(
 		len(repository.CharacterWeddingStatPrefix), repository.CharacterWeddingStatPrefix); err != nil {
 		return err
 	}
-	known := make(map[string]struct{}, len(mysqlCharacterStatColumns))
-	for _, stat := range mysqlCharacterStatColumns {
-		known[stat.key] = struct{}{}
-	}
 	var changed []string
 	for _, key := range sortedStringKeys(stats) {
 		if repository.IsCharacterWeddingStat(key) {
 			continue
 		}
-		if _, ok := known[key]; ok {
+		if isMySQLCharacterMirrorStatKey(key) {
 			continue
 		}
 		changed = append(changed, key)
@@ -406,23 +402,20 @@ func loadCharacterRoster(
 	if err != nil {
 		return err
 	}
-	for equipmentRows.Next() {
+	{
 		var row repository.CharacterRosterEquipSummary
 		var rawEntry []byte
-		if err := equipmentRows.Scan(
-			&row.Slot,
-			&row.ItemIDOrIcon,
-			&rawEntry,
-			&row.PackedFlags,
-			&row.OptionalIDOrExpire,
-			&row.AuxValue,
-			&row.AuxFlag,
-		); err != nil {
-			equipmentRows.Close()
-			return err
+		dest := []any{&row.Slot, &row.ItemIDOrIcon, &rawEntry, &row.PackedFlags, &row.OptionalIDOrExpire, &row.AuxValue, &row.AuxFlag}
+		for equipmentRows.Next() {
+			row = repository.CharacterRosterEquipSummary{}
+			rawEntry = nil
+			if err := equipmentRows.Scan(dest...); err != nil {
+				equipmentRows.Close()
+				return err
+			}
+			row.RawEntry = append([]byte(nil), rawEntry...)
+			roster.Entry.EquipSummary = append(roster.Entry.EquipSummary, row)
 		}
-		row.RawEntry = append([]byte(nil), rawEntry...)
-		roster.Entry.EquipSummary = append(roster.Entry.EquipSummary, row)
 	}
 	if err := equipmentRows.Err(); err != nil {
 		equipmentRows.Close()
@@ -440,17 +433,20 @@ func loadCharacterRoster(
 		return err
 	}
 	defer listRows.Close()
-	for listRows.Next() {
+	{
 		var listName string
 		var value int64
-		if err := listRows.Scan(&listName, &value); err != nil {
-			return err
-		}
-		switch listName {
-		case "flags":
-			roster.Entry.Flags = append(roster.Entry.Flags, value)
-		case "linked_ids":
-			roster.Entry.LinkedIDBlock = append(roster.Entry.LinkedIDBlock, value)
+		dest := []any{&listName, &value}
+		for listRows.Next() {
+			if err := listRows.Scan(dest...); err != nil {
+				return err
+			}
+			switch listName {
+			case "flags":
+				roster.Entry.Flags = append(roster.Entry.Flags, value)
+			case "linked_ids":
+				roster.Entry.LinkedIDBlock = append(roster.Entry.LinkedIDBlock, value)
+			}
 		}
 	}
 	if err := listRows.Err(); err != nil {
