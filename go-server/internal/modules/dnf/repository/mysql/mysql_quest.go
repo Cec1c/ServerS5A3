@@ -122,19 +122,13 @@ func loadQuestStatesWithActiveExtras(ctx context.Context, router mysqlRouter, st
 		return nil, err
 	}
 	var states map[int64]repository.QuestState
+	var questID int64
+	var state repository.QuestState
+	var updatedAt sql.NullTime
+	dest := []any{&questID, &state.Status, &state.TriggerType, &state.ProgressValue, &state.RewardSelectIndex, &state.Multiplier, &updatedAt}
 	for rows.Next() {
-		var questID int64
-		var state repository.QuestState
-		var updatedAt sql.NullTime
-		if err := rows.Scan(
-			&questID,
-			&state.Status,
-			&state.TriggerType,
-			&state.ProgressValue,
-			&state.RewardSelectIndex,
-			&state.Multiplier,
-			&updatedAt,
-		); err != nil {
+		state = repository.QuestState{}
+		if err := rows.Scan(dest...); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -193,10 +187,11 @@ func loadQuestExtrasInto(ctx context.Context, router mysqlRouter, extraTable, ch
 		return err
 	}
 	defer extras.Close()
+	var questID int64
+	var key, value string
+	dest := []any{&questID, &key, &value}
 	for extras.Next() {
-		var questID int64
-		var key, value string
-		if err := extras.Scan(&questID, &key, &value); err != nil {
+		if err := extras.Scan(dest...); err != nil {
 			return err
 		}
 		state, ok := states[questID]

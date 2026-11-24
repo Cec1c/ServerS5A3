@@ -119,12 +119,14 @@ func loadItemStackCollectionPrefix(ctx context.Context, database SQLDB, itemTabl
 		return nil, err
 	}
 	var values map[string]repository.ItemStack
+	var key string
+	var stack repository.ItemStack
+	var expireAt sql.NullTime
+	var rawEntry []byte
+	dest := []any{&key, &stack.ItemID, &stack.Count, &stack.Bind, &expireAt, &rawEntry}
 	for rows.Next() {
-		var key string
-		var stack repository.ItemStack
-		var expireAt sql.NullTime
-		var rawEntry []byte
-		if err := rows.Scan(&key, &stack.ItemID, &stack.Count, &stack.Bind, &expireAt, &rawEntry); err != nil {
+		stack = repository.ItemStack{}
+		if err := rows.Scan(dest...); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -150,9 +152,10 @@ func loadItemStackCollectionPrefix(ctx context.Context, database SQLDB, itemTabl
 		return nil, err
 	}
 	defer extras.Close()
+	var entryKey, extraKey, extraValue string
+	extraDest := []any{&entryKey, &extraKey, &extraValue}
 	for extras.Next() {
-		var entryKey, extraKey, extraValue string
-		if err := extras.Scan(&entryKey, &extraKey, &extraValue); err != nil {
+		if err := extras.Scan(extraDest...); err != nil {
 			return nil, err
 		}
 		stack, ok := values[entryKey]

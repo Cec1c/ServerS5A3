@@ -204,12 +204,14 @@ func loadEquipmentEntries(
 		return nil, err
 	}
 	var entries map[string]repository.EquipmentEntry
+	var key string
+	var entry repository.EquipmentEntry
+	var expireAt sql.NullTime
+	var rawEntry []byte
+	dest := []any{&key, &entry.SlotIndex, &entry.ItemID, &entry.Bind, &expireAt, &rawEntry}
 	for rows.Next() {
-		var key string
-		var entry repository.EquipmentEntry
-		var expireAt sql.NullTime
-		var rawEntry []byte
-		if err := rows.Scan(&key, &entry.SlotIndex, &entry.ItemID, &entry.Bind, &expireAt, &rawEntry); err != nil {
+		entry = repository.EquipmentEntry{}
+		if err := rows.Scan(dest...); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -232,9 +234,10 @@ func loadEquipmentEntries(
 		return nil, err
 	}
 	defer extras.Close()
+	var entryKey, extraKey, extraValue string
+	extraDest := []any{&entryKey, &extraKey, &extraValue}
 	for extras.Next() {
-		var entryKey, extraKey, extraValue string
-		if err := extras.Scan(&entryKey, &extraKey, &extraValue); err != nil {
+		if err := extras.Scan(extraDest...); err != nil {
 			return nil, err
 		}
 		entry, ok := entries[entryKey]

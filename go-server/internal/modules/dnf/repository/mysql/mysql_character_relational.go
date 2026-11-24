@@ -72,10 +72,11 @@ func loadCharacterSupplement(
 	// 旧实现让它在 mirror 之后覆盖权威列 —— 对 grow_type 而言那会把一个已转职
 	// 角色静默改回未转职，分支技能随即被判"该方向不可学"。默认跳过影子行。
 	mirrorAuthoritative := router.environment().mirrorStatsAuthoritative
+	var key string
+	var value int64
+	dest := []any{&key, &value}
 	for rows.Next() {
-		var key string
-		var value int64
-		if err := rows.Scan(&key, &value); err != nil {
+		if err := rows.Scan(dest...); err != nil {
 			rows.Close()
 			return err
 		}
