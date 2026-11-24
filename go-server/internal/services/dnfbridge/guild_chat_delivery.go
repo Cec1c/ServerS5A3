@@ -79,7 +79,7 @@ func (s *Service) deliverCurrentGuildChatNotice(ctx context.Context, peer curren
 		if !found || m.GuildID != guildID || m.AccountID != peer.account || !m.JoinedAt.Equal(peer.joinedAt) {
 			return guild.ErrNotMember
 		}
-		actor, found, err := repos.Character.Load(ctx, id)
+		actor, found, err := r.LoadCharacterIdentity(ctx, repos.Character, id)
 		if err != nil {
 			return err
 		}

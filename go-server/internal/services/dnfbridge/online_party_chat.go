@@ -3,6 +3,7 @@ package dnfbridge
 import (
 	"bytes"
 	"context"
+	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 	"strconv"
 	"time"
 
@@ -128,7 +129,7 @@ func (s *Service) queueCurrentPartyChat(peer boundGameSessionCharacter, partyID 
 			if !available || repos.Character == nil || account == "" {
 				return errInvalidGameSessionEvent
 			}
-			actor, found, err := repos.Character.Load(ctx, strconv.Itoa(int(peer.character)))
+			actor, found, err := dnfrepo.LoadCharacterIdentity(ctx, repos.Character, strconv.Itoa(int(peer.character)))
 			if err != nil || !found || actor.AccountID != account {
 				return errInvalidGameSessionEvent
 			}

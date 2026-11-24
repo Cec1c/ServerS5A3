@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 	"strconv"
 	"strings"
 )
@@ -40,7 +41,7 @@ func (s *Service) sendSelectedActorUserStateRefresh(session *gameSession, source
 	ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
 	defer cancel()
 	characterID := strconv.Itoa(int(session.selectedCharacterID))
-	character, found, err := repositories.Character.Load(ctx, characterID)
+	character, found, err := dnfrepo.LoadCharacterUserStateBits(ctx, repositories.Character, characterID)
 	if err != nil {
 		return fmt.Errorf("load selected actor user state character %s: %w", characterID, err)
 	}
@@ -53,13 +54,12 @@ func (s *Service) sendSelectedActorUserStateRefresh(session *gameSession, source
 	}
 
 	stateBits := currentActorDefaultUserStateBits
-	if character.Stats != nil {
-		if value, exists := character.Stats["user_state_bits"]; exists {
-			if value < 0 || value > 0xff {
-				return fmt.Errorf("selected actor user state bits %d are outside u8", value)
-			}
-			stateBits = byte(value)
+	if character.Exists {
+		value := character.Value
+		if value < 0 || value > 0xff {
+			return fmt.Errorf("selected actor user state bits %d are outside u8", value)
 		}
+		stateBits = byte(value)
 	}
 	actorKey := currentSceneActorObjectKey(session.selectedCharacterID)
 	body := buildCurrentActorUserStateBody(actorKey, stateBits)
