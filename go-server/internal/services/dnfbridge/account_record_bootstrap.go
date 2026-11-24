@@ -112,7 +112,7 @@ func (s *Service) ensureAccountLevelRecords(
 	if accountID == "" || repos.Account == nil || session == nil || session.loginRevoked.Load() {
 		return false
 	}
-	_, found, err := repos.Account.Load(ctx, accountID)
+	_, found, err := dnfrepo.LoadAccountMetadataKeys(ctx, repos.Account, accountID)
 	if err != nil {
 		// 读失败不等于"行不存在"（可能是数据库瞬断）：只告警，不写行，
 		// 也不把错误升级成会话错误。

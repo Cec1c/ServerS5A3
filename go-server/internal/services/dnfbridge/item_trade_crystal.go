@@ -49,7 +49,7 @@ func (s *Service) loadOnlineItemTradeOfferStack(ctx context.Context, repositorie
 	if _, ok := repositories.CharacterTrade.(repo.CharacterWarehouseTradeUnitOfWork); !ok {
 		return repo.ItemStack{}, false, nil
 	}
-	character, found, err := repositories.Character.Load(ctx, characterID)
+	character, found, err := repo.LoadCharacterIdentity(ctx, repositories.Character, characterID)
 	if err != nil || !found || strings.TrimSpace(character.AccountID) != accountID {
 		return repo.ItemStack{}, false, err
 	}

@@ -64,14 +64,14 @@ func (s *Service) currentFateState(ctx context.Context, session *gameSession) (r
 	}
 	accountID := s.accountIDForSession(session)
 	characterID := strconv.Itoa(int(session.selectedCharacterID))
-	character, found, err := g.Character.Load(ctx, characterID)
+	character, found, err := repo.LoadCharacterIdentity(ctx, g.Character, characterID)
 	if err != nil {
 		return raidcurrency.State{}, false, err
 	}
 	if !found || character.CharacterID != characterID || character.AccountID != accountID {
 		return raidcurrency.State{}, false, fmt.Errorf("raid currency owner mismatch")
 	}
-	account, found, err := g.Account.Load(ctx, accountID)
+	account, found, err := loadReadOnlyOwnedAccountMetadata(ctx, g.Account, accountID, "raid_fate_balance_v1", "raid_fate_week_v1", "raid_fate_earned_v1")
 	if err != nil {
 		return raidcurrency.State{}, false, err
 	}

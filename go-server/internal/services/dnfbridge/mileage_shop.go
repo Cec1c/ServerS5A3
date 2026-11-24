@@ -127,7 +127,7 @@ func (s *Service) sendCurrentMileageState(session *gameSession) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
 	defer cancel()
-	a, found, err := repos.Account.Load(ctx, s.accountIDForSession(session))
+	a, found, err := loadReadOnlyAccountMetadata(ctx, repos.Account, s.accountIDForSession(session), mileage.MetadataKey)
 	if err != nil {
 		return err
 	}

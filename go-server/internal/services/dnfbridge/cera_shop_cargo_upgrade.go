@@ -130,7 +130,7 @@ func resolveCurrentCeraShopCargoPurchases(ctx context.Context, repos dnfrepo.Gro
 			if repos.Account == nil {
 				return errCurrentCeraShopOwnerUnavailable
 			}
-			account, found, err := repos.Account.Load(ctx, accountID)
+			account, found, err := loadReadOnlyAccountMetadata(ctx, repos.Account, accountID, "account_cargo_level")
 			if err != nil {
 				return err
 			}

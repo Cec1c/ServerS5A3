@@ -102,7 +102,7 @@ func (s *Service) sendCurrentLevelChallengeSelectedState(session *gameSession) e
 	if c == nil || !ok || r.Account == nil || r.Character == nil {
 		return onlineevent.ErrOwnerUnavailable
 	}
-	account, found, err := r.Account.Load(ctx, s.accountIDForSession(session))
+	account, found, err := loadReadOnlyOwnedAccountMetadata(ctx, r.Account, s.accountIDForSession(session), onlineevent.LevelChallengeMetadataKey)
 	if err != nil {
 		return err
 	}
@@ -167,7 +167,7 @@ func (s *Service) sendCurrentLevelChallengeSelector(session *gameSession) error 
 	if !ok || r.Account == nil || r.Character == nil {
 		return onlineevent.ErrOwnerUnavailable
 	}
-	account, found, err := r.Account.Load(ctx, s.accountIDForSession(session))
+	account, found, err := loadReadOnlyOwnedAccountMetadata(ctx, r.Account, s.accountIDForSession(session), onlineevent.LevelChallengeMetadataKey)
 	if err != nil {
 		return err
 	}
