@@ -117,7 +117,7 @@ func (s *Service) handleCurrentExperienceItemUse(session *gameSession, body []by
 	defer cancel()
 	characterID := strconv.Itoa(int(session.selectedCharacterID))
 
-	inventory, found, err := repositories.Inventory.Load(ctx, characterID)
+	inventory, found, err := dnfrepo.LoadInventorySlotKeys(ctx, repositories.Inventory, characterID, []string{experienceItemMainSlotKey(slotIndex)}, nil)
 	if err != nil {
 		return fmt.Errorf("load increase-status inventory: %w", err)
 	}

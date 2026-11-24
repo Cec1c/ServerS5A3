@@ -293,11 +293,11 @@ func (s *Service) handleCurrentPVPFatigueUsage(session *gameSession, body []byte
 		if !exists || character.AccountID != s.accountIDForSession(session) {
 			return fmt.Errorf("决斗角色不存在")
 		}
-		quests, exists, err := repos.Quest.Load(ctx, character.CharacterID)
+		quests, exists, err := dnfrepo.LoadQuestStatesByIDs(ctx, repos.Quest, character.CharacterID, 2670, 2671, 2672, 2673, 2674, 2675, 2676, 2677, 2678)
 		if err != nil {
 			return err
 		}
-		if !exists || !dnfpvp.ArcadeTrainingCompleted(quests) {
+		if !exists || !dnfpvp.ArcadeTrainingCompleted(dnfrepo.QuestRecord{CharacterID: quests.CharacterID, States: quests.States, Progress: quests.Progress, PlanningPartial: true}) {
 			s.logGameEvent(session, "game-pvp-arcade-usage-rejected", "reason", "windbell_training_incomplete")
 			run.usageAttempted = true
 			return s.sendGameUpperRawClass(session, 1271, []byte{0}, 1)

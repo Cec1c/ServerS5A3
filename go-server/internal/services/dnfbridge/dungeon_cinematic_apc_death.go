@@ -2,6 +2,7 @@ package dnfbridge
 
 import (
 	"context"
+	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 	"sort"
 	"strconv"
 	"strings"
@@ -32,7 +33,7 @@ func (s *Service) currentDungeonCinematicAPCDestroy(ctx context.Context, session
 	if !ok || repos.Quest == nil {
 		return dungeonStoryProcDeathEvidence{}, false
 	}
-	record, found, err := repos.Quest.Load(ctx, strconv.FormatUint(uint64(session.selectedCharacterID), 10))
+	record, found, err := dnfrepo.LoadQuestStatesByIDs(ctx, repos.Quest, strconv.FormatUint(uint64(session.selectedCharacterID), 10), questID)
 	if err != nil || !found {
 		return dungeonStoryProcDeathEvidence{}, false
 	}

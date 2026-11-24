@@ -72,7 +72,8 @@ func (s *Service) sendSelectedGuardianShieldDeckInfo(session *gameSession, sourc
 	}
 
 	var questRecord dnfrepo.QuestRecord
-	questLoaded := false
+	var resolutions []alignedcmd.GuardianShieldResolution
+	var questIDs []int64
 	seen := make(map[uint32]int, dnfguardianshield.DeckSlotCount)
 	for index, itemID := range deck {
 		if itemID == 0 {
@@ -89,26 +90,33 @@ func (s *Service) sendSelectedGuardianShieldDeckInfo(session *gameSession, sourc
 		if resolution.ItemID != itemID {
 			return false, fmt.Errorf("validate guardian shield projection slot=%d item=%d resolved=%d", index, itemID, resolution.ItemID)
 		}
-		if resolution.UnlockKind == alignedcmd.GuardianShieldUnlockQuest && !questLoaded {
-			if repositories.Quest == nil {
-				return false, dnfguardianshield.ErrQuestRepositoryRequired
-			}
-			questRecord, found, err = repositories.Quest.Load(ctx, characterID)
-			if err != nil {
-				return false, fmt.Errorf("load guardian shield projection clear quests: %w", err)
-			}
-			if !found {
-				questRecord = dnfrepo.QuestRecord{CharacterID: characterID}
-			}
-			if strings.TrimSpace(questRecord.CharacterID) != characterID {
-				return false, fmt.Errorf("guardian shield projection quest owner mismatch")
-			}
-			questLoaded = true
-		}
-		if err := dnfguardianshield.ValidateUnlock(character, questRecord, resolution); err != nil {
-			return false, fmt.Errorf("validate guardian shield projection slot=%d item=%d unlock: %w", index, itemID, err)
+		resolutions = append(resolutions, resolution)
+		if resolution.UnlockKind == alignedcmd.GuardianShieldUnlockQuest {
+			questIDs = append(questIDs, resolution.ClearQuestID)
 		}
 	}
+	if len(questIDs) > 0 {
+		if repositories.Quest == nil {
+			return false, dnfguardianshield.ErrQuestRepositoryRequired
+		}
+		projection, exists, loadErr := dnfrepo.LoadQuestStatesByIDs(ctx, repositories.Quest, characterID, questIDs...)
+		if loadErr != nil {
+			return false, fmt.Errorf("load guardian shield projection clear quests: %w", loadErr)
+		}
+		questRecord = dnfrepo.QuestRecord{CharacterID: projection.CharacterID, States: projection.States, Progress: projection.Progress, PlanningPartial: true}
+		if !exists {
+			questRecord.CharacterID = characterID
+		}
+		if strings.TrimSpace(questRecord.CharacterID) != characterID {
+			return false, fmt.Errorf("guardian shield projection quest owner mismatch")
+		}
+	}
+	for _, resolution := range resolutions {
+		if err := dnfguardianshield.ValidateUnlock(character, questRecord, resolution); err != nil {
+			return false, fmt.Errorf("validate guardian shield projection item=%d unlock: %w", resolution.ItemID, err)
+		}
+	}
+
 	body := buildCurrentGuardianShieldDeckNotificationBody(deck)
 	s.logPacketEvent("game-upper-selected-guardian-shield-deck-send",
 		"conn_id", session.connID,
