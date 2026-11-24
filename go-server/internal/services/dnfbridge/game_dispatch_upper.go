@@ -48,8 +48,12 @@ func (s *Service) handleGameUpper(session *gameSession, raw []byte) (resultErr e
 	if packet.Header.MsgID == privateFestivalOpcode {
 		return s.handlePrivateFestival(session, packet.Header.Classification, packet.Body)
 	}
-	runtimeName := upperRuntimeCmdPacketName(packet.Header.MsgID, packet.Header.Classification)
-	runtimeKnown := upperRuntimeCmdPacketKnown(packet.Header.MsgID, packet.Header.Classification)
+	var runtimeName string
+	var runtimeKnown bool
+	if !s.packetLogDisabled.Load() {
+		runtimeName = upperRuntimeCmdPacketName(packet.Header.MsgID, packet.Header.Classification)
+		runtimeKnown = upperRuntimeCmdPacketKnown(packet.Header.MsgID, packet.Header.Classification)
+	}
 	wireBodyLen := len(packet.Body)
 	channelReconnectLifecycleBody := isCurrentChannelReconnectLifecycleBody(
 		packet.Header.MsgID,
@@ -68,91 +72,101 @@ func (s *Service) handleGameUpper(session *gameSession, raw []byte) (resultErr e
 		shouldSuppressKnownQuestReplayBeforeGameUpperLog(session, packet.Header.MsgID, packet.Header.Classification, packet.Body) {
 		return nil
 	}
-	s.logGamePacket(session, "RECV", "game-upper", raw,
-		"msg_id", packet.Header.MsgID,
-		"runtime_cmd_name", runtimeName,
-		"runtime_cmd_known", runtimeKnown,
-		"classification", packet.Header.Classification,
-		"header_seq", packet.Header.Seq,
-		"wire_body_len", wireBodyLen,
-		"client_body_codec_mode", clientBodyCodecMode)
+	if !s.packetLogDisabled.Load() {
+		s.logGamePacket(session, "RECV", "game-upper", raw,
+			"msg_id", packet.Header.MsgID,
+			"runtime_cmd_name", runtimeName,
+			"runtime_cmd_known", runtimeKnown,
+			"classification", packet.Header.Classification,
+			"header_seq", packet.Header.Seq,
+			"wire_body_len", wireBodyLen,
+			"client_body_codec_mode", clientBodyCodecMode)
+	}
 	if !channelReconnectLifecycleBody &&
 		clientBodyCodecMode != gameUpperClientBodyCodecPlain &&
 		packet.Header.Classification == dnfproto.DefaultChannelClassification &&
 		len(packet.Body) > 0 {
 		decodedBody, codecName, supported, decodeErr := decodeCurrentUpperClientBody(packet.Header.MsgID, packet.Body)
 		if supported && decodeErr == nil {
-			s.logPacketEvent("game-upper-client-body-decode",
-				"conn_id", session.connID,
-				"channel_id", session.channel.ID,
-				"msg_id", packet.Header.MsgID,
-				"runtime_cmd_name", runtimeName,
-				"runtime_cmd_known", runtimeKnown,
-				"classification", packet.Header.Classification,
-				"sequence", packet.Header.Seq,
-				"mode", clientBodyCodecMode,
-				"codec", codecName,
-				"wire_body_len", wireBodyLen,
-				"decoded_body_len", len(decodedBody))
+			if !s.packetLogDisabled.Load() {
+				s.logPacketEvent("game-upper-client-body-decode",
+					"conn_id", session.connID,
+					"channel_id", session.channel.ID,
+					"msg_id", packet.Header.MsgID,
+					"runtime_cmd_name", runtimeName,
+					"runtime_cmd_known", runtimeKnown,
+					"classification", packet.Header.Classification,
+					"sequence", packet.Header.Seq,
+					"mode", clientBodyCodecMode,
+					"codec", codecName,
+					"wire_body_len", wireBodyLen,
+					"decoded_body_len", len(decodedBody))
+			}
 			if clientBodyCodecMode == gameUpperClientBodyCodecNative {
 				packet.Body = decodedBody
 				clientBodyCodec = codecName
 				clientBodyDecoded = true
 			}
 		} else {
-			reason := "unsupported_codec_slot"
-			codecForLog := codecName
-			if supported && decodeErr != nil {
-				reason = decodeErr.Error()
-			}
 			allowOpaqueControl := shouldAllowOpaqueUpperClientBodyControl(packet.Header.MsgID, packet.Header.Classification, supported, decodeErr)
-			s.logPacketEvent("game-upper-client-body-decode-deferred",
-				"conn_id", session.connID,
-				"channel_id", session.channel.ID,
-				"msg_id", packet.Header.MsgID,
-				"runtime_cmd_name", runtimeName,
-				"runtime_cmd_known", runtimeKnown,
-				"classification", packet.Header.Classification,
-				"sequence", packet.Header.Seq,
-				"mode", clientBodyCodecMode,
-				"codec", codecForLog,
-				"wire_body_len", wireBodyLen,
-				"reason", reason,
-				"opaque_control_allowed", allowOpaqueControl)
+			if !s.packetLogDisabled.Load() {
+				reason := "unsupported_codec_slot"
+				codecForLog := codecName
+				if supported && decodeErr != nil {
+					reason = decodeErr.Error()
+				}
+				s.logPacketEvent("game-upper-client-body-decode-deferred",
+					"conn_id", session.connID,
+					"channel_id", session.channel.ID,
+					"msg_id", packet.Header.MsgID,
+					"runtime_cmd_name", runtimeName,
+					"runtime_cmd_known", runtimeKnown,
+					"classification", packet.Header.Classification,
+					"sequence", packet.Header.Seq,
+					"mode", clientBodyCodecMode,
+					"codec", codecForLog,
+					"wire_body_len", wireBodyLen,
+					"reason", reason,
+					"opaque_control_allowed", allowOpaqueControl)
+			}
 			if clientBodyCodecMode == gameUpperClientBodyCodecNative {
 				if allowOpaqueControl {
 					clientBodyCodec = "idx6-kasumi-opaque-control"
-					s.logPacketEvent("game-upper-client-body-opaque-control",
-						"conn_id", session.connID,
-						"channel_id", session.channel.ID,
-						"msg_id", packet.Header.MsgID,
-						"runtime_cmd_name", runtimeName,
-						"runtime_cmd_known", runtimeKnown,
-						"classification", packet.Header.Classification,
-						"sequence", packet.Header.Seq,
-						"mode", clientBodyCodecMode,
-						"codec", clientBodyCodec,
-						"wire_body_len", wireBodyLen,
-						"reason", "ida_1518_body_not_consumed_current_live_idx6_key_is_instance_local")
+					if !s.packetLogDisabled.Load() {
+						s.logPacketEvent("game-upper-client-body-opaque-control",
+							"conn_id", session.connID,
+							"channel_id", session.channel.ID,
+							"msg_id", packet.Header.MsgID,
+							"runtime_cmd_name", runtimeName,
+							"runtime_cmd_known", runtimeKnown,
+							"classification", packet.Header.Classification,
+							"sequence", packet.Header.Seq,
+							"mode", clientBodyCodecMode,
+							"codec", clientBodyCodec,
+							"wire_body_len", wireBodyLen,
+							"reason", "ida_1518_body_not_consumed_current_live_idx6_key_is_instance_local")
+					}
 				} else {
 					return nil
 				}
 			}
 		}
 	}
-	s.logPacketEvent("game-upper-meta",
-		"conn_id", session.connID,
-		"channel_id", session.channel.ID,
-		"msg_id", packet.Header.MsgID,
-		"runtime_cmd_name", runtimeName,
-		"runtime_cmd_known", runtimeKnown,
-		"classification", packet.Header.Classification,
-		"sequence", packet.Header.Seq,
-		"wire_body_len", wireBodyLen,
-		"body_len", len(packet.Body),
-		"client_body_codec_mode", clientBodyCodecMode,
-		"body_decoded", clientBodyDecoded,
-		"body_codec", clientBodyCodec)
+	if !s.packetLogDisabled.Load() {
+		s.logPacketEvent("game-upper-meta",
+			"conn_id", session.connID,
+			"channel_id", session.channel.ID,
+			"msg_id", packet.Header.MsgID,
+			"runtime_cmd_name", runtimeName,
+			"runtime_cmd_known", runtimeKnown,
+			"classification", packet.Header.Classification,
+			"sequence", packet.Header.Seq,
+			"wire_body_len", wireBodyLen,
+			"body_len", len(packet.Body),
+			"client_body_codec_mode", clientBodyCodecMode,
+			"body_decoded", clientBodyDecoded,
+			"body_codec", clientBodyCodec)
+	}
 	if s.options.currentClientVersion == "official-24.9" && packet.Header.MsgID == official249PrevVillageCmdID && packet.Header.Classification == dnfproto.DefaultChannelClassification {
 		return s.handleCurrentPrevVillage(session, packet.Body)
 	}
@@ -258,50 +272,56 @@ func (s *Service) handleGameUpper(session *gameSession, raw []byte) (resultErr e
 		s.logInfo("dnfbridge latest upper select character received; sending csharp init stream",
 			"msg_id", packet.Header.MsgID,
 			"body_len", len(packet.Body))
-		s.logPacketEvent("game-upper-select-character-csharp-init",
-			"conn_id", session.connID,
-			"channel_id", session.channel.ID,
-			"msg_id", packet.Header.MsgID,
-			"runtime_cmd_name", runtimeName,
-			"runtime_cmd_known", runtimeKnown,
-			"body_len", len(packet.Body))
+		if !s.packetLogDisabled.Load() {
+			s.logPacketEvent("game-upper-select-character-csharp-init",
+				"conn_id", session.connID,
+				"channel_id", session.channel.ID,
+				"msg_id", packet.Header.MsgID,
+				"runtime_cmd_name", upperRuntimeCmdPacketName(packet.Header.MsgID, packet.Header.Classification),
+				"runtime_cmd_known", upperRuntimeCmdPacketKnown(packet.Header.MsgID, packet.Header.Classification),
+				"body_len", len(packet.Body))
+		}
 		return s.sendUpperCSharpSelectInit(session, packet.Body)
 	case dnfenum.UpperMsgGetUserInfo:
 		session.rosterRequested = true
 		s.logInfo("dnfbridge latest upper get-userinfo received; sending roster",
 			"msg_id", packet.Header.MsgID,
-			"runtime_cmd_name", runtimeName,
+			"runtime_cmd_name", upperRuntimeCmdPacketName(packet.Header.MsgID, packet.Header.Classification),
 			"body_len", len(packet.Body))
-		s.logPacketEvent("game-upper-get-userinfo-bootstrap",
-			"conn_id", session.connID,
-			"channel_id", session.channel.ID,
-			"msg_id", packet.Header.MsgID,
-			"runtime_cmd_name", runtimeName,
-			"runtime_cmd_known", runtimeKnown,
-			"body_len", len(packet.Body))
+		if !s.packetLogDisabled.Load() {
+			s.logPacketEvent("game-upper-get-userinfo-bootstrap",
+				"conn_id", session.connID,
+				"channel_id", session.channel.ID,
+				"msg_id", packet.Header.MsgID,
+				"runtime_cmd_name", upperRuntimeCmdPacketName(packet.Header.MsgID, packet.Header.Classification),
+				"runtime_cmd_known", upperRuntimeCmdPacketKnown(packet.Header.MsgID, packet.Header.Classification),
+				"body_len", len(packet.Body))
+		}
 		return s.sendUpperGetUserInfoBootstrap(session)
 	case dnfenum.UpperMsgCharacViewHiddenInfo:
 		s.logInfo("dnfbridge latest upper hidden character info probe received",
 			"msg_id", packet.Header.MsgID,
-			"runtime_cmd_name", runtimeName,
+			"runtime_cmd_name", upperRuntimeCmdPacketName(packet.Header.MsgID, packet.Header.Classification),
 			"body_len", len(packet.Body))
 		ackMode := currentHardcoreCharacAckMode()
 		sent, err := s.sendHiddenCharacHardcoreAck(session)
 		if err != nil {
 			return err
 		}
-		s.logPacketEvent("game-upper-hidden-charac-info-rebirth-hardcore-ack",
-			"conn_id", session.connID,
-			"channel_id", session.channel.ID,
-			"msg_id", packet.Header.MsgID,
-			"runtime_cmd_name", runtimeName,
-			"runtime_cmd_known", runtimeKnown,
-			"body_len", len(packet.Body),
-			"response_msg_id", uint16(dnfenum.UpperMsgRebirthHardcoreCharac),
-			"ack_mode", ackMode,
-			"ack_sent", sent,
-			"switch", hardcoreCharacAckEnvKey,
-			"reason", "charac_has_no_current_exe_hardcore_pvp_record_so_answer_failure_body")
+		if !s.packetLogDisabled.Load() {
+			s.logPacketEvent("game-upper-hidden-charac-info-rebirth-hardcore-ack",
+				"conn_id", session.connID,
+				"channel_id", session.channel.ID,
+				"msg_id", packet.Header.MsgID,
+				"runtime_cmd_name", upperRuntimeCmdPacketName(packet.Header.MsgID, packet.Header.Classification),
+				"runtime_cmd_known", upperRuntimeCmdPacketKnown(packet.Header.MsgID, packet.Header.Classification),
+				"body_len", len(packet.Body),
+				"response_msg_id", uint16(dnfenum.UpperMsgRebirthHardcoreCharac),
+				"ack_mode", ackMode,
+				"ack_sent", sent,
+				"switch", hardcoreCharacAckEnvKey,
+				"reason", "charac_has_no_current_exe_hardcore_pvp_record_so_answer_failure_body")
+		}
 		if session.pendingCharacterRosterBootstrap {
 			session.pendingCharacterRosterBootstrap = false
 			s.logGameEvent(session, "game-upper-hidden-charac-info-flush-pending-roster",
@@ -376,22 +396,24 @@ func (s *Service) handleGameUpper(session *gameSession, raw []byte) (resultErr e
 	case dnfenum.UpperMsgLoadExtendCharacs:
 		s.logInfo("dnfbridge latest upper load-extend-characs received",
 			"msg_id", packet.Header.MsgID,
-			"runtime_cmd_name", runtimeName,
+			"runtime_cmd_name", upperRuntimeCmdPacketName(packet.Header.MsgID, packet.Header.Classification),
 			"body_len", len(packet.Body))
 		if packet.Header.Classification == dnfproto.DefaultChannelClassification &&
 			session.emptyRosterSlotProbePending &&
 			len(packet.Body) == 2 &&
 			binary.LittleEndian.Uint16(packet.Body) == upperMaxCharacter {
 			session.emptyRosterSlotProbePending = false
-			s.logPacketEvent("game-upper-load-extend-characs-empty-roster-complete",
-				"conn_id", session.connID,
-				"channel_id", session.channel.ID,
-				"msg_id", packet.Header.MsgID,
-				"runtime_cmd_name", runtimeName,
-				"runtime_cmd_known", runtimeKnown,
-				"body_len", len(packet.Body),
-				"requested_slot", upperMaxCharacter,
-				"reason", "current_exe_empty_roster_ready_handshake")
+			if !s.packetLogDisabled.Load() {
+				s.logPacketEvent("game-upper-load-extend-characs-empty-roster-complete",
+					"conn_id", session.connID,
+					"channel_id", session.channel.ID,
+					"msg_id", packet.Header.MsgID,
+					"runtime_cmd_name", upperRuntimeCmdPacketName(packet.Header.MsgID, packet.Header.Classification),
+					"runtime_cmd_known", upperRuntimeCmdPacketKnown(packet.Header.MsgID, packet.Header.Classification),
+					"body_len", len(packet.Body),
+					"requested_slot", upperMaxCharacter,
+					"reason", "current_exe_empty_roster_ready_handshake")
+			}
 			// Current EXE mode-2 roster finalization uses UINT16_MAX as the
 			// selected slot when there are no rows. It clears selector ready
 			// while class1/op679 is outstanding; the class-1 failure result
@@ -400,14 +422,16 @@ func (s *Service) handleGameUpper(session *gameSession, raw []byte) (resultErr e
 			// parser and must not receive this common-result envelope.
 			return s.sendGameUpperFailure(session, uint16(dnfenum.UpperMsgLoadExtendCharacs), 0)
 		}
-		s.logPacketEvent("game-upper-load-extend-characs-deferred",
-			"conn_id", session.connID,
-			"channel_id", session.channel.ID,
-			"msg_id", packet.Header.MsgID,
-			"runtime_cmd_name", runtimeName,
-			"runtime_cmd_known", runtimeKnown,
-			"body_len", len(packet.Body),
-			"reason", "character_slot_bar_must_not_push_unlock_state")
+		if !s.packetLogDisabled.Load() {
+			s.logPacketEvent("game-upper-load-extend-characs-deferred",
+				"conn_id", session.connID,
+				"channel_id", session.channel.ID,
+				"msg_id", packet.Header.MsgID,
+				"runtime_cmd_name", upperRuntimeCmdPacketName(packet.Header.MsgID, packet.Header.Classification),
+				"runtime_cmd_known", upperRuntimeCmdPacketKnown(packet.Header.MsgID, packet.Header.Classification),
+				"body_len", len(packet.Body),
+				"reason", "character_slot_bar_must_not_push_unlock_state")
+		}
 		// 679 is the client character-slot extension query. Without a pending
 		// database-backed extension state, keep the original silent behavior;
 		// an invented failure response mutates the selector's slot presentation.
@@ -424,24 +448,28 @@ func (s *Service) handleGameUpper(session *gameSession, raw []byte) (resultErr e
 	case dnfenum.UpperMsgStaticsRuntimeTing:
 		s.logInfo("dnfbridge latest upper statics runtime report received",
 			"msg_id", packet.Header.MsgID,
-			"runtime_cmd_name", runtimeName,
+			"runtime_cmd_name", upperRuntimeCmdPacketName(packet.Header.MsgID, packet.Header.Classification),
 			"body_len", len(packet.Body))
-		s.logPacketEvent("game-upper-statics-runtime-ting-deferred",
-			"conn_id", session.connID,
-			"channel_id", session.channel.ID,
-			"msg_id", packet.Header.MsgID,
-			"runtime_cmd_name", runtimeName,
-			"runtime_cmd_known", runtimeKnown,
-			"body_len", len(packet.Body),
-			"reason", "dove_login_endpoint_already_sent")
-		return nil
-	case dnfenum.UpperMsgDprotoCallback:
-		if session.dproto != nil {
-			s.logPacketEvent("game-upper-dproto-callback-native",
+		if !s.packetLogDisabled.Load() {
+			s.logPacketEvent("game-upper-statics-runtime-ting-deferred",
 				"conn_id", session.connID,
 				"channel_id", session.channel.ID,
 				"msg_id", packet.Header.MsgID,
-				"body_len", len(packet.Body))
+				"runtime_cmd_name", upperRuntimeCmdPacketName(packet.Header.MsgID, packet.Header.Classification),
+				"runtime_cmd_known", upperRuntimeCmdPacketKnown(packet.Header.MsgID, packet.Header.Classification),
+				"body_len", len(packet.Body),
+				"reason", "dove_login_endpoint_already_sent")
+		}
+		return nil
+	case dnfenum.UpperMsgDprotoCallback:
+		if session.dproto != nil {
+			if !s.packetLogDisabled.Load() {
+				s.logPacketEvent("game-upper-dproto-callback-native",
+					"conn_id", session.connID,
+					"channel_id", session.channel.ID,
+					"msg_id", packet.Header.MsgID,
+					"body_len", len(packet.Body))
+			}
 			if err := s.handleGameDprotoControl(session, packet.Header.MsgID, raw); err != nil {
 				return err
 			}
@@ -449,16 +477,18 @@ func (s *Service) handleGameUpper(session *gameSession, raw []byte) (resultErr e
 		}
 		s.logInfo("dnfbridge latest upper dproto callback received; sending empty success",
 			"msg_id", packet.Header.MsgID,
-			"runtime_cmd_name", runtimeName,
+			"runtime_cmd_name", upperRuntimeCmdPacketName(packet.Header.MsgID, packet.Header.Classification),
 			"body_len", len(packet.Body))
-		s.logPacketEvent("game-upper-dproto-callback-empty-success",
-			"conn_id", session.connID,
-			"channel_id", session.channel.ID,
-			"msg_id", packet.Header.MsgID,
-			"runtime_cmd_name", runtimeName,
-			"runtime_cmd_known", runtimeKnown,
-			"body_len", len(packet.Body),
-			"reason", "ida_1518_success_empty_count")
+		if !s.packetLogDisabled.Load() {
+			s.logPacketEvent("game-upper-dproto-callback-empty-success",
+				"conn_id", session.connID,
+				"channel_id", session.channel.ID,
+				"msg_id", packet.Header.MsgID,
+				"runtime_cmd_name", upperRuntimeCmdPacketName(packet.Header.MsgID, packet.Header.Classification),
+				"runtime_cmd_known", upperRuntimeCmdPacketKnown(packet.Header.MsgID, packet.Header.Classification),
+				"body_len", len(packet.Body),
+				"reason", "ida_1518_success_empty_count")
+		}
 		if err := s.sendUpperDprotoCallbackSuccess(session); err != nil {
 			return err
 		}
@@ -466,16 +496,18 @@ func (s *Service) handleGameUpper(session *gameSession, raw []byte) (resultErr e
 	case dnfenum.UpperMsgAntibot:
 		s.logInfo("dnfbridge latest upper antibot report received; deferring response",
 			"msg_id", packet.Header.MsgID,
-			"runtime_cmd_name", runtimeName,
+			"runtime_cmd_name", upperRuntimeCmdPacketName(packet.Header.MsgID, packet.Header.Classification),
 			"body_len", len(packet.Body))
-		s.logPacketEvent("game-upper-antibot-report-deferred",
-			"conn_id", session.connID,
-			"channel_id", session.channel.ID,
-			"msg_id", packet.Header.MsgID,
-			"runtime_cmd_name", runtimeName,
-			"runtime_cmd_known", runtimeKnown,
-			"body_len", len(packet.Body),
-			"reason", "client_report_no_reference_s2c_ack")
+		if !s.packetLogDisabled.Load() {
+			s.logPacketEvent("game-upper-antibot-report-deferred",
+				"conn_id", session.connID,
+				"channel_id", session.channel.ID,
+				"msg_id", packet.Header.MsgID,
+				"runtime_cmd_name", upperRuntimeCmdPacketName(packet.Header.MsgID, packet.Header.Classification),
+				"runtime_cmd_known", upperRuntimeCmdPacketKnown(packet.Header.MsgID, packet.Header.Classification),
+				"body_len", len(packet.Body),
+				"reason", "client_report_no_reference_s2c_ack")
+		}
 		// 1516 在这里是客户端登录阶段的 antibot 上报；IDA sub_1D0EA20 只证明服务端主动发 1516 时客户端如何处理。
 		// 最新实测中额外回 1516 会立刻触发 reset，因此按 DOVE 登录参考流静默接收。
 		return nil
@@ -486,14 +518,16 @@ func (s *Service) handleGameUpper(session *gameSession, raw []byte) (resultErr e
 		// 选角成功后 NoPack 会持续发送 1276 等待后续进场门闩。这时返回当前
 		// EXE 成功处理器完整消费的三个中性 u32，不能再使用只有 success 的短包。
 		if session.selectedCharacterID != 0 {
-			s.logPacketEvent("game-upper-check-user-connection-selected-success",
-				"conn_id", session.connID,
-				"channel_id", session.channel.ID,
-				"msg_id", packet.Header.MsgID,
-				"runtime_cmd_name", runtimeName,
-				"runtime_cmd_known", runtimeKnown,
-				"body_len", len(packet.Body),
-				"char_id", session.selectedCharacterID)
+			if !s.packetLogDisabled.Load() {
+				s.logPacketEvent("game-upper-check-user-connection-selected-success",
+					"conn_id", session.connID,
+					"channel_id", session.channel.ID,
+					"msg_id", packet.Header.MsgID,
+					"runtime_cmd_name", upperRuntimeCmdPacketName(packet.Header.MsgID, packet.Header.Classification),
+					"runtime_cmd_known", upperRuntimeCmdPacketKnown(packet.Header.MsgID, packet.Header.Classification),
+					"body_len", len(packet.Body),
+					"char_id", session.selectedCharacterID)
+			}
 			if err := s.sendUpperCheckUserConnectionSuccess(session); err != nil {
 				return err
 			}
@@ -505,13 +539,15 @@ func (s *Service) handleGameUpper(session *gameSession, raw []byte) (resultErr e
 			}
 			return s.sendCurrentSelectSceneReadyBoundary(session, "upper_check_user_connection_after_ack")
 		}
-		s.logPacketEvent("game-upper-check-user-connection-deferred",
-			"conn_id", session.connID,
-			"channel_id", session.channel.ID,
-			"msg_id", packet.Header.MsgID,
-			"runtime_cmd_name", runtimeName,
-			"runtime_cmd_known", runtimeKnown,
-			"body_len", len(packet.Body))
+		if !s.packetLogDisabled.Load() {
+			s.logPacketEvent("game-upper-check-user-connection-deferred",
+				"conn_id", session.connID,
+				"channel_id", session.channel.ID,
+				"msg_id", packet.Header.MsgID,
+				"runtime_cmd_name", upperRuntimeCmdPacketName(packet.Header.MsgID, packet.Header.Classification),
+				"runtime_cmd_known", upperRuntimeCmdPacketKnown(packet.Header.MsgID, packet.Header.Classification),
+				"body_len", len(packet.Body))
+		}
 		return nil
 	case dnfenum.UpperMsgSelectStart:
 		return s.sendEnterSelectDungeonState(session, currentTownEnterSelectUpperRequestSource, false, true)
@@ -525,29 +561,33 @@ func (s *Service) handleGameUpper(session *gameSession, raw []byte) (resultErr e
 			// 我们同样不改变任何行为——这里只加一条日志，好让下一次实测能判断
 			// 厂商 9.16 客户端是否也把连接结果报上来、以及报的是什么。
 			// 包体形状未证实，所以整包按 hex 原样记录（body 只有 8B 量级）。
-			s.logPacketEvent("game-party-peer-connect-result-observed",
-				"conn_id", session.connID,
-				"channel_id", session.channel.ID,
-				"char_id", session.selectedCharacterID,
-				"classification", packet.Header.Classification,
-				"msg_id", packet.Header.MsgID,
-				"body_len", len(packet.Body),
-				"body_hex", hex.EncodeToString(packet.Body),
-				"behavior", "read_only_ignored_reference_implementations_accept_and_drop")
+			if !s.packetLogDisabled.Load() {
+				s.logPacketEvent("game-party-peer-connect-result-observed",
+					"conn_id", session.connID,
+					"channel_id", session.channel.ID,
+					"char_id", session.selectedCharacterID,
+					"classification", packet.Header.Classification,
+					"msg_id", packet.Header.MsgID,
+					"body_len", len(packet.Body),
+					"body_hex", hex.EncodeToString(packet.Body),
+					"behavior", "read_only_ignored_reference_implementations_accept_and_drop")
+			}
 		}
 		if packet.Header.Classification == dnfproto.DefaultChannelClassification {
 			if handled, err := s.handleAlignedGameCommand(session, byte(dnfenum.GameCmdCommand), packet.Header.MsgID, packet.Body); handled || err != nil {
 				if err != nil {
 					return err
 				}
-				s.logPacketEvent("game-upper-aligned-fallback-handled",
-					"conn_id", session.connID,
-					"channel_id", session.channel.ID,
-					"msg_id", packet.Header.MsgID,
-					"runtime_cmd_name", runtimeName,
-					"runtime_cmd_known", runtimeKnown,
-					"body_len", len(packet.Body),
-					"reason", "unlisted_upper_command_routed_to_server_aligned_owner")
+				if !s.packetLogDisabled.Load() {
+					s.logPacketEvent("game-upper-aligned-fallback-handled",
+						"conn_id", session.connID,
+						"channel_id", session.channel.ID,
+						"msg_id", packet.Header.MsgID,
+						"runtime_cmd_name", upperRuntimeCmdPacketName(packet.Header.MsgID, packet.Header.Classification),
+						"runtime_cmd_known", upperRuntimeCmdPacketKnown(packet.Header.MsgID, packet.Header.Classification),
+						"body_len", len(packet.Body),
+						"reason", "unlisted_upper_command_routed_to_server_aligned_owner")
+				}
 				return nil
 			}
 		}
@@ -555,8 +595,8 @@ func (s *Service) handleGameUpper(session *gameSession, raw []byte) (resultErr e
 			packet.Header.Classification,
 			packet.Header.MsgID,
 			len(packet.Body),
-			func() string { return runtimeName },
-			func() bool { return runtimeKnown },
+			func() string { return upperRuntimeCmdPacketName(packet.Header.MsgID, packet.Header.Classification) },
+			func() bool { return upperRuntimeCmdPacketKnown(packet.Header.MsgID, packet.Header.Classification) },
 		)
 		return nil
 	}

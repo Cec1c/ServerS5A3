@@ -25,29 +25,31 @@ func (s *Service) handleGameFrame(session *gameSession, frame []byte) error {
 		}
 	}
 	for _, record := range records {
-		runtimeName := runtimeCmdPacketName(record.GameHeader.Cmd, record.GameHeader.Type)
-		runtimeKnown := runtimeCmdPacketKnown(record.GameHeader.Cmd, record.GameHeader.Type)
-		logData := frame
-		if hasLoginRecord {
-			logData = record.Body
+		if !s.packetLogDisabled.Load() {
+			runtimeName := runtimeCmdPacketName(record.GameHeader.Cmd, record.GameHeader.Type)
+			runtimeKnown := runtimeCmdPacketKnown(record.GameHeader.Cmd, record.GameHeader.Type)
+			logData := frame
+			if hasLoginRecord {
+				logData = record.Body
+			}
+			s.logGamePacket(session, "RECV", "game", logData,
+				"cmd", record.GameHeader.Cmd,
+				"type", record.GameHeader.Type,
+				"runtime_cmd_name", runtimeName,
+				"runtime_cmd_known", runtimeKnown,
+				"body_len", len(record.Body),
+				"frame_len", len(frame),
+				"record_scoped", hasLoginRecord)
+			s.logPacketEvent("game-transport-meta",
+				"conn_id", session.connID,
+				"channel_id", session.channel.ID,
+				"cmd", record.GameHeader.Cmd,
+				"type", record.GameHeader.Type,
+				"runtime_cmd_name", runtimeName,
+				"runtime_cmd_known", runtimeKnown,
+				"body_len", len(record.Body),
+				"frame_len", len(frame))
 		}
-		s.logGamePacket(session, "RECV", "game", logData,
-			"cmd", record.GameHeader.Cmd,
-			"type", record.GameHeader.Type,
-			"runtime_cmd_name", runtimeName,
-			"runtime_cmd_known", runtimeKnown,
-			"body_len", len(record.Body),
-			"frame_len", len(frame),
-			"record_scoped", hasLoginRecord)
-		s.logPacketEvent("game-transport-meta",
-			"conn_id", session.connID,
-			"channel_id", session.channel.ID,
-			"cmd", record.GameHeader.Cmd,
-			"type", record.GameHeader.Type,
-			"runtime_cmd_name", runtimeName,
-			"runtime_cmd_known", runtimeKnown,
-			"body_len", len(record.Body),
-			"frame_len", len(frame))
 		if err := s.handleGameCommand(session, record.GameHeader.Cmd, record.GameHeader.Type, record.Body); err != nil {
 			return err
 		}
@@ -71,20 +73,22 @@ func (s *Service) sendGameFixed15Route(session *gameSession, cmd byte, typ uint1
 		}
 		sequence := session.sequence
 		session.sequence++
-		s.logPacketEvent("game-fixed15-send-meta",
-			"conn_id", session.connID,
-			"channel_id", session.channel.ID,
-			"cmd", cmd,
-			"type", typ,
-			"sequence", sequence,
-			"route", route,
-			"body_len", len(body),
-			"frame_len", len(frame))
-		s.logGamePacket(session, "SEND", "game-fixed15", frame,
-			"cmd", cmd,
-			"type", typ,
-			"header_seq", sequence,
-			"body_len", len(body))
+		if !s.packetLogDisabled.Load() {
+			s.logPacketEvent("game-fixed15-send-meta",
+				"conn_id", session.connID,
+				"channel_id", session.channel.ID,
+				"cmd", cmd,
+				"type", typ,
+				"sequence", sequence,
+				"route", route,
+				"body_len", len(body),
+				"frame_len", len(frame))
+			s.logGamePacket(session, "SEND", "game-fixed15", frame,
+				"cmd", cmd,
+				"type", typ,
+				"header_seq", sequence,
+				"body_len", len(body))
+		}
 		return s.writeGameRawPacketLocked(session, frame)
 	})
 }
@@ -106,30 +110,37 @@ func (s *Service) sendGameWithTransport(session *gameSession, cmd byte, typ uint
 			return err
 		}
 		session.sequence++
-		s.logPacketEvent("game-send-meta",
-			"conn_id", session.connID,
-			"channel_id", session.channel.ID,
-			"cmd", cmd,
-			"type", typ,
-			"sequence", sequence,
-			"route", options.Route,
-			"flag", options.Flag,
-			"outer_value4", options.OuterValue4,
-			"outer_value8", options.OuterValue8,
-			"body_len", len(body),
-			"frame_len", len(frame))
-		s.logGamePacket(session, "SEND", "game", frame,
-			"cmd", cmd,
-			"type", typ,
-			"header_seq", sequence,
-			"body_len", len(body))
+		if !s.packetLogDisabled.Load() {
+			s.logPacketEvent("game-send-meta",
+				"conn_id", session.connID,
+				"channel_id", session.channel.ID,
+				"cmd", cmd,
+				"type", typ,
+				"sequence", sequence,
+				"route", options.Route,
+				"flag", options.Flag,
+				"outer_value4", options.OuterValue4,
+				"outer_value8", options.OuterValue8,
+				"body_len", len(body),
+				"frame_len", len(frame))
+			s.logGamePacket(session, "SEND", "game", frame,
+				"cmd", cmd,
+				"type", typ,
+				"header_seq", sequence,
+				"body_len", len(body))
+		}
 		return s.writeGameRawPacketLocked(session, frame)
 	})
 }
 
+var historicalUpperBodyCodecForbidden = [...]string{"dove", "fixture", "capture", "replay", "pcap", "reference_s2c"}
+
 func historicalUpperBodyCodec(bodyCodec string) bool {
+	if bodyCodec == "" || bodyCodec == "current_fixed16_plain" || bodyCodec == gameUpperBodyCodecPlain {
+		return false
+	}
 	normalized := strings.ToLower(strings.TrimSpace(bodyCodec))
-	for _, forbidden := range []string{"dove", "fixture", "capture", "replay", "pcap", "reference_s2c"} {
+	for _, forbidden := range historicalUpperBodyCodecForbidden {
 		if strings.Contains(normalized, forbidden) {
 			return true
 		}
@@ -165,35 +176,37 @@ func (s *Service) sendGameUpperFixed16Transport(session *gameSession, msgID uint
 	// 这里仍保留 header[7..10] 的历史 marker 日志字段，但真实触发客户端展开必须写 packet[15]。
 	packet[15] = byte(marker)
 	copy(packet[headerSize:], body)
-	runtimeName := upperRuntimeCmdPacketName(msgID, classification)
-	runtimeKnown := upperRuntimeCmdPacketKnown(msgID, classification)
-	s.logPacketEvent("game-upper-send-meta",
-		"conn_id", session.connID,
-		"channel_id", session.channel.ID,
-		"msg_id", msgID,
-		"runtime_cmd_name", runtimeName,
-		"runtime_cmd_known", runtimeKnown,
-		"classification", classification,
-		"sequence", 0,
-		"header_size", headerSize,
-		"header_marker", marker,
-		"plain_body_len", len(body),
-		"body_len", len(body),
-		"body_encoded", bodyEncoded,
-		"body_codec", bodyCodec,
-		"packet_len", len(packet))
-	s.logGamePacket(session, "SEND", "game-upper", packet,
-		"msg_id", msgID,
-		"runtime_cmd_name", runtimeName,
-		"runtime_cmd_known", runtimeKnown,
-		"classification", classification,
-		"header_seq", 0,
-		"header_size", headerSize,
-		"header_marker", marker,
-		"plain_body_len", len(body),
-		"body_len", len(body),
-		"body_encoded", bodyEncoded,
-		"body_codec", bodyCodec)
+	if !s.packetLogDisabled.Load() {
+		runtimeName := upperRuntimeCmdPacketName(msgID, classification)
+		runtimeKnown := upperRuntimeCmdPacketKnown(msgID, classification)
+		s.logPacketEvent("game-upper-send-meta",
+			"conn_id", session.connID,
+			"channel_id", session.channel.ID,
+			"msg_id", msgID,
+			"runtime_cmd_name", runtimeName,
+			"runtime_cmd_known", runtimeKnown,
+			"classification", classification,
+			"sequence", 0,
+			"header_size", headerSize,
+			"header_marker", marker,
+			"plain_body_len", len(body),
+			"body_len", len(body),
+			"body_encoded", bodyEncoded,
+			"body_codec", bodyCodec,
+			"packet_len", len(packet))
+		s.logGamePacket(session, "SEND", "game-upper", packet,
+			"msg_id", msgID,
+			"runtime_cmd_name", runtimeName,
+			"runtime_cmd_known", runtimeKnown,
+			"classification", classification,
+			"header_seq", 0,
+			"header_size", headerSize,
+			"header_marker", marker,
+			"plain_body_len", len(body),
+			"body_len", len(body),
+			"body_encoded", bodyEncoded,
+			"body_codec", bodyCodec)
+	}
 	return s.writeGameUpperPacket(session, packet)
 }
 
@@ -219,33 +232,35 @@ func (s *Service) sendGameUpperCharacterRosterRaw(session *gameSession, body []b
 			return err
 		}
 		session.upperSeq++
-		runtimeName := upperRuntimeCmdPacketName(msgID, classification)
-		runtimeKnown := upperRuntimeCmdPacketKnown(msgID, classification)
-		s.logPacketEvent("game-upper-send-meta",
-			"conn_id", session.connID,
-			"channel_id", session.channel.ID,
-			"msg_id", msgID,
-			"runtime_cmd_name", runtimeName,
-			"runtime_cmd_known", runtimeKnown,
-			"classification", classification,
-			"sequence", sequence,
-			"header_size", headerSize,
-			"plain_body_len", len(body),
-			"body_len", len(wireBody),
-			"body_encoded", bodyEncoded,
-			"body_codec", bodyCodec,
-			"packet_len", len(packet))
-		s.logGamePacket(session, "SEND", "game-upper", packet,
-			"msg_id", msgID,
-			"runtime_cmd_name", runtimeName,
-			"runtime_cmd_known", runtimeKnown,
-			"classification", classification,
-			"header_seq", sequence,
-			"header_size", headerSize,
-			"plain_body_len", len(body),
-			"body_len", len(wireBody),
-			"body_encoded", bodyEncoded,
-			"body_codec", bodyCodec)
+		if !s.packetLogDisabled.Load() {
+			runtimeName := upperRuntimeCmdPacketName(msgID, classification)
+			runtimeKnown := upperRuntimeCmdPacketKnown(msgID, classification)
+			s.logPacketEvent("game-upper-send-meta",
+				"conn_id", session.connID,
+				"channel_id", session.channel.ID,
+				"msg_id", msgID,
+				"runtime_cmd_name", runtimeName,
+				"runtime_cmd_known", runtimeKnown,
+				"classification", classification,
+				"sequence", sequence,
+				"header_size", headerSize,
+				"plain_body_len", len(body),
+				"body_len", len(wireBody),
+				"body_encoded", bodyEncoded,
+				"body_codec", bodyCodec,
+				"packet_len", len(packet))
+			s.logGamePacket(session, "SEND", "game-upper", packet,
+				"msg_id", msgID,
+				"runtime_cmd_name", runtimeName,
+				"runtime_cmd_known", runtimeKnown,
+				"classification", classification,
+				"header_seq", sequence,
+				"header_size", headerSize,
+				"plain_body_len", len(body),
+				"body_len", len(wireBody),
+				"body_encoded", bodyEncoded,
+				"body_codec", bodyCodec)
+		}
 		if err := s.writeGameUpperPacketLocked(session, packet); err != nil {
 			return err
 		}
@@ -285,36 +300,38 @@ func (s *Service) sendGameUpperClass0Fixed16ZeroPrefix(session *gameSession, msg
 	if err != nil {
 		return err
 	}
-	runtimeName := upperRuntimeCmdPacketName(msgID, 0)
-	runtimeKnown := upperRuntimeCmdPacketKnown(msgID, 0)
-	s.logPacketEvent("game-upper-fixed16-zero-prefix-send",
-		"conn_id", session.connID,
-		"channel_id", session.channel.ID,
-		"owner", owner,
-		"msg_id", msgID,
-		"runtime_cmd_name", runtimeName,
-		"runtime_cmd_known", runtimeKnown,
-		"classification", 0,
-		"header_size", dnfproto.GameServerUpperHeaderSize16,
-		"header_mode", "fixed16_zero_prefix_checksum",
-		"plain_body_len", len(body),
-		"body_len", len(body),
-		"body_encoded", false,
-		"body_codec", "plaintext",
-		"packet_len", len(packet))
-	s.logGamePacket(session, "SEND", "game-upper", packet,
-		"msg_id", msgID,
-		"runtime_cmd_name", runtimeName,
-		"runtime_cmd_known", runtimeKnown,
-		"classification", 0,
-		"header_seq", 0,
-		"header_size", dnfproto.GameServerUpperHeaderSize16,
-		"header_mode", "fixed16_zero_prefix_checksum",
-		"owner", owner,
-		"plain_body_len", len(body),
-		"body_len", len(body),
-		"body_encoded", false,
-		"body_codec", "plaintext")
+	if !s.packetLogDisabled.Load() {
+		runtimeName := upperRuntimeCmdPacketName(msgID, 0)
+		runtimeKnown := upperRuntimeCmdPacketKnown(msgID, 0)
+		s.logPacketEvent("game-upper-fixed16-zero-prefix-send",
+			"conn_id", session.connID,
+			"channel_id", session.channel.ID,
+			"owner", owner,
+			"msg_id", msgID,
+			"runtime_cmd_name", runtimeName,
+			"runtime_cmd_known", runtimeKnown,
+			"classification", 0,
+			"header_size", dnfproto.GameServerUpperHeaderSize16,
+			"header_mode", "fixed16_zero_prefix_checksum",
+			"plain_body_len", len(body),
+			"body_len", len(body),
+			"body_encoded", false,
+			"body_codec", "plaintext",
+			"packet_len", len(packet))
+		s.logGamePacket(session, "SEND", "game-upper", packet,
+			"msg_id", msgID,
+			"runtime_cmd_name", runtimeName,
+			"runtime_cmd_known", runtimeKnown,
+			"classification", 0,
+			"header_seq", 0,
+			"header_size", dnfproto.GameServerUpperHeaderSize16,
+			"header_mode", "fixed16_zero_prefix_checksum",
+			"owner", owner,
+			"plain_body_len", len(body),
+			"body_len", len(body),
+			"body_encoded", false,
+			"body_codec", "plaintext")
+	}
 	return s.writeGameUpperPacket(session, packet)
 }
 
@@ -330,35 +347,37 @@ func (s *Service) sendCurrentSceneItemList(session *gameSession, msgID uint16, b
 	if msgID == 13 || msgID == 14 {
 		defer s.rearmCurrentRelativeExpirationAfterItems(session, body)
 	}
-	runtimeName := upperRuntimeCmdPacketName(msgID, 0)
-	runtimeKnown := upperRuntimeCmdPacketKnown(msgID, 0)
-	s.logPacketEvent("game-upper-send-meta",
-		"conn_id", session.connID,
-		"channel_id", session.channel.ID,
-		"msg_id", msgID,
-		"runtime_cmd_name", runtimeName,
-		"runtime_cmd_known", runtimeKnown,
-		"classification", 0,
-		"sequence", 0,
-		"header_size", dnfproto.GameServerUpperHeaderSize16,
-		"header_mode", "current_scene_fixed16_zero_prefix",
-		"plain_body_len", len(body),
-		"body_len", len(body),
-		"body_encoded", false,
-		"body_codec", "plaintext",
-		"packet_len", len(packet))
-	s.logGamePacket(session, "SEND", "game-upper", packet,
-		"msg_id", msgID,
-		"runtime_cmd_name", runtimeName,
-		"runtime_cmd_known", runtimeKnown,
-		"classification", 0,
-		"header_seq", 0,
-		"header_size", dnfproto.GameServerUpperHeaderSize16,
-		"header_mode", "current_scene_fixed16_zero_prefix",
-		"plain_body_len", len(body),
-		"body_len", len(body),
-		"body_encoded", false,
-		"body_codec", "plaintext")
+	if !s.packetLogDisabled.Load() {
+		runtimeName := upperRuntimeCmdPacketName(msgID, 0)
+		runtimeKnown := upperRuntimeCmdPacketKnown(msgID, 0)
+		s.logPacketEvent("game-upper-send-meta",
+			"conn_id", session.connID,
+			"channel_id", session.channel.ID,
+			"msg_id", msgID,
+			"runtime_cmd_name", runtimeName,
+			"runtime_cmd_known", runtimeKnown,
+			"classification", 0,
+			"sequence", 0,
+			"header_size", dnfproto.GameServerUpperHeaderSize16,
+			"header_mode", "current_scene_fixed16_zero_prefix",
+			"plain_body_len", len(body),
+			"body_len", len(body),
+			"body_encoded", false,
+			"body_codec", "plaintext",
+			"packet_len", len(packet))
+		s.logGamePacket(session, "SEND", "game-upper", packet,
+			"msg_id", msgID,
+			"runtime_cmd_name", runtimeName,
+			"runtime_cmd_known", runtimeKnown,
+			"classification", 0,
+			"header_seq", 0,
+			"header_size", dnfproto.GameServerUpperHeaderSize16,
+			"header_mode", "current_scene_fixed16_zero_prefix",
+			"plain_body_len", len(body),
+			"body_len", len(body),
+			"body_encoded", false,
+			"body_codec", "plaintext")
+	}
 	if err := s.writeGameUpperPacket(session, packet); err != nil {
 		return err
 	}
@@ -384,34 +403,36 @@ func (s *Service) sendCurrentProtectedClass0Packet(session *gameSession, msgID u
 	binary.LittleEndian.PutUint32(packet[7:11], marker)
 	packet[15] = byte(marker)
 	copy(packet[headerSize:], body)
-	runtimeName := upperRuntimeCmdPacketName(msgID, 0)
-	runtimeKnown := upperRuntimeCmdPacketKnown(msgID, 0)
-	s.logPacketEvent("game-upper-current-protected-scene-send",
-		"conn_id", session.connID,
-		"channel_id", session.channel.ID,
-		"owner", owner,
-		"msg_id", msgID,
-		"runtime_cmd_name", runtimeName,
-		"runtime_cmd_known", runtimeKnown,
-		"classification", 0,
-		"header_size", headerSize,
-		"header_marker", marker,
-		"body_len", len(body),
-		"body_encoded", true,
-		"body_codec", bodyCodec,
-		"packet_len", len(packet))
-	s.logGamePacket(session, "SEND", "game-upper", packet,
-		"msg_id", msgID,
-		"runtime_cmd_name", runtimeName,
-		"runtime_cmd_known", runtimeKnown,
-		"classification", 0,
-		"header_seq", 0,
-		"header_size", headerSize,
-		"header_marker", marker,
-		"owner", owner,
-		"body_len", len(body),
-		"body_encoded", true,
-		"body_codec", bodyCodec)
+	if !s.packetLogDisabled.Load() {
+		runtimeName := upperRuntimeCmdPacketName(msgID, 0)
+		runtimeKnown := upperRuntimeCmdPacketKnown(msgID, 0)
+		s.logPacketEvent("game-upper-current-protected-scene-send",
+			"conn_id", session.connID,
+			"channel_id", session.channel.ID,
+			"owner", owner,
+			"msg_id", msgID,
+			"runtime_cmd_name", runtimeName,
+			"runtime_cmd_known", runtimeKnown,
+			"classification", 0,
+			"header_size", headerSize,
+			"header_marker", marker,
+			"body_len", len(body),
+			"body_encoded", true,
+			"body_codec", bodyCodec,
+			"packet_len", len(packet))
+		s.logGamePacket(session, "SEND", "game-upper", packet,
+			"msg_id", msgID,
+			"runtime_cmd_name", runtimeName,
+			"runtime_cmd_known", runtimeKnown,
+			"classification", 0,
+			"header_seq", 0,
+			"header_size", headerSize,
+			"header_marker", marker,
+			"owner", owner,
+			"body_len", len(body),
+			"body_encoded", true,
+			"body_codec", bodyCodec)
+	}
 	return s.writeGameUpperPacket(session, packet)
 }
 
@@ -424,30 +445,32 @@ func (s *Service) sendCurrentSceneFixedClass0Packet(session *gameSession, msgID 
 	if err != nil {
 		return err
 	}
-	runtimeName := upperRuntimeCmdPacketName(msgID, 0)
-	runtimeKnown := upperRuntimeCmdPacketKnown(msgID, 0)
-	s.logPacketEvent("game-upper-current-scene-fixed-send",
-		"conn_id", session.connID,
-		"channel_id", session.channel.ID,
-		"owner", owner,
-		"msg_id", msgID,
-		"runtime_cmd_name", runtimeName,
-		"runtime_cmd_known", runtimeKnown,
-		"classification", 0,
-		"header_size", dnfproto.GameServerUpperHeaderSize16,
-		"header_mode", "current_scene_fixed16_zero_prefix",
-		"body_len", len(body),
-		"packet_len", len(packet))
-	s.logGamePacket(session, "SEND", "game-upper", packet,
-		"msg_id", msgID,
-		"runtime_cmd_name", runtimeName,
-		"runtime_cmd_known", runtimeKnown,
-		"classification", 0,
-		"header_seq", 0,
-		"header_size", dnfproto.GameServerUpperHeaderSize16,
-		"header_mode", "current_scene_fixed16_zero_prefix",
-		"owner", owner,
-		"body_len", len(body))
+	if !s.packetLogDisabled.Load() {
+		runtimeName := upperRuntimeCmdPacketName(msgID, 0)
+		runtimeKnown := upperRuntimeCmdPacketKnown(msgID, 0)
+		s.logPacketEvent("game-upper-current-scene-fixed-send",
+			"conn_id", session.connID,
+			"channel_id", session.channel.ID,
+			"owner", owner,
+			"msg_id", msgID,
+			"runtime_cmd_name", runtimeName,
+			"runtime_cmd_known", runtimeKnown,
+			"classification", 0,
+			"header_size", dnfproto.GameServerUpperHeaderSize16,
+			"header_mode", "current_scene_fixed16_zero_prefix",
+			"body_len", len(body),
+			"packet_len", len(packet))
+		s.logGamePacket(session, "SEND", "game-upper", packet,
+			"msg_id", msgID,
+			"runtime_cmd_name", runtimeName,
+			"runtime_cmd_known", runtimeKnown,
+			"classification", 0,
+			"header_seq", 0,
+			"header_size", dnfproto.GameServerUpperHeaderSize16,
+			"header_mode", "current_scene_fixed16_zero_prefix",
+			"owner", owner,
+			"body_len", len(body))
+	}
 	return s.writeGameUpperPacket(session, packet)
 }
 
@@ -509,33 +532,35 @@ func (s *Service) sendGameUpperRawClassCodecLockedWithOutcome(session *gameSessi
 		return upperPacketNotWritten, err
 	}
 	session.upperSeq++
-	runtimeName := upperRuntimeCmdPacketName(msgID, classification)
-	runtimeKnown := upperRuntimeCmdPacketKnown(msgID, classification)
-	s.logPacketEvent("game-upper-send-meta",
-		"conn_id", session.connID,
-		"channel_id", session.channel.ID,
-		"msg_id", msgID,
-		"runtime_cmd_name", runtimeName,
-		"runtime_cmd_known", runtimeKnown,
-		"classification", classification,
-		"sequence", sequence,
-		"header_size", headerSize,
-		"plain_body_len", len(body),
-		"body_len", len(wireBody),
-		"body_encoded", bodyEncoded,
-		"body_codec", bodyCodec,
-		"packet_len", len(packet))
-	s.logGamePacket(session, "SEND", "game-upper", packet,
-		"msg_id", msgID,
-		"runtime_cmd_name", runtimeName,
-		"runtime_cmd_known", runtimeKnown,
-		"classification", classification,
-		"header_seq", sequence,
-		"header_size", headerSize,
-		"plain_body_len", len(body),
-		"body_len", len(wireBody),
-		"body_encoded", bodyEncoded,
-		"body_codec", bodyCodec)
+	if !s.packetLogDisabled.Load() {
+		runtimeName := upperRuntimeCmdPacketName(msgID, classification)
+		runtimeKnown := upperRuntimeCmdPacketKnown(msgID, classification)
+		s.logPacketEvent("game-upper-send-meta",
+			"conn_id", session.connID,
+			"channel_id", session.channel.ID,
+			"msg_id", msgID,
+			"runtime_cmd_name", runtimeName,
+			"runtime_cmd_known", runtimeKnown,
+			"classification", classification,
+			"sequence", sequence,
+			"header_size", headerSize,
+			"plain_body_len", len(body),
+			"body_len", len(wireBody),
+			"body_encoded", bodyEncoded,
+			"body_codec", bodyCodec,
+			"packet_len", len(packet))
+		s.logGamePacket(session, "SEND", "game-upper", packet,
+			"msg_id", msgID,
+			"runtime_cmd_name", runtimeName,
+			"runtime_cmd_known", runtimeKnown,
+			"classification", classification,
+			"header_seq", sequence,
+			"header_size", headerSize,
+			"plain_body_len", len(body),
+			"body_len", len(wireBody),
+			"body_encoded", bodyEncoded,
+			"body_codec", bodyCodec)
+	}
 	outcome, err := s.writeGameUpperPacketLockedWithOutcome(session, packet)
 	s.logCurrentWeddingWindowWire(session, msgID, classification, sequence, body, err == nil)
 	return outcome, err

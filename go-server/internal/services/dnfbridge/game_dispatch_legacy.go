@@ -17,34 +17,36 @@ func (s *Service) handleLegacyGamePacket(session *gameSession, raw []byte) (resu
 	}
 	defer func() { s.performanceUpperEnd(stage, packet.Header.Type, packet.Header.Cmd, started, resultErr) }()
 	body := normalizeLegacyGameBody(packet.Header.Type, packet.Body)
-	runtimeName := runtimeCmdPacketName(packet.Header.Cmd, packet.Header.Type)
-	runtimeKnown := runtimeCmdPacketKnown(packet.Header.Cmd, packet.Header.Type)
-	s.logGamePacket(session, "RECV", "game-legacy", raw,
-		"cmd", packet.Header.Cmd,
-		"type", packet.Header.Type,
-		"runtime_cmd_name", runtimeName,
-		"runtime_cmd_known", runtimeKnown,
-		"header_seq", packet.Header.Sequence,
-		"body_len", len(packet.Body))
-	s.logPacketEvent("game-legacy-meta",
-		"conn_id", session.connID,
-		"channel_id", session.channel.ID,
-		"cmd", packet.Header.Cmd,
-		"type", packet.Header.Type,
-		"runtime_cmd_name", runtimeName,
-		"runtime_cmd_known", runtimeKnown,
-		"sequence", packet.Header.Sequence,
-		"body_len", len(packet.Body),
-		"dispatch_body_len", len(body))
-	if len(body) != len(packet.Body) {
-		s.logPacketEvent("game-legacy-body-normalized",
-			"conn_id", session.connID,
-			"channel_id", session.channel.ID,
+	if !s.packetLogDisabled.Load() {
+		runtimeName := runtimeCmdPacketName(packet.Header.Cmd, packet.Header.Type)
+		runtimeKnown := runtimeCmdPacketKnown(packet.Header.Cmd, packet.Header.Type)
+		s.logGamePacket(session, "RECV", "game-legacy", raw,
+			"cmd", packet.Header.Cmd,
 			"type", packet.Header.Type,
 			"runtime_cmd_name", runtimeName,
 			"runtime_cmd_known", runtimeKnown,
-			"raw_body_len", len(packet.Body),
+			"header_seq", packet.Header.Sequence,
+			"body_len", len(packet.Body))
+		s.logPacketEvent("game-legacy-meta",
+			"conn_id", session.connID,
+			"channel_id", session.channel.ID,
+			"cmd", packet.Header.Cmd,
+			"type", packet.Header.Type,
+			"runtime_cmd_name", runtimeName,
+			"runtime_cmd_known", runtimeKnown,
+			"sequence", packet.Header.Sequence,
+			"body_len", len(packet.Body),
 			"dispatch_body_len", len(body))
+		if len(body) != len(packet.Body) {
+			s.logPacketEvent("game-legacy-body-normalized",
+				"conn_id", session.connID,
+				"channel_id", session.channel.ID,
+				"type", packet.Header.Type,
+				"runtime_cmd_name", runtimeName,
+				"runtime_cmd_known", runtimeKnown,
+				"raw_body_len", len(packet.Body),
+				"dispatch_body_len", len(body))
+		}
 	}
 	sequence := session.guild.purchaseSequence.observe(packet.Header.Sequence)
 	return s.handleGameCommandRequest(session, gameplayRequest{
@@ -334,12 +336,14 @@ func (s *Service) handleGameCommandRequest(session *gameSession, request gamepla
 		// scene tail and HUD gauge only. Replaying actor/finish-loading state at
 		// this callback leaves the current EXE update loop with a null actor.
 		if !isCurrentLegacyTownSceneReadyAck(body) {
-			s.logPacketEvent("game-legacy-town-scene-ready-ack-deferred",
-				"conn_id", session.connID,
-				"channel_id", session.channel.ID,
-				"type", typ,
-				"body_len", len(body),
-				"reason", "current_exe_type1345_u32_2_shape_required")
+			if !s.packetLogDisabled.Load() {
+				s.logPacketEvent("game-legacy-town-scene-ready-ack-deferred",
+					"conn_id", session.connID,
+					"channel_id", session.channel.ID,
+					"type", typ,
+					"body_len", len(body),
+					"reason", "current_exe_type1345_u32_2_shape_required")
+			}
 			return nil
 		}
 		s.logGameEvent(session, "game-legacy-town-scene-ready-ack-accepted",
@@ -367,13 +371,15 @@ func (s *Service) handleGameCommandRequest(session *gameSession, request gamepla
 	case dnfenum.GameType(dnfenum.CmdPacketInformNotice2nd):
 		return s.handleCurrentAccountNoticeProgress(session, dnfproto.DefaultChannelClassification, body)
 	case dnfenum.GameType(dnfenum.CmdPacketOverflowInfo):
-		s.logPacketEvent("game-legacy-passive-report-deferred",
-			"conn_id", session.connID,
-			"channel_id", session.channel.ID,
-			"type", typ,
-			"runtime_cmd_name", runtimeCmdPacketName(cmd, typ),
-			"body_len", len(body),
-			"reason", "client_runtime_report_no_reference_s2c_ack")
+		if !s.packetLogDisabled.Load() {
+			s.logPacketEvent("game-legacy-passive-report-deferred",
+				"conn_id", session.connID,
+				"channel_id", session.channel.ID,
+				"type", typ,
+				"runtime_cmd_name", runtimeCmdPacketName(cmd, typ),
+				"body_len", len(body),
+				"reason", "client_runtime_report_no_reference_s2c_ack")
+		}
 		return nil
 	case dnfenum.GameTypeCreateCharacter:
 		return s.handleGameCreateCharacter(session, body)

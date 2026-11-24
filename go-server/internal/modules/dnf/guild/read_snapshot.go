@@ -17,7 +17,6 @@ const guildReadSnapshotMaxBytes = 32 << 20
 
 type guildReadSnapshot struct {
 	registry Registry
-	encoded  map[uint32][]byte
 	owners   map[string]uint32
 }
 type guildReadSnapshotEntry struct {
@@ -54,17 +53,12 @@ func guildSnapshotCacheFor(namespace *r.GuildSnapshotNamespace) *guildReadSnapsh
 }
 
 func newGuildReadSnapshot(reg Registry) (*guildReadSnapshot, error) {
-	snapshot := &guildReadSnapshot{registry: Registry{Guilds: reg.Guilds, Ranking: reg.Ranking}, encoded: map[uint32][]byte{}, owners: map[string]uint32{}}
+	snapshot := &guildReadSnapshot{registry: Registry{Guilds: reg.Guilds, Ranking: reg.Ranking}, owners: map[string]uint32{}}
 	if reg.DungeonPolicy != nil {
 		policy := *reg.DungeonPolicy
 		snapshot.registry.DungeonPolicy = &policy
 	}
 	for id, g := range reg.Guilds {
-		encoded, err := json.Marshal(g)
-		if err != nil {
-			return nil, err
-		}
-		snapshot.encoded[id] = encoded
 		for characterID := range g.Members {
 			if _, dup := snapshot.owners[characterID]; dup {
 				return nil, ErrInvalidRegistry
@@ -119,8 +113,11 @@ func loadGuildReadSnapshot(ctx context.Context, settings r.SettingsRepository) (
 			return nil, err
 		}
 		raw := record.Values[registryStateKey]
-		digest := sha256.Sum256([]byte(raw))
-		if !exists || revision != "" && hex.EncodeToString(digest[:]) != revision {
+		rawBytes := []byte(raw)
+		digest := sha256.Sum256(rawBytes)
+		var hexBuf [64]byte
+		hex.Encode(hexBuf[:], digest[:])
+		if !exists || revision != "" && string(hexBuf[:]) != revision {
 			continue
 		}
 		after, stillFound, err := reader.LoadGuildSnapshotRevision(ctx)
@@ -132,7 +129,7 @@ func loadGuildReadSnapshot(ctx context.Context, settings r.SettingsRepository) (
 		}
 		reg := NewRegistry()
 		if strings.TrimSpace(raw) != "" {
-			if err = json.Unmarshal([]byte(raw), &reg); err != nil {
+			if err = json.Unmarshal(rawBytes, &reg); err != nil {
 				return nil, err
 			}
 			if err = validateRegistry(reg); err != nil {
@@ -230,11 +227,7 @@ func (snapshot *guildReadSnapshot) display(owner r.GuildOwner) (*Guild, error) {
 	if g == nil {
 		return nil, nil
 	}
-	var result Guild
-	if err := json.Unmarshal(snapshot.encoded[g.ID], &result); err != nil {
-		return nil, err
-	}
-	return &result, nil
+	return cloneGuild(g), nil
 }
 
 type GuildEntitlement struct {
