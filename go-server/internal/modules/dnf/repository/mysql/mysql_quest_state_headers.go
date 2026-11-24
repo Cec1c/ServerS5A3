@@ -2,7 +2,6 @@ package mysql
 
 import (
 	"context"
-	"database/sql"
 	"longheng.io/server/internal/modules/dnf/repository"
 )
 
@@ -41,7 +40,7 @@ func (s *mysqlQuestStore) LoadQuestStatesByIDs(ctx context.Context, id string, i
 			args[i] = id
 		}
 		for _, group := range []string{"states", "progress"} {
-			values, e := loadQuestHeaderProjection(ctx, s.router, states, id, group, questIDsSuffix(len(args)), args)
+			values, e := loadQuestStateProjection(ctx, s.router, states, "", id, group, questIDsSuffix(len(args)), args, false, true)
 			if e != nil {
 				return repository.QuestStateHeaders{}, false, e
 			}
@@ -65,41 +64,4 @@ func (s *mysqlQuestStore) LoadQuestStatesByIDs(ctx context.Context, id string, i
 		}
 	}
 	return result, true, nil
-}
-
-// loadQuestHeaderProjection reads only the quest header columns needed by the
-// narrow verification path, without loading extra rows or full quest records.
-func loadQuestHeaderProjection(
-	ctx context.Context,
-	router mysqlRouter,
-	statesTable, characterID, stateGroup, suffix string,
-	selectedArgs []any,
-) (map[int64]repository.QuestState, error) {
-	args := append([]any{characterID, stateGroup}, selectedArgs...)
-	query := router.selectQuery("SELECT quest_id, status, trigger_type, progress_value, reward_select_index, multiplier, state_updated_at FROM " + statesTable + " WHERE character_id = ? AND state_group = ?" + suffix + " ORDER BY quest_id")
-	rows, err := router.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var states map[int64]repository.QuestState
-	var questID int64
-	var state repository.QuestState
-	var updatedAt sql.NullTime
-	dest := []any{&questID, &state.Status, &state.TriggerType, &state.ProgressValue, &state.RewardSelectIndex, &state.Multiplier, &updatedAt}
-	for rows.Next() {
-		state = repository.QuestState{}
-		if err := rows.Scan(dest...); err != nil {
-			return nil, err
-		}
-		state.UpdatedAt = scanTime(updatedAt)
-		if states == nil {
-			states = make(map[int64]repository.QuestState)
-		}
-		states[questID] = state
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return states, nil
 }

@@ -22,7 +22,7 @@ func (s *Service) reconcileActiveQuestClearLinkedSubQuestsForDungeon(
 		return false, errDungeonQuestRepositoryUnavailable
 	}
 	characterID := strconv.FormatUint(uint64(session.selectedCharacterID), 10)
-	if _, found, err := repositories.Quest.Load(ctx, characterID); err != nil {
+	if _, found, err := dnfrepo.LoadQuestStatesByIDs(ctx, repositories.Quest, characterID); err != nil {
 		return false, err
 	} else if !found {
 		s.logGameEvent(session, "game-dungeon-quest-clear-linked-subquest-reconcile-skipped",

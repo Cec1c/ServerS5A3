@@ -3,6 +3,7 @@ package dnfbridge
 import (
 	"context"
 	"fmt"
+	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 	"strconv"
 
 	"longheng.io/server/internal/modules/dnf/dnfenum"
@@ -37,11 +38,11 @@ func (s *Service) currentRaidHoldingRequirements(ctx context.Context, session *g
 	}
 	for _, member := range state.Members {
 		id := strconv.Itoa(int(member.CharID))
-		record, found, err := repos.Quest.Load(ctx, id)
+		record, found, err := dnfrepo.LoadQuestStatesByIDs(ctx, repos.Quest, id, rule.QuestID, rule.AntonQuestID)
 		if err != nil {
 			return nil, err
 		}
-		if !found || record.CharacterID != id || !catalog.LukeEntryQuestsCompleted(rule, record) {
+		if !found || record.CharacterID != id || !catalog.LukeEntryQuestsCompleted(rule, dnfrepo.QuestRecord{CharacterID: record.CharacterID, States: record.States, Progress: record.Progress, PlanningPartial: true}) {
 			return nil, fmt.Errorf("Luke entry quests incomplete for member %s", id)
 		}
 	}

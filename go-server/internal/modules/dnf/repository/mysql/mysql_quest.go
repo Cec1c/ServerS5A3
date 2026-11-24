@@ -115,6 +115,9 @@ func loadSelectedQuestStates(ctx context.Context, router mysqlRouter, statesTabl
 }
 
 func loadQuestStatesWithActiveExtras(ctx context.Context, router mysqlRouter, statesTable, extraTable, characterID, stateGroup, suffix string, selectedArgs []any, activeExtras bool) (map[int64]repository.QuestState, error) {
+	return loadQuestStateProjection(ctx, router, statesTable, extraTable, characterID, stateGroup, suffix, selectedArgs, activeExtras, false)
+}
+func loadQuestStateProjection(ctx context.Context, router mysqlRouter, statesTable, extraTable, characterID, stateGroup, suffix string, selectedArgs []any, activeExtras, headersOnly bool) (map[int64]repository.QuestState, error) {
 	args := append([]any{characterID, stateGroup}, selectedArgs...)
 	query := router.selectQuery("SELECT quest_id, status, trigger_type, progress_value, reward_select_index, multiplier, state_updated_at FROM " + statesTable + " WHERE character_id = ? AND state_group = ?" + suffix + " ORDER BY quest_id")
 	rows, err := router.db.QueryContext(ctx, query, args...)
@@ -144,6 +147,9 @@ func loadQuestStatesWithActiveExtras(ctx context.Context, router mysqlRouter, st
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
+	}
+	if headersOnly {
+		return states, nil
 	}
 	if activeExtras {
 		active := make([]int64, 0)
