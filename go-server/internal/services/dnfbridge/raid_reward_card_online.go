@@ -19,6 +19,11 @@ type currentAntonRewardCard struct {
 	Committed   bool
 	CommittedAt time.Time
 	Manual      bool
+	// RefreshListTypes records the character containers written by the first
+	// successful grant. RefreshRecorded distinguishes that authoritative empty
+	// scope from an older card whose placements must be reconstructed.
+	RefreshListTypes []byte
+	RefreshRecorded  bool
 }
 
 type currentAntonRewardPacket struct {
@@ -354,6 +359,7 @@ func (s *Service) freezeCurrentAntonPartyCard(session *gameSession, captured run
 	}
 	copy := *card
 	copy.Plan = cloneCurrentAntonRewardPlan(card.Plan)
+	copy.RefreshListTypes = append([]byte(nil), card.RefreshListTypes...)
 	command := raid.RewardCommand{AccountID: b.MemberAccounts[member.CharID], CharacterID: strconv.Itoa(int(member.CharID)), InstanceID: b.InstanceID, Mode: b.Mode, Phase: b.Phase, Kind: 1, Card: card.Card, MinimumClears: minimum, OwnedClears: clears, Fingerprint: card.Plan.Fingerprint, CompletedAt: b.PhaseCompletedAt}
 	return copy, command, nil
 }
@@ -421,6 +427,7 @@ func (s *Service) handleCurrentAntonRewardCard(session *gameSession, op uint16, 
 		if selected != nil && selected.Plan.Fingerprint == command.Fingerprint && selected.Card == command.Card {
 			markCurrentRaidCardCommitted(selected, time.Now(), true)
 			selected.Plan.FateGranted = result.Plan.FateGranted
+			recordCurrentAntonRewardCardRefresh(selected, result)
 			if flow := live.Battle.RewardFlow[command.Phase]; flow != nil {
 				flow.PartyManual = true
 				markCurrentAntonPartyCommittedLocked(flow, time.Now())
@@ -429,6 +436,8 @@ func (s *Service) handleCurrentAntonRewardCard(session *gameSession, op uint16, 
 	}
 	s.raidMu.Unlock()
 	card.Plan.FateGranted = result.Plan.FateGranted
+	markCurrentRaidCardCommitted(&card, time.Now(), true)
+	recordCurrentAntonRewardCardRefresh(&card, result)
 	items := currentAntonPartyDisplayItems(card.Plan)
 	display, err := raid.BuildRewardListBody(1, []raid.RewardDisplayCard{{CharacterID: session.selectedCharacterID, CardType: card.Card, Items: items}})
 	if err != nil {
@@ -438,18 +447,10 @@ func (s *Service) handleCurrentAntonRewardCard(session *gameSession, op uint16, 
 		return err
 	}
 	// Refresh from persisted assets, also on a replay after a prior lost write.
-	if err := s.sendSelectedCurrentContainerListsRefresh(session, "raid_party_card_after_commit"); err != nil {
+	// The personal commit receipt prevents the following flow projection from
+	// reloading the same containers again.
+	if err := s.refreshCurrentAntonManualRewardEffects(session, state, card, "raid_party_card_after_commit"); err != nil {
 		return err
-	}
-	if result.LedgerChanged || result.Replayed && currentAntonPlanContainsFate(card.Plan) {
-		if err := s.refreshCurrentFateSnapshot(session); err != nil {
-			return err
-		}
-	}
-	if !currentRaidRewardVouchers(card.Plan).IsZero() {
-		if err := s.sendCurrentAccountWallet(session); err != nil {
-			return err
-		}
 	}
 	s.notifyCurrentRaidRewardMailbox(session.selectedCharacterID, result.MailboxChanged)
 	// The periodic flow projects current-squad reveals to viewers whose movie

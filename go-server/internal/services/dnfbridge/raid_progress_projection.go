@@ -74,6 +74,7 @@ type currentRaidProjectionOwner struct {
 	rewardScreenSent            bool
 	rewardFlowIdentity          currentRaidProjectionIdentity
 	rewardFlowSignature         [32]byte
+	rewardRefreshReceipts       [2]currentRaidPersonalRewardRefreshReceipt
 	rewardDisplayIdentity       currentRaidProjectionIdentity
 	rewardDisplaySignature      [32]byte
 	rewardListIdentity          currentRaidProjectionIdentity
