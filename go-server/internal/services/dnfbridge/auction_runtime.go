@@ -572,7 +572,7 @@ func (s *Service) registerCurrentAuctionItemLocked(session *gameSession, body []
 	if count > stack.Count {
 		return reject("count", dnfauction.ErrItemUnavailable)
 	}
-	character, found, err := repositories.Character.Load(ctx, characterID)
+	character, found, err := dnfrepo.LoadCharacterMirrorStats(ctx, repositories.Character, characterID)
 	if err != nil || !found {
 		return reject("load_character", err)
 	}

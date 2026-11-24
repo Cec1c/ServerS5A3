@@ -80,7 +80,7 @@ func (s *Service) rememberLastOnlineCharacter(ctx context.Context, session *game
 	// 选角序列 = bind 时分配的全 bridge 单调 generation：与 remember 的调用时机无关，
 	// 所以旧 session 即便更晚调用（或阻塞更久）也拿不到更大的序列。
 	seq := identity.generation
-	character, found, err := repositories.Character.Load(ctx, strconv.FormatUint(uint64(charID), 10))
+	character, found, err := dnfrepo.LoadCharacterIdentity(ctx, repositories.Character, strconv.FormatUint(uint64(charID), 10))
 	if err != nil || !found || strings.TrimSpace(character.AccountID) != accountID {
 		return
 	}

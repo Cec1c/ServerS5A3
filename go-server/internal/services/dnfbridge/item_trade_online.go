@@ -192,7 +192,7 @@ func (s *Service) addOnlineItemTradeGold(session *gameSession, request inventory
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), currentRepositorySnapshotTimeout)
 	defer cancel()
-	character, found, err := repositories.Character.Load(ctx, strconv.Itoa(int(session.selectedCharacterID)))
+	character, found, err := dnfrepo.LoadCharacterMirrorStats(ctx, repositories.Character, strconv.Itoa(int(session.selectedCharacterID)), "gold")
 	if err != nil || !found || int64(request.MoveCount) > character.Stats["gold"] {
 		return s.sendGameUpperFailure(session, currentItemTradeMoveMsg, 1)
 	}

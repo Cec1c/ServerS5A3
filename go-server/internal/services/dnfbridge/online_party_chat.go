@@ -52,7 +52,7 @@ func (s *Service) handleCurrentPartyChat(session *gameSession, op uint16, reques
 	if !available || repos.Character == nil {
 		return reject()
 	}
-	actor, found, err := repos.Character.Load(ctx, strconv.Itoa(int(identity.character)))
+	actor, found, err := dnfrepo.LoadCharacterMirrorStats(ctx, repos.Character, strconv.Itoa(int(identity.character)))
 	if err != nil || !found || account == "" || actor.AccountID != account {
 		return reject()
 	}

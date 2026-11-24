@@ -3,6 +3,7 @@ package dnfbridge
 import (
 	"context"
 	"fmt"
+	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 	"strconv"
 	"strings"
 
@@ -57,7 +58,7 @@ func (s *Service) handleCurrentDungeonRidableReport(session *gameSession, reques
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
 	defer cancel()
-	character, found, err := repos.Character.Load(ctx, strconv.Itoa(int(identity.character)))
+	character, found, err := dnfrepo.LoadCharacterIdentity(ctx, repos.Character, strconv.Itoa(int(identity.character)))
 	if err != nil || !found || accountID == "" || strings.TrimSpace(character.AccountID) != accountID {
 		return reject("character_account_mismatch")
 	}

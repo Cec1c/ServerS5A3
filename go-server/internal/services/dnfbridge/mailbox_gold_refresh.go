@@ -3,6 +3,7 @@ package dnfbridge
 import (
 	"context"
 	"fmt"
+	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 	"strconv"
 )
 
@@ -19,7 +20,7 @@ func (s *Service) sendCommittedCharacterGold(session *gameSession) error {
 	}
 	ctx, cancel := context.WithTimeout(session.gameTransportContext(), createWriteTimeout)
 	defer cancel()
-	character, found, err := r.Character.Load(ctx, strconv.Itoa(int(identity.character)))
+	character, found, err := dnfrepo.LoadCharacterMirrorStats(ctx, r.Character, strconv.Itoa(int(identity.character)), "gold")
 	if err != nil {
 		return err
 	}

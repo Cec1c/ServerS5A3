@@ -2,6 +2,7 @@ package dnfbridge
 
 import (
 	"context"
+	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 	"strconv"
 	"strings"
 )
@@ -41,7 +42,7 @@ func (s *Service) handleCurrentUserChannel(session *gameSession, op uint16, clas
 	ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
 	defer cancel()
 	sourceID := strconv.Itoa(int(identity.character))
-	source, found, err := repositories.Character.Load(ctx, sourceID)
+	source, found, err := dnfrepo.LoadCharacterMirrorStats(ctx, repositories.Character, sourceID, "server_group_id")
 	if err != nil || !found || source.CharacterID != sourceID || source.AccountID != s.accountIDForSession(session) || !s.boundGameSessionCharacterCurrent(identity) {
 		return fail(0, "source_owner_unverified")
 	}
@@ -57,7 +58,7 @@ func (s *Service) handleCurrentUserChannel(session *gameSession, op uint16, clas
 	if err != nil || !exists {
 		return fail(0, "target_missing")
 	}
-	target, found, err := repositories.Character.Load(ctx, id)
+	target, found, err := dnfrepo.LoadCharacterMirrorStats(ctx, repositories.Character, id, "server_group_id")
 	key, parseErr := strconv.ParseUint(id, 10, 16)
 	targetGroup := target.Stats["server_group_id"]
 	if err != nil || !found || parseErr != nil || key == 0 || target.CharacterID != id || target.Name != request.Name || targetGroup < 0 || targetGroup >= 250 || targetGroup != int64(request.ServerGroup) {

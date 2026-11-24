@@ -46,7 +46,7 @@ func (s *Service) currentLukeSelectorProgress(ctx context.Context, session *game
 		return nil, fmt.Errorf("Luke progress repository unavailable")
 	}
 	id := strconv.Itoa(int(session.selectedCharacterID))
-	character, found, err := repos.Character.Load(ctx, id)
+	character, found, err := dnfrepo.LoadCharacterIdentity(ctx, repos.Character, id)
 	if err != nil {
 		return nil, err
 	}

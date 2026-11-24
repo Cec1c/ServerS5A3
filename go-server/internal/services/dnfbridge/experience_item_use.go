@@ -140,7 +140,7 @@ func (s *Service) handleCurrentExperienceItemUse(session *gameSession, body []by
 		return s.answerRejectedExperienceItem(session, slotIndex, stack.ItemID, "not_a_skill_book", err)
 	}
 
-	character, characterFound, err := repositories.Character.Load(ctx, characterID)
+	character, characterFound, err := dnfrepo.LoadCharacterMirrorStats(ctx, repositories.Character, characterID)
 	if err != nil {
 		return fmt.Errorf("load increase-status character: %w", err)
 	}

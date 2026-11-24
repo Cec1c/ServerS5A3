@@ -514,7 +514,7 @@ func (s *Service) handleCurrentGuildCreatePermit(session *gameSession, body []by
 		if !found || target.session.guild.createInvitation != nil || target.session.guild.incomingInvitation != nil {
 			return dnfguild.ErrCharacterNotFound
 		}
-		promoter, found, err := repositories.Character.Load(ctx, id)
+		promoter, found, err := dnfrepo.LoadCharacterIdentity(ctx, repositories.Character, id)
 		if err != nil || !found || promoter.AccountID != s.accountIDForSession(target.session) {
 			return dnfguild.ErrCharacterNotFound
 		}
