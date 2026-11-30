@@ -48,6 +48,8 @@ type gameSession struct {
 	// Written and read only by this session's serial event owner.
 	performanceEventQueuedAt          time.Time
 	privateFestivalCommittedSerial    uint64                         // protected by Service.mu; survives character switches
+	privateFestivalBuyCount           uint32                         // 账号累计购买套数（多买多送计数包）
+	privateFestivalBonus              []currentCeraShopBonusItem     // 本次购买的档位赠礼，写进 op64 bonus 行
 	dungeonPermissionMigrationAccount string                         // 只记本会话已完成归并的账号，不缓存权限值。
 	peerProfileSubscription           currentPeerProfileSubscription // protected by Service.mu
 	// CMD1497 reuses the page cursor only for the exact viewer character and
