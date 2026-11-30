@@ -81,6 +81,12 @@ func (u *mysqlGuildUnitOfWork) withinGuild(ctx context.Context, owners []reposit
 		return err
 	}
 	base := newMySQLGroupFromRouter(router, false)
+	if len(ordered) == 1 && !presenceOnly {
+		base.Character.(*mysqlCharStore).trackStatChanges = true
+		if withInventory {
+			enableInventoryDeltaTracking(base)
+		}
+	}
 	if store, ok := base.Settings.(*mysqlSettingsStore); ok {
 		store.cacheLockedReads = true
 	}
@@ -126,7 +132,12 @@ func (u *mysqlGuildUnitOfWork) withinGuild(ctx context.Context, owners []reposit
 			}
 			continue
 		}
-		if _, _, err = group.Character.Load(ctx, owner.CharacterID); err != nil {
+		if len(ordered) == 1 {
+			_, _, err = repository.LoadCharacterIdentity(ctx, group.Character, owner.CharacterID)
+		} else {
+			_, _, err = group.Character.Load(ctx, owner.CharacterID)
+		}
+		if err != nil {
 			return err
 		}
 	}

@@ -152,7 +152,7 @@ func (s *Service) sendCurrentAntonRewardFlowProjection(session *gameSession, cap
 	var signature [32]byte
 	copy(signature[:], hash.Sum(nil))
 	if o.rewardFlowIdentity == identity && o.rewardFlowSignature == signature {
-		return nil
+		return s.refreshCurrentAntonPersonalRewardEffectsLocked(session, state, o, "raid_owned_reward_flow_after_commit")
 	}
 	// The authoritative card list and the later phase-break transition are
 	// distinct deliveries. Finishing the display must not replay the same
@@ -226,7 +226,7 @@ func (s *Service) sendCurrentAntonRewardFlowProjection(session *gameSession, cap
 		packets = filtered
 	}
 	if len(packets) == 0 {
-		return nil
+		return s.refreshCurrentAntonPersonalRewardEffectsLocked(session, state, o, "raid_owned_reward_flow_after_commit")
 	}
 	if !f.FinishedAt.IsZero() && f.Mode != 3 && !f.Single && f.Phase == 0 {
 		remaining := int64(time.Until(f.BreakUntil).Seconds())
@@ -261,27 +261,8 @@ func (s *Service) sendCurrentAntonRewardFlowProjection(session *gameSession, cap
 			break
 		}
 	}
-	if err := s.sendSelectedCurrentContainerListsRefresh(session, "raid_owned_reward_flow_after_commit"); err != nil {
-		o.failed = true
-		if session.conn != nil {
-			_ = session.conn.Close()
-		}
+	if err := s.refreshCurrentAntonPersonalRewardEffectsLocked(session, state, o, "raid_owned_reward_flow_after_commit"); err != nil {
 		return err
-	}
-	if err := s.refreshCurrentRaidFateSnapshot(session); err != nil {
-		return err
-	}
-	for _, card := range []*currentAntonRewardCard{f.Party[session.selectedCharacterID], f.Squad[session.selectedCharacterID]} {
-		if card != nil && card.Committed && !currentRaidRewardVouchers(card.Plan).IsZero() {
-			if err := s.sendCurrentAccountWallet(session); err != nil {
-				o.failed = true
-				if session.conn != nil {
-					_ = session.conn.Close()
-				}
-				return err
-			}
-			break
-		}
 	}
 	if trackedScreen {
 		for _, packet := range packets {

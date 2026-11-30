@@ -17,7 +17,7 @@ OUTPUT="$ROOT/dist/$GOOS-$GOARCH"
 mkdir -p "$OUTPUT"
 cd "$ROOT/go-server"
 if [ "$COMPONENT" = all ] || [ "$COMPONENT" = server ]; then
-  "$GO_EXE" build -buildvcs=false -mod=readonly -trimpath -o "$OUTPUT/DNF90Server$EXT" ./cmd/server/dnf90
+  "$GO_EXE" build -buildvcs=false -mod=readonly -trimpath -tags timetzdata -o "$OUTPUT/DNF90Server$EXT" ./cmd/server/dnf90
 fi
 if [ "$COMPONENT" = all ] || [ "$COMPONENT" = control ]; then
   "$GO_EXE" build -buildvcs=false -mod=readonly -trimpath -o "$OUTPUT/DNF90Control$EXT" ./cmd/server/control

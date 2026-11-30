@@ -2,7 +2,6 @@ package mysql
 
 import (
 	"context"
-	"reflect"
 
 	"longheng.io/server/internal/modules/dnf/repository"
 )
@@ -10,7 +9,7 @@ import (
 // 只处理已锁读宠物的成长字段；进化、增删宠物、实例或神器变化均回原完整写入。
 // 先检查整份快照，再发SQL，不能在发现不支持的变化前写入部分条目。
 func savePetGrowthChanges(ctx context.Context, database SQLDB, entriesTable, tokensTable string, before, after repository.PetRecord) (bool, error) {
-	if len(before.Entries) != len(after.Entries) || !reflect.DeepEqual(before.Artifacts, after.Artifacts) {
+	if len(before.Entries) != len(after.Entries) || !petArtifactsEqual(before.Artifacts, after.Artifacts) {
 		return false, nil
 	}
 	for key, current := range after.Entries {
@@ -21,7 +20,7 @@ func savePetGrowthChanges(ctx context.Context, database SQLDB, entriesTable, tok
 		previous.Level, previous.Exp = current.Level, current.Exp
 		previous.Satiety, previous.SatietyMicros = current.Satiety, current.SatietyMicros
 		previous.AppliedClearTokens, previous.AppliedClearTokenOrder = current.AppliedClearTokens, current.AppliedClearTokenOrder
-		if !reflect.DeepEqual(previous, current) {
+		if !petEntryEqual(previous, current) {
 			return false, nil
 		}
 	}
@@ -33,7 +32,7 @@ func savePetGrowthChanges(ctx context.Context, database SQLDB, entriesTable, tok
 				return true, err
 			}
 		}
-		if reflect.DeepEqual(previous.AppliedClearTokens, current.AppliedClearTokens) && reflect.DeepEqual(previous.AppliedClearTokenOrder, current.AppliedClearTokenOrder) {
+		if equalMap(previous.AppliedClearTokens, current.AppliedClearTokens) && equalSlice(previous.AppliedClearTokenOrder, current.AppliedClearTokenOrder) {
 			continue
 		}
 		// 有界回执顺序保留原索引语义；用既有批量器合并写回，避免128次逐行往返。

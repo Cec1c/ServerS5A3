@@ -65,7 +65,17 @@ func (c accountMailSQLConn) QueryContext(_ context.Context, q string, _ []driver
 	}
 	fields := strings.Split(strings.Split(strings.TrimPrefix(q, "SELECT "), " FROM ")[0], ",")
 	rows := &pairSQLRows{columns: fields}
-	if strings.HasPrefix(q, "SELECT character_id, account_id,") {
+	if strings.HasPrefix(q, "SELECT account_id FROM ") {
+		if c.s.scenario != "account_missing" {
+			rows.rows = [][]driver.Value{{"a"}}
+		}
+	} else if strings.HasPrefix(q, "SELECT character_id, account_id FROM ") {
+		owner := "a"
+		if c.s.scenario == "foreign_owner" {
+			owner = "b"
+		}
+		rows.rows = [][]driver.Value{{"19", owner}}
+	} else if strings.HasPrefix(q, "SELECT character_id, account_id,") {
 		vals := make([]driver.Value, len(fields))
 		for i := range vals {
 			vals[i] = int64(0)
@@ -214,7 +224,7 @@ func TestMySQLAccountMailboxLocksAccountBeforeCharacter(t *testing.T) {
 		if !strings.HasSuffix(query, " FOR UPDATE") {
 			continue
 		}
-		if accountLocked < 0 && strings.HasPrefix(query, "SELECT account_id,") {
+		if accountLocked < 0 && strings.HasPrefix(query, "SELECT account_id FROM ") {
 			accountLocked = index
 		}
 		if characterLocked < 0 && strings.HasPrefix(query, "SELECT character_id,") {

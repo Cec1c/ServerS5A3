@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"longheng.io/server/internal/modules/dnf/accountnotice"
 	proto "longheng.io/server/internal/modules/dnf/protocol"
+	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 	"strconv"
 	"strings"
 )
@@ -27,7 +28,7 @@ func (s *Service) handleCurrentAccountNoticeProgress(session *gameSession, class
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
 	defer cancel()
-	character, found, err := repos.Character.Load(ctx, strconv.Itoa(int(session.selectedCharacterID)))
+	character, found, err := dnfrepo.LoadCharacterMirrorStats(ctx, repos.Character, strconv.Itoa(int(session.selectedCharacterID)), "delete_flag")
 	if err != nil || !found || character.AccountID != accountID || character.Stats["delete_flag"] != 0 {
 		return nil
 	}

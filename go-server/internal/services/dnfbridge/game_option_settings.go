@@ -685,7 +685,7 @@ func (s *Service) sendAccountHotkeyNotice(session *gameSession, source string, a
 			cancel()
 			return nil
 		}
-		character, characterFound, characterErr := repos.Character.Load(ctx, id)
+		character, characterFound, characterErr := dnfrepo.LoadCharacterMirrorStats(ctx, repos.Character, id)
 		if characterErr != nil || !characterFound ||
 			strings.TrimSpace(character.AccountID) != strings.TrimSpace(accountID) ||
 			strings.TrimSpace(s.accountIDForSession(session)) != strings.TrimSpace(accountID) ||

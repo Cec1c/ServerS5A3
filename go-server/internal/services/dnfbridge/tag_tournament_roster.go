@@ -140,7 +140,7 @@ func (s *Service) handleCurrentTagTournamentSetRoster(p *gameSession, body []byt
 	}
 	repositories, _ := s.repositoryGroup()
 	stage = "current_record"
-	ch, found, err := repositories.Character.Load(ctx, current)
+	ch, found, err := repo.LoadCharacterMirrorStats(ctx, repositories.Character, current, "town_id")
 	if err != nil {
 		return fail(err)
 	}

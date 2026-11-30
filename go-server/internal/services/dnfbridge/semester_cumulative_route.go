@@ -41,7 +41,11 @@ func (s *Service) sendCurrentSemesterCumulative(session *gameSession, identity b
 	if err != nil {
 		return err
 	}
-	defer s.releaseCurrentCharacterAssets(reservation)
+	defer func() {
+		if reservation != nil {
+			s.releaseCurrentCharacterAssets(reservation)
+		}
+	}()
 	// This is a read of an existing campaign, never a first-claim activation.
 	campaign, found, err := oe.LoadEpicCampaign(ctx, g.Settings)
 	if err != nil {
@@ -52,18 +56,38 @@ func (s *Service) sendCurrentSemesterCumulative(session *gameSession, identity b
 	}
 	now := s.gameplayNow()
 	characterID := strconv.Itoa(int(identity.character))
-	proj, found, err := repo.LoadCharacterExtraStats(ctx, g.Character, characterID, oe.SemesterCharacterStatKeys(campaign)...)
-	if err != nil {
-		return err
-	}
-	if !found || proj.CharacterID != characterID || proj.AccountID != account {
-		return oe.ErrOwnerUnavailable
-	}
-	ch := repo.CharacterRecord{
-		CharacterID: proj.CharacterID,
-		AccountID:   proj.AccountID,
-		Level:       proj.Level,
-		Stats:       proj.Stats,
+	var ch repo.CharacterRecord
+	for attempt := 0; attempt < 2; attempt++ {
+		proj, found, loadErr := repo.LoadCharacterExtraStats(ctx, g.Character, characterID, oe.SemesterCharacterStatKeys(campaign)...)
+		if loadErr != nil {
+			return loadErr
+		}
+		if !found || proj.CharacterID != characterID || proj.AccountID != account {
+			return oe.ErrOwnerUnavailable
+		}
+		ch = repo.CharacterRecord{CharacterID: proj.CharacterID, AccountID: proj.AccountID, Level: proj.Level, Stats: proj.Stats}
+		if campaign.Version == oe.EpicCampaignContinuousVersion && oe.EpicContinuityReady(ch) {
+			break
+		}
+		if attempt != 0 {
+			return oe.ErrOwnerUnavailable
+		}
+		// The first projection upgrades this character under the existing asset
+		// transaction. Later ticks keep using the narrow projection above.
+		s.releaseCurrentCharacterAssets(reservation)
+		reservation = nil
+		if !s.boundGameSessionCharacterCurrent(identity) {
+			return oe.ErrOwnerUnavailable
+		}
+		campaign, err = s.currentEpicCampaign(session)
+		if err != nil {
+			return err
+		}
+		reservation, err = s.reserveCurrentCharacterAssets(ctx, identity, rawAccount)
+		if err != nil {
+			return err
+		}
+		now = s.gameplayNow()
 	}
 	state, err := oe.SemesterCharacterSnapshot(ch, campaign, now)
 	if err != nil {
@@ -76,6 +100,7 @@ func (s *Service) sendCurrentSemesterCumulative(session *gameSession, identity b
 	// Binding mutations must not wait behind a slow socket. The immutable
 	// identity is checked again after releasing the read reservation.
 	s.releaseCurrentCharacterAssets(reservation)
+	reservation = nil
 	if ctx.Err() != nil || !s.currentSemesterCumulativeEnabled() || !s.boundGameSessionCharacterCurrent(identity) {
 		return oe.ErrOwnerUnavailable
 	}

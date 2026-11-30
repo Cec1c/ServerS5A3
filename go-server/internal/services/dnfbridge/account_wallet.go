@@ -28,7 +28,7 @@ func (s *Service) loadCurrentAccountCera(ctx context.Context, repositories dnfre
 	if repositories.Account == nil {
 		return 0
 	}
-	account, found, err := repositories.Account.Load(ctx, s.accountIDForSession(sessions...))
+	account, found, err := loadReadOnlyAccountMetadata(ctx, repositories.Account, s.accountIDForSession(sessions...), "account_cera")
 	if err != nil || !found {
 		return 0
 	}
@@ -44,7 +44,7 @@ func (s *Service) sendCurrentAccountWallet(session *gameSession, onlyWithTokens 
 	if !ok || r.Account == nil {
 		return nil
 	}
-	account, found, err := r.Account.Load(context.Background(), s.accountIDForSession(session))
+	account, found, err := loadReadOnlyAccountMetadata(context.Background(), r.Account, s.accountIDForSession(session), "account_cera", "account_token_cera", "account_happy_token_cera")
 	if err != nil {
 		return err
 	}

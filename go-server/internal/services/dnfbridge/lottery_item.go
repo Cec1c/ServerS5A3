@@ -262,7 +262,23 @@ func (s *Service) buildCurrentLotteryResultBody(
 		return nil, errCurrentBoosterOwnerUnavailable
 	}
 	characterID := strconv.Itoa(int(session.selectedCharacterID))
-	inventory, found, err := repositories.Inventory.Load(ctx, characterID)
+	var inventory dnfrepo.InventoryRecord
+	var found bool
+	var err error
+	if s.options.currentClientVersion == "official-24.9" {
+		keys := make([]string, 0, len(result.RewardSlotDeltas))
+		for _, delta := range result.RewardSlotDeltas {
+			if delta.ListType == dnfrepo.MainInventoryListType {
+				keys = append(keys, currentCeraShopInventorySlotKey(delta.ListType, delta.SlotIndex))
+			}
+		}
+		var projection dnfrepo.InventorySlotKeys
+		projection, found, err = dnfrepo.LoadInventorySlotKeys(ctx, repositories.Inventory, characterID, keys, nil)
+		// Pure packet projection below; never passed to an asset owner or Save.
+		inventory = dnfrepo.InventoryRecord{CharacterID: projection.CharacterID, Slots: projection.Slots}
+	} else {
+		inventory, found, err = repositories.Inventory.Load(ctx, characterID)
+	}
 	if err != nil || !found {
 		return nil, errCurrentBoosterOwnerUnavailable
 	}

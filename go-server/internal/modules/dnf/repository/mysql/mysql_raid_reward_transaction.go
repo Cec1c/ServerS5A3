@@ -87,11 +87,11 @@ func (u *mysqlAccountCharacterAssetUnitOfWork) withinAccountCharacterMailboxAsse
 		ledger = &rentalScopedAccountRepository{accountID: accountID, base: txGroup.Account}
 		// Keep the same account-first lock order used by the ledger asset
 		// transaction and account material/pickup writers.
-		record, found, err := ledger.Load(ctx, accountID)
+		found, err := txRouter.lockAccountRow(ctx, accountID)
 		if err != nil {
 			return errors.Join(err, tx.Rollback())
 		}
-		if !found || record.AccountID != accountID {
+		if !found {
 			return errors.Join(repository.ErrAccountCharacterAssetTransactionUnavailable, tx.Rollback())
 		}
 	}
@@ -99,7 +99,7 @@ func (u *mysqlAccountCharacterAssetUnitOfWork) withinAccountCharacterMailboxAsse
 	characters := &rentalScopedCharacterRepository{characterID: characterID, base: txGroup.Character}
 	inventories := &rentalScopedInventoryRepository{characterID: characterID, base: txGroup.Inventory}
 	equipment := &rentalScopedEquipmentRepository{characterID: characterID, base: txGroup.Equipment}
-	character, found, err := characters.Load(ctx, characterID)
+	character, found, err := repository.LoadCharacterIdentity(ctx, characters, characterID)
 	if err != nil {
 		return errors.Join(err, tx.Rollback())
 	}

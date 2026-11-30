@@ -190,7 +190,7 @@ func (s *Service) handleCurrentGuildApplicationList(session *gameSession, _ []by
 	}
 	var rows []dnfguild.Application
 	for _, a := range applications {
-		c, found, err := repos.Character.Load(ctx, a.CharacterID)
+		c, found, err := dnfrepo.LoadCharacterMirrorStats(ctx, repos.Character, a.CharacterID, "grow_type")
 		if err != nil {
 			return err
 		}
@@ -226,7 +226,7 @@ func (s *Service) decideCurrentGuildApplication(session *gameSession, body []byt
 		return err
 	}
 	targetID := strconv.FormatUint(uint64(id), 10)
-	target, found, err := repos.Character.Load(ctx, targetID)
+	target, found, err := dnfrepo.LoadCharacterIdentity(ctx, repos.Character, targetID)
 	if err != nil {
 		return err
 	}

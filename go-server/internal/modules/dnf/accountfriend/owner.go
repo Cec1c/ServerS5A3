@@ -154,11 +154,11 @@ func (o *Owner) change(ctx context.Context, cmd Command, mutation func(repo.Acco
 	if strings.TrimSpace(cmd.AccountID) == "" || strings.TrimSpace(cmd.TargetAccountID) == "" || cmd.AccountID == cmd.TargetAccountID || strings.TrimSpace(cmd.TargetName) == "" || len(utf16.Encode([]rune(cmd.Text))) > 40 || strings.ContainsAny(cmd.Text, "\x00\r\n") {
 		return ErrIdentity
 	}
-	character, found, err := o.repositories.Character.Load(ctx, cmd.CharacterID)
+	identity, found, err := repo.LoadCharacterIdentity(ctx, o.repositories.Character, cmd.CharacterID)
 	if err != nil {
 		return err
 	}
-	if !found || character.AccountID != cmd.AccountID {
+	if !found || identity.AccountID != cmd.AccountID {
 		return ErrIdentity
 	}
 	return writer.UpdateMetadataPair(ctx, cmd.AccountID, cmd.TargetAccountID, func(a, b repo.AccountRecord) (map[string]string, map[string]string, error) {

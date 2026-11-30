@@ -178,9 +178,12 @@ func TestRealPVFAntonNextPhaseRequiresRewardsThenLeaderStartNoNewTicket(t *testi
 		t.Fatal(errs)
 	}
 	before, _, _ := f.repos.Inventory.Load(context.Background(), "19")
-	state, ok, err := f.service.startRuntimeRaidWithEntryCost(session)
+	state, entryCostChanges, ok, err := f.service.startRuntimeRaidWithEntryCostChanges(session)
 	if !ok || err != nil || state.Battle.Phase != 1 || state.Battle.PhaseCompleted || len(state.Battle.MemberClears) != 0 || len(state.Battle.ClearedRuns) != 8 || len(f.service.raidWeeklyIntents) != 0 {
 		t.Fatal("completed phase did not prepare actual next phase", ok, err)
+	}
+	if len(entryCostChanges) != 0 {
+		t.Fatalf("second phase returned entry-cost inventory changes: %+v", entryCostChanges)
 	}
 	after, _, _ := f.repos.Inventory.Load(context.Background(), "19")
 	if !reflect.DeepEqual(before, after) {

@@ -90,7 +90,7 @@ func (o *Owner) SaleHistory(ctx context.Context, characterID, accountID string) 
 	if o == nil || strings.TrimSpace(characterID) == "" || strings.TrimSpace(accountID) == "" {
 		return nil, ErrInvalidRequest
 	}
-	c, found, err := o.repositories.Character.Load(ctx, characterID)
+	c, found, err := repo.LoadCharacterMirrorStats(ctx, o.repositories.Character, characterID, "delete_flag")
 	if err != nil {
 		return nil, err
 	}

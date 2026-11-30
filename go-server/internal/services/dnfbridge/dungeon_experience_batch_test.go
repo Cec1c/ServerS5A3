@@ -28,7 +28,7 @@ func (p *deathBurstSettlementProbe) WithinCharacterSettlement(ctx context.Contex
 	return p.base.WithinCharacterSettlement(ctx, id, apply)
 }
 
-func prepareDeathBurstCapsule(t *testing.T, s *Service, repos dnfrepo.Group) {
+func prepareDeathBurstCapsule(t testing.TB, s *Service, repos dnfrepo.Group) {
 	t.Helper()
 	source := adventureShopExpirationSource("")
 	source[adventuregroup.AdventureSystem2018Path] = strings.ReplaceAll(source[adventuregroup.AdventureSystem2018Path], "[capsule max exp]\n10\n", "[capsule max exp]\n1000\n")

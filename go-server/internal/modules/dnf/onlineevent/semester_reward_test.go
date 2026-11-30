@@ -58,7 +58,7 @@ func TestSemesterActual369dCatalogAndMail(t *testing.T) {
 func semesterTest(t *testing.T) (repo.Group, *SemesterCatalog, SemesterClaimCommand) {
 	t.Helper()
 	g := weeklyTestRepos(t)
-	c := epicTestCampaign(t, g)
+	c := legacyEpicTestCampaign(t, g)
 	now := c.Ends.Add(-time.Hour)
 	k := SemesterJournalKey(c)
 	ch, _, _ := g.Character.Load(nil, "1")

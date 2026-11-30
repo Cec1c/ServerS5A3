@@ -85,14 +85,13 @@ func (o *Owner) Plan(ctx context.Context, cmd Command) (PlanResult, error) {
 		return PlanResult{}, ErrQuestIDRequired
 	}
 	characterID := strconv.FormatUint(uint64(cmd.SelectedCharacterID), 10)
-	character, ok, err := o.characters.Load(ctx, characterID)
+	character, ok, err := dnfrepo.LoadCharacterIdentity(ctx, o.characters, characterID)
 	if err != nil {
 		return PlanResult{}, err
 	}
 	if !ok {
 		return PlanResult{}, ErrCharacterNotFound
 	}
-	character = dnfrepo.CloneCharacter(character)
 	record, ok, err := o.quests.Load(ctx, characterID)
 	if err != nil {
 		return PlanResult{}, err

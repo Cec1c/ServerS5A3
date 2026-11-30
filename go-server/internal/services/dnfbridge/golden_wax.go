@@ -22,7 +22,7 @@ func (s *Service) tryCurrentGoldenWax(ctx context.Context, session *gameSession,
 		return false, nil
 	}
 	characterID := strconv.Itoa(int(session.selectedCharacterID))
-	preview, found, err := repos.Inventory.Load(ctx, characterID)
+	preview, found, err := dnfrepo.LoadInventorySlotKeys(ctx, repos.Inventory, characterID, []string{fmt.Sprintf("0:%d", request.MaterialSlot)}, nil)
 	if err != nil || !found {
 		return true, s.sendGameUpperFailure(session, currentResetItemAttrOpcode, 2)
 	}

@@ -107,14 +107,8 @@ func (u *mysqlCharacterSettlementUnitOfWork) withinSettlement(ctx context.Contex
 	if store, ok := base.Settings.(*mysqlSettingsStore); ok {
 		store.cacheLockedReads = true
 	}
-	// 当前事务已加载的完整背包与共享仓库快照用于槽位差量。
-	// 保留既有公会登记、账号、角色的锁顺序；未Load仍走完整写入。
-	if store, ok := base.Inventory.(*mysqlBagStore); ok {
-		store.trackSlotChanges = true
-	}
-	if store, ok := base.AccountInventory.(*mysqlAccountInventoryStore); ok {
-		store.trackSlotChanges = true
-	}
+	enableInventoryDeltaTracking(base)
+
 	if owner != nil && registry {
 		table, err := txRouter.writeTable(mysqlSettingsTable, repository.GuildRegistryScope)
 		if err != nil {
@@ -127,8 +121,7 @@ func (u *mysqlCharacterSettlementUnitOfWork) withinSettlement(ctx context.Contex
 			return err
 		}
 	}
-	accountLocker := &rentalScopedAccountRepository{accountID: settlementAccountID, base: base.Account}
-	if _, _, lockErr := accountLocker.Load(ctx, settlementAccountID); lockErr != nil {
+	if _, lockErr := txRouter.lockAccountRow(ctx, settlementAccountID); lockErr != nil {
 		return lockErr
 	}
 	lockedCharacter, found, lockErr := repository.LoadCharacterIdentity(ctx, base.Character, characterID)
@@ -142,16 +135,20 @@ func (u *mysqlCharacterSettlementUnitOfWork) withinSettlement(ctx context.Contex
 		return repository.ErrCharacterSettlementTransactionUnavailable
 	}
 
+	verifiedOwner := newSettlementOwnerRead(txRouter.db, settlementAccountID)
+
 	txGroup := repository.Group{
 		Account: &characterSettlementAccountRepository{
-			characterID: characterID,
-			characters:  base.Character,
-			accounts:    base.Account,
+			characterID:   characterID,
+			verifiedOwner: verifiedOwner,
+			characters:    base.Character,
+			accounts:      base.Account,
 		},
 		AccountInventory: &characterSettlementAccountInventoryRepository{
-			characterID: characterID,
-			characters:  base.Character,
-			accounts:    base.AccountInventory,
+			characterID:   characterID,
+			verifiedOwner: verifiedOwner,
+			characters:    base.Character,
+			accounts:      base.AccountInventory,
 		},
 		Character: &characterSettlementScopedCharacterRepository{characterID: characterID, base: base.Character},
 		Quest:     &characterSettlementScopedQuestRepository{characterID: characterID, base: base.Quest},
@@ -189,14 +186,18 @@ func (u *mysqlCharacterSettlementUnitOfWork) withinSettlement(ctx context.Contex
 // characterSettlementAccountRepository scopes account metadata and currencies
 // to the selected character's owner inside the same SQL transaction.
 type characterSettlementAccountRepository struct {
-	characterID string
-	characters  repository.CharacterRepository
-	accounts    repository.AccountRepository
+	verifiedOwner *settlementOwnerRead
+	characterID   string
+	characters    repository.CharacterRepository
+	accounts      repository.AccountRepository
 }
 
 func (r *characterSettlementAccountRepository) accountID(ctx context.Context) (string, error) {
 	if r == nil || r.characters == nil || r.accounts == nil {
 		return "", repository.ErrCharacterSettlementTransactionUnavailable
+	}
+	if r.verifiedOwner != nil {
+		return r.verifiedOwner.accountID(ctx, r.characters, r.characterID)
 	}
 	character, found, err := repository.LoadCharacterIdentity(ctx, r.characters, r.characterID)
 	if err != nil {
@@ -253,14 +254,18 @@ func (r *characterSettlementAccountRepository) SaveMetadataEntry(ctx context.Con
 // account owner while keeping the transaction limited to the selected
 // character's account inventory record.
 type characterSettlementAccountInventoryRepository struct {
-	characterID string
-	characters  repository.CharacterRepository
-	accounts    repository.AccountInventoryRepository
+	verifiedOwner *settlementOwnerRead
+	characterID   string
+	characters    repository.CharacterRepository
+	accounts      repository.AccountInventoryRepository
 }
 
 func (r *characterSettlementAccountInventoryRepository) accountID(ctx context.Context) (string, error) {
 	if r == nil || r.characters == nil || r.accounts == nil {
 		return "", repository.ErrCharacterSettlementTransactionUnavailable
+	}
+	if r.verifiedOwner != nil {
+		return r.verifiedOwner.accountID(ctx, r.characters, r.characterID)
 	}
 	character, found, err := repository.LoadCharacterIdentity(ctx, r.characters, r.characterID)
 	if err != nil {
@@ -449,4 +454,45 @@ func (r *characterSettlementScopedCharacterRepository) RecordActivity(ctx contex
 		return false, err
 	}
 	return repository.RecordCharacterActivity(ctx, r.base, event)
+}
+
+// This is transaction-local lock evidence, never a cross-request owner cache.
+// Any SQL write invalidates it, including callback changes to Character.AccountID.
+type settlementOwnerRead struct {
+	db      SQLDB
+	owner   string
+	version uint64
+	valid   bool
+}
+
+func newSettlementOwnerRead(db SQLDB, owner string) *settlementOwnerRead {
+	r := &settlementOwnerRead{db: db, owner: owner}
+	if v, ok := db.(interface{ transactionWriteVersion() (uint64, bool) }); ok {
+		r.version, r.valid = v.transactionWriteVersion()
+	}
+	return r
+}
+func (r *settlementOwnerRead) accountID(ctx context.Context, chars repository.CharacterRepository, id string) (string, error) {
+	if err := ctxErr(ctx); err != nil {
+		return "", err
+	}
+	versioned, ok := r.db.(interface{ transactionWriteVersion() (uint64, bool) })
+	var version uint64
+	var valid bool
+	if ok {
+		version, valid = versioned.transactionWriteVersion()
+	}
+	if r.valid && valid && version == r.version {
+		return r.owner, nil
+	}
+	c, found, err := repository.LoadCharacterIdentity(ctx, chars, id)
+	if err != nil {
+		return "", err
+	}
+	owner := strings.TrimSpace(c.AccountID)
+	if !found || owner == "" {
+		return "", repository.ErrCharacterSettlementTransactionUnavailable
+	}
+	r.owner, r.version, r.valid = owner, version, valid
+	return owner, nil
 }

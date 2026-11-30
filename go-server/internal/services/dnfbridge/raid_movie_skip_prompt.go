@@ -10,19 +10,18 @@ import (
 // NOTI599 operates only on the receiving client's movie controller. Fixed
 // v157's complete handler and common NOTI tail read no body. The native prompt
 // callback can later send 659/1; merely sending this prompt is not completion.
-func (s *Service) sendCurrentRaidMovieSkipPrompt(session *gameSession, captured runtimeRaidState, op uint16) error {
+func (s *Service) sendCurrentRaidMovieSkipPrompt(session *gameSession, target currentRaidMoviePromptTarget, op uint16) error {
 	o := &session.raidProjection
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.failed {
 		return fmt.Errorf("raid movie transport previously failed")
 	}
-	state, err := s.latestCurrentRaidProjectionState(session, captured)
+	mode, err := s.latestCurrentRaidMovieLiveMode(session, target)
 	if err != nil {
 		return err
 	}
-	b := state.Battle
-	identity := currentRaidProjectionIdentity{InstanceID: b.InstanceID, Phase: b.Phase, CharID: session.selectedCharacterID, Generation: session.characterGeneration}
+	identity := currentRaidProjectionIdentity{InstanceID: target.instanceID, Phase: target.phase, CharID: session.selectedCharacterID, Generation: session.characterGeneration}
 	if !o.resultSent || o.resultIdentity != identity || !s.currentRaidAuthenticated(session) {
 		return raid.ErrRewardOwnership
 	}
@@ -57,6 +56,34 @@ func (s *Service) sendCurrentRaidMovieSkipPrompt(session *gameSession, captured 
 			o.moviePromptAt = now
 		}
 	}
-	s.logInfo("dnfbridge raid movie stage", "kind", "game-raid-movie-stage", "char_id", identity.CharID, "instance_id", identity.InstanceID, "mode", b.Mode, "phase", b.Phase, "stage", 0, "prompt_written", prompt)
+	if prompt {
+		s.logInfo("dnfbridge raid movie stage", "kind", "game-raid-movie-stage", "char_id", identity.CharID, "instance_id", identity.InstanceID, "mode", mode, "phase", identity.Phase, "stage", 0, "prompt_written", true)
+	}
 	return nil
+}
+
+type currentRaidMoviePromptTarget struct {
+	raidKey    uint32
+	instanceID string
+	phase      byte
+}
+
+// latestCurrentRaidMovieLiveMode validates the captured projection against the
+// live raid without cloning any members, dungeon state, reward flows or cards.
+// The caller serializes the socket projection; the aggregate mutex is held only
+// while comparing the small identity fields and reading Battle.Mode.
+func (s *Service) latestCurrentRaidMovieLiveMode(session *gameSession, target currentRaidMoviePromptTarget) (byte, error) {
+	s.raidMu.Lock()
+	defer s.raidMu.Unlock()
+	live, err := s.currentRaidLiveProjectionLocked(session, currentRaidProjectionExpectation{
+		RaidKey:        target.raidKey,
+		InstanceID:     target.instanceID,
+		Phase:          target.phase,
+		MatchIdentity:  true,
+		RequireStarted: true,
+	})
+	if err != nil {
+		return 0, err
+	}
+	return live.Battle.Mode, nil
 }

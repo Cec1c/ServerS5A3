@@ -106,7 +106,7 @@ func (s *Service) accountStoryDigestViewedLevel(ctx context.Context, session *ga
 	if accountID == "" {
 		return 0, false
 	}
-	account, found, err := repositories.Account.Load(ctx, accountID)
+	account, found, err := loadReadOnlyAccountMetadata(ctx, repositories.Account, accountID, dnfrepo.AccountStoryDigestViewedLevelMetadataKey)
 	if err != nil {
 		s.logGameEvent(session, "game-current-story-digest-account-load-failed",
 			"account_id", accountID,

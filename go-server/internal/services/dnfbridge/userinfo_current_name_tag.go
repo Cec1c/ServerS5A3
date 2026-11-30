@@ -14,7 +14,7 @@ import (
 func (r *csharpLegacyUserInfoReader) currentUserInfoNameTagState(character dnfrepo.CharacterRecord, row dnfrepo.LegacyUserInfoRow) (uint32, uint32) {
 	if r != nil && r.service != nil && strings.TrimSpace(r.characterID) != "" {
 		if repos, ok := r.service.repositoryGroupFor(r.ctx); ok && repos.Equipment != nil {
-			record, found, err := repos.Equipment.Load(r.ctx, r.characterID)
+			record, found, err := dnfrepo.LoadEquipmentEntryKeys(r.ctx, repos.Equipment, r.characterID, "30")
 			if err != nil {
 				r.noteDegraded(err)
 				if r.session != nil {

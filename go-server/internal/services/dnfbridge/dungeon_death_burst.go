@@ -57,6 +57,7 @@ func (s *Service) collectCurrentDungeonDeathReadyPacketsBudget(session *gameSess
 // 校验；经验事务推迟至死亡通知之后，未满级在每次升级边界先提交。
 // 同一段经验逐只规划后合并事务，断线、错误及房间完成前排空；不使用异步计时器。
 type currentDungeonDeathBurst struct {
+	bonuses          currentDungeonMonsterExperienceBonusCache
 	runtime          *runtimeDungeonState
 	room             *runtimeDungeonRoom
 	character        uint16
@@ -229,7 +230,7 @@ func (s *Service) queueCurrentDungeonDeathBurstExperience(session *gameSession, 
 	}
 	result := currentDungeonMonsterExperienceCommitResult{Award: award}
 	if award.Gain > 0 {
-		result, err = s.prepareCurrentDungeonMonsterExperienceBonuses(ctx, session, runtime, result)
+		result, err = s.prepareCurrentDungeonMonsterExperienceBonusesWithCache(ctx, session, runtime, result, &b.bonuses)
 		if err != nil {
 			s.logGameEvent(session, "连续击杀经验准备失败", "monster_object_key", monster.ObjectKey, "error", err)
 			return true
@@ -239,17 +240,32 @@ func (s *Service) queueCurrentDungeonDeathBurstExperience(session *gameSession, 
 	if award.Gain > 0 && runtime.Character.Level < currentAdventureCharacterLevelCap {
 		// 这里只预测是否需要提交，不修改角色等级或给后续击杀使用虚拟状态。
 		// 任一事务失败只会减少经验；到边界后按真实提交结果重新起算。
-		gain := result.Award.Gain + result.GrowthContractBonus + result.GuildBonus + result.AttendanceMarbleBonus
-		threshold, err := resources.Progression.ThresholdToNext(runtime.Character.Level)
+		var crossing bool
+		b.projectedEXP, crossing, err = currentDungeonDeathBurstExperienceProjection(runtime.Character, resources.Progression, b.projectedEXP, result)
 		if err != nil {
 			b.levelBoundary = true
 			s.logGameEvent(session, "连续击杀升级边界预测失败，恢复即时提交", "error", err)
 		} else {
-			b.projectedEXP = saturatingCurrentDungeonUint32Add(b.projectedEXP, gain)
-			b.levelBoundary = b.projectedEXP >= threshold
+			b.levelBoundary = crossing
 		}
 	}
 	return true
+}
+
+// Shared by the killer's death burst and the recipient party batch. This is a
+// commit-boundary forecast only; progression still plans every award against
+// the last committed character state.
+func currentDungeonDeathBurstExperienceProjection(character dnfrepo.CharacterRecord, tables *progression.Tables, projectedEXP uint32, result currentDungeonMonsterExperienceCommitResult) (uint32, bool, error) {
+	if result.Award.Gain == 0 || character.Level >= currentAdventureCharacterLevelCap || tables == nil {
+		return projectedEXP, false, nil
+	}
+	gain := result.totalGain()
+	threshold, err := tables.ThresholdToNext(character.Level)
+	if err != nil {
+		return projectedEXP, false, err
+	}
+	projectedEXP = saturatingCurrentDungeonUint32Add(projectedEXP, gain)
+	return projectedEXP, projectedEXP >= threshold, nil
 }
 
 func (s *Service) sendCurrentDungeonMonsterExperienceState(session *gameSession, runtime *runtimeDungeonState, body []byte, result currentDungeonMonsterExperienceCommitResult) error {

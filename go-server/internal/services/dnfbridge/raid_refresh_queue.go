@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"longheng.io/server/internal/modules/dnf/raid"
@@ -15,9 +16,10 @@ import (
 // never retains an aggregate snapshot or creates a goroutine per broadcast.
 // No storage, projection lock, transport or queue wait holds this mutex.
 type currentRaidRefreshQueue struct {
-	mu      sync.Mutex
-	pending *currentRaidRefresh
-	closed  bool
+	fiendWarMaintenancePending atomic.Bool
+	mu                         sync.Mutex
+	pending                    *currentRaidRefresh
+	closed                     bool
 }
 
 type currentRaidRefreshTarget struct {
@@ -288,6 +290,13 @@ func (s *Service) sendCurrentRaidQueuedProgress(peer *gameSession, latest runtim
 		}
 	} else if err := s.sendCurrentRaidProgressProjection(peer, latest, false, false); err != nil {
 		return err
+	}
+	phase := latest.Battle.Phase
+	hasRewardFlow := int(phase) < len(latest.Battle.RewardFlow) && latest.Battle.RewardFlow[phase] != nil
+	// Terminal/result calls are no-ops before completion, but a live reward
+	// flow can already project while the phase flag lags. Keep that path intact.
+	if !latest.Battle.PhaseCompleted && !latest.Battle.TimedOut && !hasRewardFlow {
+		return nil
 	}
 	if err := s.sendCurrentAntonTerminalResult(peer, latest); err != nil {
 		return err

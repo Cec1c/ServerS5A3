@@ -16,18 +16,20 @@
 
 下表是当前源码在**未设置环境覆盖、未保存活动设置**时的默认值。已有服的当前生效状态读取活动管理的 `effectiveEnabled`；是否有待重启的修改看 `pendingRestart`。
 
-| 活动 ID | 活动 | 源码默认 | 当前部署说明 |
+| 活动 ID | 活动 | 源码默认 | 推荐预设与当前部署说明 |
 | --- | --- | --- | --- |
-| 350 | 史诗之路：超越征程 | 开启 | 按配套 PVF 的等级、任务和入场材料条件开放 |
+| 350 | 史诗之路：超越征程 | 开启 | 按配套 PVF 的等级、任务和入场材料条件开放；已支持跨 28 天周期持续累计与旧期迁移 |
 | 2347 | 累计在线得好礼 | 开启 | 保留此配置 ID；匹配新 PVF 时使用原生在线奖励面板 |
 | 331 | 普通签到 | 开启 | 等级 17 起，账号共享签到进度 |
 | 2208 | 每周签到得好礼 | 开启 | 依推荐地下城通关进度签到，首次启用绑定活动周期 |
 | 2370 | 每日签到得好礼 | 开启 | 每日通关 2 次推荐地下城签到，账号共享进度 |
-| 216 | 史诗之路累计通关奖励 | official-24.9 开启 | 与活动 350 配合；旧数据库关闭值须按需迁移 |
-| **2365** | **竞技大赛（马战竞猜／赛马）** | **开启** | **本次部署应改为关闭，修复后另行通知** |
-| 2395 | 红尾乔纳森 | 关闭 | 按需开启，控制中央公园该 NPC 的可见性 |
+| 2520 | 战令 / 阿拉德探险记 | 开启 | 源码默认开启；与账号战令进度及任务配套 |
+| 145 | 大富翁骰子 | 开启 | 源码默认开启；依赖配套活动表 |
+| 216 | 史诗之路累计通关奖励 | official-24.9 开启 | 与活动 350 配合，已支持跨周期持续累计；旧数据库关闭值须按需迁移 |
+| **2365** | **竞技大赛（马战竞猜／赛马）** | **开启** | **Docker 推荐预设已自动关闭；裸跑程序和旧库必须确认关闭，修复后另行通知** |
+| 2395 | 红尾乔纳森 | 关闭（推荐预设开启） | 源码默认随 `DNFBRIDGE_TOWN_NPC_EVENT_CATALOG` 联动；Docker 推荐预设已设该项为 `on`，故新实例默认开启，可按需通过活动管理关闭 |
 
-默认值来源：[活动控制定义](../go-server/internal/services/dnfbridge/activity_controls.go)。这是活动管理中与搭建相关的部分开关；开启某项后，仍按对应 PVF 和玩法条件提供入口与奖励。
+默认值来源：[活动控制定义](../go-server/internal/services/dnfbridge/activity_controls.go)（其余受管活动如 `288`/`1370`/`1054`/`222`/`116`/`2348` 及图片活动 NPC `157`/`2099`/`2222`/`2469`/`2475` 源码默认关闭，详见 `activity_controls.go` 与 `image_town_activities.go`）。开启某项后，仍按对应 PVF 和玩法条件提供入口与奖励。
 
 ### 新部署：在第一次启动前关闭赛马
 
@@ -175,7 +177,7 @@ sh build.sh windows amd64
 只需要游戏服务程序时，在 `go-server/` 目录执行：
 
 ```sh
-go build -buildvcs=false -mod=readonly -trimpath -o ../dist/DNF90Server ./cmd/server/dnf90
+go build -buildvcs=false -mod=readonly -trimpath -tags timetzdata -o ../dist/DNF90Server ./cmd/server/dnf90
 ```
 
 到这里得到的是程序文件。下一步准备运行配置、数据库和资源，再启动服务。
@@ -188,8 +190,15 @@ go build -buildvcs=false -mod=readonly -trimpath -o ../dist/DNF90Server ./cmd/se
 
 ```sh
 sh deploy/docker/manage.sh build
-sh deploy/docker/manage.sh prepare --pvf "/srv/dnf-assets/Script.pvf" --host-ip 192.168.1.50
+sh deploy/docker/manage.sh prepare \
+  --pvf "/srv/dnf-assets/Script.pvf" \
+  --client-dir "/srv/dnf-assets" \
+  --channel-info "go-server/internal/services/dnfbridge/testdata/channel_info.etc" \
+  --host-ip 192.168.1.50
 ```
+
+> [!NOTE]
+> 请务必传入 `--client-dir` 指向含配套 `DNF.exe` 的目录；省略该参数会使帝国双组 Buff（`tag_buff_group_sync`）与加百利秘密商店（`black_diamond_secret_shop`）在 `auto` 模式下自动回退为关闭。
 
 `prepare` 会生成独立数据库密码和管理令牌，保存PVF和明确选定的外部频道表，并生成Compose、环境文件和服务端配置。本方案应输出120条频道，清单摘要及部署后验收见[频道表说明](CHANNEL_TABLE_DEPLOYMENT.md)。
 
@@ -236,7 +245,7 @@ curl http://127.0.0.1:17002/api/status
 
 远端 Windows 玩家需要能访问游戏和 UDP 的私网地址；频道引导与账号 API 可通过 SSH 转发或配套网关接入。让 Agent 按这张表检查玩家到每个入口的实际路径，再生成登录器配置。
 
-公网部署可以使用 PurpleMagic 的 HTTPS 玩家网关，再单独配置游戏引导、频道 TCP 与组队 UDP。当前仓库的 `manage.py` 接受私网地址；公网布局需要 Agent 按目标网络配置监听、公告地址和鉴权，并验证实际游戏会话绑定到登录账号。相关接口见 [PurpleMagic 网关接入](https://github.com/Cec1c/PurpleMagic/blob/main/docs/GATEWAY_INTEGRATION.md)。
+公网或 NAT 部署可在 `prepare` 时保留私网网卡地址 `--host-ip` 并额外传入 `--public-host <服务器公网IPv4>`（使生成的频道目录与游戏/中继通告对外指向公网地址，详见[推荐配置与公网通告](DOCKER_RUNTIME_REFERENCE.md#推荐配置与公网通告)），登录与更新接入推荐使用 PurpleMagic 的 HTTPS 玩家网关，并按目标网络配置公网 TCP/UDP 转发与鉴权，验证实际游戏会话绑定到登录账号。相关接口见 [PurpleMagic 网关接入](https://github.com/Cec1c/PurpleMagic/blob/main/docs/GATEWAY_INTEGRATION.md)。
 
 ### Windows 本机测试
 
@@ -247,7 +256,7 @@ curl http://127.0.0.1:17002/api/status
 .\DOCKER.bat prepare --pvf "D:\GameClient\Script.pvf" --client-dir "D:\GameClient" --host-ip 192.168.1.50
 ```
 
-在生成的 `runtime/docker/instance.json` 中把 `joust_event_enabled` 改为 `false`，再启动：
+配套新实例的首次 `prepare` 已自动将 `joust_event_enabled` 设为 `false`（升级已有旧实例/旧库时请复核该值与数据库持久化状态），确认后直接启动：
 
 ```bat
 .\DOCKER.bat up
@@ -315,15 +324,16 @@ sh deploy/docker/manage.sh up
 日常按范围验证默认复用 Go 测试缓存并执行完整 Linux 服务端构建（详见 [本地按范围验证说明](LOCAL_CICD.md)），在仓库根目录执行：
 
 ```sh
-# Linux 原生按范围验证
-sh scripts/ci/test_core.sh --package ./internal/modules/dnf/guild/...
-sh scripts/ci/test_core.sh --package ./internal/services/dnfbridge --run '^Test(Auction|TownPeerDelivery)'
+# 跨平台通过 Docker 只读挂载执行 Linux 按范围验证（Windows 可用 LOCAL_VERIFY.bat）
+python3 scripts/ci/local_verify.py --package ./internal/modules/dnf/guild/... --output runtime/verify-guild
+LOCAL_VERIFY.bat --package ./internal/services/dnfbridge --run "^Test(Auction|TownPeerDelivery)" --output runtime/verify-bridge
 
-# Windows 使用 Docker 只读挂载执行 Linux 按范围验证
-LOCAL_VERIFY.bat --package ./internal/modules/dnf/inventory/... --output runtime/verify-inventory
+# Linux 原生直接运行按范围 Go 测试或全量核心脚本
+(cd go-server && go test -buildvcs=false -mod=readonly ./internal/modules/dnf/guild/...)
+sh scripts/ci/test_core.sh
 ```
 
-涉及跨模块公共依赖或需要强制无缓存全量回归时，使用 `sh scripts/ci/test_core.sh --full --fresh`（或在 `go-server/` 目录按模块运行完整 `go test` / `go vet`）。修改 Go 文件后先运行 `gofmt`；数据库测试变量 `DNFBRIDGE_PLAYER_TEST_DSN` 指向独立的一次性测试库，依赖客户端或 PVF 的测试使用已核对的资源。
+涉及跨模块公共依赖或需要强制无缓存全量回归时，Docker 入口使用 `--full --uncached`，Linux 原生脚本使用 `GO_TEST_UNCACHED=1 sh scripts/ci/test_core.sh`（或在 `go-server/` 目录按模块运行 `go test -count=1` / `go vet`）。修改 Go 文件后先运行 `gofmt`；数据库测试变量 `DNFBRIDGE_PLAYER_TEST_DSN` 指向独立的一次性测试库，依赖客户端或 PVF 的测试使用已核对的资源。
 
 修改 Docker 工具时，在仓库根目录运行：
 

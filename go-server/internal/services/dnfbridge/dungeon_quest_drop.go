@@ -127,7 +127,7 @@ func (s *Service) grantCurrentDungeonQuestEnemyDropsWithContext(parent context.C
 	questHelperActive := false
 	growthQuestDropPercent := int64(0)
 	if repositories.Account != nil {
-		account, accountFound, accountErr := repositories.Account.Load(ctx, s.accountIDForSession(session))
+		account, accountFound, accountErr := loadReadOnlyAccountMetadata(ctx, repositories.Account, s.accountIDForSession(session), premium.MetadataKey(premium.DevilSlotType(premium.DevilSlotQuestHelper)))
 		questHelperActive = accountErr == nil && accountFound &&
 			premium.Active(account, premium.DevilSlotType(premium.DevilSlotQuestHelper), time.Now().UTC())
 	}
@@ -240,10 +240,13 @@ func (s *Service) sendCurrentDungeonQuestDropRefresh(
 	grantedSlots []int16,
 	enemyCode int64,
 ) error {
+	return s.sendCurrentDungeonQuestDropSlotsRefresh(session, inventory.Slots, grantedSlots, enemyCode)
+}
+func (s *Service) sendCurrentDungeonQuestDropSlotsRefresh(session *gameSession, slots map[string]dnfrepo.ItemStack, grantedSlots []int16, enemyCode int64) error {
 	updates := make([]currentItemListEntry, 0, len(grantedSlots))
 	for _, slot := range grantedSlots {
 		key := currentCeraShopInventorySlotKey(dnfrepo.MainInventoryListType, slot)
-		if stack, stackFound := inventory.Slots[key]; stackFound {
+		if stack, stackFound := slots[key]; stackFound {
 			updates = append(updates, currentItemListEntryFromStack(dnfrepo.MainInventoryListType, slot, stack))
 		}
 	}

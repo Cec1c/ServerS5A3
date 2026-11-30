@@ -39,7 +39,9 @@ func (u *mysqlMailboxAssetUnitOfWork) WithinAccountTradeMailbox(ctx context.Cont
 	router.writeDBs = append([]string(nil), u.router.writeDBs...)
 	router.lockReads = true
 	base := newMySQLGroupFromRouter(router, false)
+	base.Account.(*mysqlAccountStore).trackMetadataChanges = true
 	if len(ids) == 1 {
+		base.Character.(*mysqlCharStore).trackStatChanges = true
 		enableInventoryDeltaTracking(base)
 	}
 	scope := map[string]struct{}{}
@@ -52,11 +54,11 @@ func (u *mysqlMailboxAssetUnitOfWork) WithinAccountTradeMailbox(ctx context.Cont
 	// A concurrent ledger write must not acquire the account after this path has
 	// already locked a participant character.
 	a := &rentalScopedAccountRepository{accountID: accountID, base: base.Account}
-	account, found, err := a.Load(ctx, accountID)
+	found, err := router.lockAccountRow(ctx, accountID)
 	if err != nil {
 		return err
 	}
-	if !found || account.AccountID != accountID {
+	if !found {
 		return r.ErrMailboxAssetTransactionUnavailable
 	}
 	// Then lock participant characters in stable order. The mailbox owner's

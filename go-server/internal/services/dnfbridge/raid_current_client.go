@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 	"strconv"
 	"strings"
 	"unicode"
@@ -38,7 +39,7 @@ func (s *Service) currentRaidAuthenticated(session *gameSession) bool {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
 	defer cancel()
-	character, found, err := repos.Character.Load(ctx, strconv.Itoa(int(identity.character)))
+	character, found, err := dnfrepo.LoadCharacterIdentity(ctx, repos.Character, strconv.Itoa(int(identity.character)))
 	return err == nil && found && character.AccountID == s.accountIDForSession(session) && s.boundGameSessionCharacterCurrent(identity)
 }
 

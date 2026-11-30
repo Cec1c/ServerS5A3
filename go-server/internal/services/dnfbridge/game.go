@@ -150,6 +150,7 @@ type gameSession struct {
 	// has activated the local actor. In-dungeon mode0 refreshes must preserve
 	// tail[5]=1 until the dungeon return gates clear it.
 	dungeonUserStateActive atomic.Bool
+	partyMonsterExperience currentPartyMonsterExperienceQueue
 
 	endpointHandshakeMu                     sync.Mutex
 	currentChannelResidentNoticeSent        bool

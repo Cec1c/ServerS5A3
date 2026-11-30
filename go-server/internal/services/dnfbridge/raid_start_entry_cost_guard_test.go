@@ -4,9 +4,11 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
+	"longheng.io/server/internal/modules/dnf/alignedcmd"
 	"longheng.io/server/internal/modules/dnf/channelcatalog"
 	"longheng.io/server/internal/modules/dnf/raid"
 	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
@@ -307,5 +309,77 @@ func TestConsumeRaidEntryCostMergesStacksAndFailsClosedWhenShort(t *testing.T) {
 	inventory, _, _ = repos.Inventory.Load(ctx, "19")
 	if got := inventory.Slots["0:51"].Count; got != 1 {
 		t.Fatalf("失败的扣除不得改动背包: %+v", inventory.Slots)
+	}
+}
+
+func TestConsumeRaidEntryCostReturnsExactChangedSlotsPerMember(t *testing.T) {
+	repos := mustCurrentNPCShopRepositories(t, 1000, map[string]dnfrepo.ItemStack{})
+	ctx := context.Background()
+	for id, account := range map[string]string{"19": "account-1", "20": "account-2"} {
+		if err := repos.Character.Save(ctx, dnfrepo.CharacterRecord{CharacterID: id, AccountID: account}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := repos.Inventory.Save(ctx, dnfrepo.InventoryRecord{CharacterID: "19", Slots: map[string]dnfrepo.ItemStack{
+		"0:10": {ItemID: 777, Count: 1},
+		"0:40": {ItemID: 777, Count: 2},
+		"0:41": {ItemID: 999, Count: 4},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repos.Inventory.Save(ctx, dnfrepo.InventoryRecord{CharacterID: "20", Slots: map[string]dnfrepo.ItemStack{
+		"0:12": {ItemID: 777, Count: 3},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	service := &Service{repositoryProvider: func() (dnfrepo.Group, bool) { return repos, true }}
+	rule := raid.AdmissionRule{ItemID: 777, Count: 2}
+
+	consumed, changes, err := service.consumeRaidEntryCostAndReceiptChanges(ctx, []string{"19", "20"}, "19", "account-1", rule, nil, nil)
+	if err != nil || consumed != 4 {
+		t.Fatalf("consumed=%d changes=%+v err=%v", consumed, changes, err)
+	}
+	want := raidEntryCostChanges{
+		19: {
+			{ListType: 0, SlotIndex: 10},
+			{ListType: 0, SlotIndex: 40},
+		},
+		20: {
+			{ListType: 0, SlotIndex: 12},
+		},
+	}
+	if !reflect.DeepEqual(changes, want) {
+		t.Fatalf("changes=%+v want=%+v", changes, want)
+	}
+	leaderInventory, found, err := repos.Inventory.Load(ctx, "19")
+	if err != nil || !found {
+		t.Fatalf("leader inventory found=%t err=%v", found, err)
+	}
+	if _, exists := leaderInventory.Slots["0:10"]; exists || leaderInventory.Slots["0:40"].Count != 1 || leaderInventory.Slots["0:41"].Count != 4 {
+		t.Fatalf("leader actual rows=%+v", leaderInventory.Slots)
+	}
+	peerInventory, found, err := repos.Inventory.Load(ctx, "20")
+	if err != nil || !found || peerInventory.Slots["0:12"].Count != 1 {
+		t.Fatalf("peer inventory found=%t slots=%+v err=%v", found, peerInventory.Slots, err)
+	}
+}
+
+func TestTakeRaidEntryCostWithChangesNamesOnlyDebitedMainBagRows(t *testing.T) {
+	inventory := dnfrepo.InventoryRecord{CharacterID: "19", Slots: map[string]dnfrepo.ItemStack{
+		"0:10": {ItemID: 777, Count: 1},
+		"0:40": {ItemID: 777, Count: 2},
+		"1:11": {ItemID: 777, Count: 9},
+		"0:41": {ItemID: 999, Count: 4},
+	}}
+	got, err := takeRaidEntryCostWithChanges(&inventory, raid.AdmissionRule{ItemID: 777, Count: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []alignedcmd.ItemSlotRefresh{{ListType: 0, SlotIndex: 10}, {ListType: 0, SlotIndex: 40}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("changed rows=%+v want=%+v", got, want)
+	}
+	if _, exists := inventory.Slots["0:10"]; exists || inventory.Slots["0:40"].Count != 1 || inventory.Slots["1:11"].Count != 9 || inventory.Slots["0:41"].Count != 4 {
+		t.Fatalf("inventory rows=%+v", inventory.Slots)
 	}
 }

@@ -172,13 +172,18 @@ func syncCurrentFiendWarDungeons(b *runtimeRaidBattle) {
 
 // 调用方持有 raidMu；资格、全员门票、账号日次数与 Started 的提交连续进行。
 func (s *Service) consumeCurrentFiendWarEntry(p *gameSession, state runtimeRaidState, b *runtimeRaidBattle) error {
+	_, err := s.consumeCurrentFiendWarEntryChanges(p, state, b)
+	return err
+}
+
+func (s *Service) consumeCurrentFiendWarEntryChanges(p *gameSession, state runtimeRaidState, b *runtimeRaidBattle) (raidEntryCostChanges, error) {
 	r, ok := s.repositoryGroup()
 	if !ok {
-		return fmt.Errorf("超时空仓储不可用")
+		return nil, fmt.Errorf("超时空仓储不可用")
 	}
 	u, ok := r.CharacterTrade.(repo.RaidEntryAssetUnitOfWork)
 	if !ok {
-		return fmt.Errorf("超时空原子入场事务不可用")
+		return nil, fmt.Errorf("超时空原子入场事务不可用")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
 	defer cancel()
@@ -194,8 +199,9 @@ func (s *Service) consumeCurrentFiendWarEntry(p *gameSession, state runtimeRaidS
 	}
 	policy, err := currentRaidWeeklyPolicy()
 	if err != nil {
-		return err
+		return nil, err
 	}
+	changes := make(raidEntryCostChanges, len(ids))
 	err = u.WithinRaidEntryAssets(ctx, ids, fiendwar.FiendWarDailyScope, func(c repo.CharacterRepository, i repo.InventoryRepository, settings repo.SettingsRepository) error {
 		daily, _, err := settings.Load(ctx, fiendwar.FiendWarDailyScope)
 		if err != nil {
@@ -227,7 +233,8 @@ func (s *Service) consumeCurrentFiendWarEntry(p *gameSession, state runtimeRaidS
 				return fmt.Errorf("超时空入场背包缺失")
 			}
 			bag = repo.CloneInventory(bag)
-			if err = takeRaidEntryCost(&bag, rule); err != nil {
+			refreshes, err := takeRaidEntryCostWithChanges(&bag, rule)
+			if err != nil {
 				return err
 			}
 			actor = repo.CloneCharacter(actor)
@@ -239,6 +246,7 @@ func (s *Service) consumeCurrentFiendWarEntry(p *gameSession, state runtimeRaidS
 			}
 			bags = append(bags, bag)
 			accounts = append(accounts, actor.AccountID)
+			changes[uint16(n)] = refreshes
 		}
 		next, err := fiendwar.ReserveFiendWarDailyEntries(daily, accounts, b.FiendWarConfig.Battle.DailyAccountEnterLimit, b.StartedAt)
 		if err != nil {
@@ -254,5 +262,8 @@ func (s *Service) consumeCurrentFiendWarEntry(p *gameSession, state runtimeRaidS
 	if err == nil {
 		b.EntryDebit = debit
 	}
-	return err
+	if err != nil {
+		return nil, err
+	}
+	return changes, nil
 }

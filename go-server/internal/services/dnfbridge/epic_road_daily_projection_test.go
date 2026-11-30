@@ -29,8 +29,11 @@ func TestEpicRoadDailyPanelEnabledForCurrentClient(t *testing.T) {
 			t.Fatal(err)
 		}
 		key := oe.SemesterJournalKey(campaign)
-		character.Stats[key+":day_bitmap"] = int64((uint32(1) << tc.days) - 1)
 		character.Stats[key+":qualified_days"] = int64(tc.days)
+		character.Stats[key+":last_day"] = 0
+		if tc.days > 0 {
+			character.Stats[key+":last_day"] = campaign.Starts.AddDate(0, 0, int(tc.days)-1).Unix()
+		}
 		if err := group.Character.Save(context.Background(), character); err != nil {
 			t.Fatal(err)
 		}

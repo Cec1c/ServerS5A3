@@ -3,6 +3,7 @@ package dnfbridge
 import (
 	"context"
 	"fmt"
+	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 	"sort"
 	"strconv"
 	"strings"
@@ -118,7 +119,7 @@ func (s *Service) currentEquipmentNoticeText(source *gameSession, notice *aligne
 	if !ok || repos.Character == nil {
 		return nil
 	}
-	character, found, err := repos.Character.Load(ctx, strconv.Itoa(int(source.selectedCharacterID)))
+	character, found, err := dnfrepo.LoadCharacterMirrorStats(ctx, repos.Character, strconv.Itoa(int(source.selectedCharacterID)))
 	if err != nil || !found || character.AccountID != s.accountIDForSession(source) || strings.TrimSpace(character.Name) == "" {
 		return nil
 	}

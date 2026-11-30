@@ -20,14 +20,14 @@ func (s *Service) sendCurrentExpiredPetWornSlot(session *gameSession) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), currentRepositorySnapshotTimeout)
 	defer cancel()
-	record, found, err := repos.Equipment.Load(ctx, strconv.Itoa(int(session.selectedCharacterID)))
+	record, found, err := dnfrepo.LoadEquipmentEntriesBySlots(ctx, repos.Equipment, strconv.Itoa(int(session.selectedCharacterID)), 26)
 	if err != nil {
 		return err
 	}
 	if !found {
 		return fmt.Errorf("pet expiry equipment missing")
 	}
-	if _, worn := currentEquippedCreatureEquipmentEntry(record); worn {
+	if _, worn := currentEquippedCreatureEquipmentEntries(record.Entries); worn {
 		return s.sendSelectedEquippedCreatureItemRefresh(session, "relative_expiration_retry")
 	}
 	var entry currentItemListEntry

@@ -18,7 +18,7 @@ func observationCount(s *sqlObservationSeries) int64 {
 }
 func TestSQLObservationLazyRowsAndErrors(t *testing.T) {
 	o := NewSQLObservation(metrics.New(), nil)
-	r := observedRow(o, 0, time.Now().Add(-time.Second), fakeSQLRow{values: []any{"value"}})
+	r := observedRow(o, 0, time.Now().Add(-time.Second), fakeSQLRow{values: []any{"value"}}, sqlFamilyObservation{family: -1})
 	if observationCount(&o.series[0][sqlObserveRow]) != 0 {
 		t.Fatal("recorded before Scan")
 	}
@@ -33,12 +33,12 @@ func TestSQLObservationLazyRowsAndErrors(t *testing.T) {
 	if observationCount(&o.series[0][sqlObserveRow]) != 1 {
 		t.Fatal("double scan duplicated observation")
 	}
-	noRow := observedRow(o, 0, time.Now(), fakeSQLRow{err: sql.ErrNoRows})
+	noRow := observedRow(o, 0, time.Now(), fakeSQLRow{err: sql.ErrNoRows}, sqlFamilyObservation{family: -1})
 	if !errors.Is(noRow.Scan(), sql.ErrNoRows) || o.series[0][sqlObserveRow].errors.Load() != 0 {
 		t.Fatal("no rows is not an operational failure")
 	}
 	sentinel := errors.New("scan failed")
-	rows, err := observedRows(o, 1, time.Now(), &fakeSQLRows{rows: []fakeSQLRow{{values: []any{"first"}}, {err: sentinel}}}, nil)
+	rows, err := observedRows(o, 1, time.Now(), &fakeSQLRows{rows: []fakeSQLRow{{values: []any{"first"}}, {err: sentinel}}}, nil, sqlFamilyObservation{family: -1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestSQLObservationLazyRowsAndErrors(t *testing.T) {
 	if observationCount(s) != 1 || s.rows.Load() != 2 || s.errors.Load() != 1 {
 		t.Fatalf("count=%d rows=%d errors=%d", observationCount(s), s.rows.Load(), s.errors.Load())
 	}
-	rows, err = observedRows(o, 0, time.Now(), nil, sentinel)
+	rows, err = observedRows(o, 0, time.Now(), nil, sentinel, sqlFamilyObservation{family: -1})
 	if rows != nil || err != sentinel || o.series[0][sqlObserveQuery].errors.Load() != 1 {
 		t.Fatal("issue error lost")
 	}
@@ -118,10 +118,10 @@ func TestSQLObservationNilPreservesObjects(t *testing.T) {
 	var o *SQLObservation
 	row := &fakeSQLRow{}
 	raw := &fakeSQLRows{}
-	if observedRow(o, 0, o.start(), row) != row {
+	if observedRow(o, 0, o.start(), row, sqlFamilyObservation{family: -1}) != row {
 		t.Fatal("nil row observer changed value")
 	}
-	rows, err := observedRows(o, 0, o.start(), raw, nil)
+	rows, err := observedRows(o, 0, o.start(), raw, nil, sqlFamilyObservation{family: -1})
 	if rows != raw || err != nil {
 		t.Fatal("nil rows observer changed value")
 	}

@@ -58,7 +58,7 @@ func (s *mysqlMailboxStore) Load(ctx context.Context, characterID string) (repos
 		return repository.MailboxRecord{}, false, err
 	}
 	record.UpdatedAt = scanTime(updatedAt)
-	return repository.CloneMailbox(record), true, nil
+	return record, true, nil
 }
 
 // Save persists the whole mailbox aggregate.
@@ -164,33 +164,25 @@ func loadMailsWithShape(
 		return nil, err
 	}
 	var mails map[string]repository.MailRecord
-	for rows.Next() {
+	{
 		var mail repository.MailRecord
 		var createdAt, expireAt sql.NullTime
-		if err := rows.Scan(
-			&mail.MailID,
-			&mail.SenderCharacterID,
-			&mail.SenderName,
-			&mail.RecipientCharacterID,
-			&mail.RecipientName,
-			&mail.Title,
-			&mail.Body,
-			&mail.Gold,
-			&mail.Read,
-			&mail.Claimed,
-			&mail.Deleted,
-			&createdAt,
-			&expireAt,
-		); err != nil {
-			rows.Close()
-			return nil, err
+		dest := []any{&mail.MailID, &mail.SenderCharacterID, &mail.SenderName, &mail.RecipientCharacterID, &mail.RecipientName, &mail.Title, &mail.Body, &mail.Gold, &mail.Read, &mail.Claimed, &mail.Deleted, &createdAt, &expireAt}
+		for rows.Next() {
+			mail = repository.MailRecord{}
+			createdAt = sql.NullTime{}
+			expireAt = sql.NullTime{}
+			if err := rows.Scan(dest...); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			mail.CreatedAt = scanTime(createdAt)
+			mail.ExpireAt = scanTime(expireAt)
+			if mails == nil {
+				mails = make(map[string]repository.MailRecord)
+			}
+			mails[mail.MailID] = mail
 		}
-		mail.CreatedAt = scanTime(createdAt)
-		mail.ExpireAt = scanTime(expireAt)
-		if mails == nil {
-			mails = make(map[string]repository.MailRecord)
-		}
-		mails[mail.MailID] = mail
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
@@ -200,6 +192,9 @@ func loadMailsWithShape(
 		return nil, err
 	}
 
+	if shape == nil && len(mails) == 0 {
+		return mails, nil
+	}
 	metadata, err := router.db.QueryContext(
 		ctx,
 		router.selectQuery("SELECT mail_id, metadata_key, metadata_value FROM "+metadataTable+" WHERE character_id = ? ORDER BY mail_id, metadata_key"),
@@ -208,24 +203,27 @@ func loadMailsWithShape(
 	if err != nil {
 		return nil, err
 	}
-	for metadata.Next() {
+	{
 		var mailID, key, value string
-		if err := metadata.Scan(&mailID, &key, &value); err != nil {
-			metadata.Close()
-			return nil, err
-		}
-		mail, ok := mails[mailID]
-		if !ok {
-			if shape != nil {
-				shape.nonCanonical = true
+		dest := []any{&mailID, &key, &value}
+		for metadata.Next() {
+			if err := metadata.Scan(dest...); err != nil {
+				metadata.Close()
+				return nil, err
 			}
-			continue
+			mail, ok := mails[mailID]
+			if !ok {
+				if shape != nil {
+					shape.nonCanonical = true
+				}
+				continue
+			}
+			if mail.Metadata == nil {
+				mail.Metadata = make(map[string]string)
+			}
+			mail.Metadata[key] = value
+			mails[mailID] = mail
 		}
-		if mail.Metadata == nil {
-			mail.Metadata = make(map[string]string)
-		}
-		mail.Metadata[key] = value
-		mails[mailID] = mail
 	}
 	if err := metadata.Err(); err != nil {
 		metadata.Close()
@@ -235,6 +233,7 @@ func loadMailsWithShape(
 		return nil, err
 	}
 
+	hasAttachments := false
 	attachments, err := router.db.QueryContext(
 		ctx,
 		router.selectQuery("SELECT mail_id, attachment_index, item_id, item_count, bind_flag, expire_at, raw_entry FROM "+attachmentsTable+" WHERE character_id = ? ORDER BY mail_id, attachment_index"),
@@ -243,41 +242,48 @@ func loadMailsWithShape(
 	if err != nil {
 		return nil, err
 	}
-	for attachments.Next() {
+	{
 		var mailID string
 		var index int
 		var attachment repository.MailAttachment
 		var expireAt sql.NullTime
 		var rawEntry []byte
-		if err := attachments.Scan(&mailID, &index, &attachment.ItemID, &attachment.Count, &attachment.Bind, &expireAt, &rawEntry); err != nil {
-			attachments.Close()
-			return nil, err
-		}
-		mail, ok := mails[mailID]
-		if !ok {
-			if shape != nil {
-				shape.nonCanonical = true
+		dest := []any{&mailID, &index, &attachment.ItemID, &attachment.Count, &attachment.Bind, &expireAt, &rawEntry}
+		for attachments.Next() {
+			attachment = repository.MailAttachment{}
+			expireAt = sql.NullTime{}
+			rawEntry = nil
+			if err := attachments.Scan(dest...); err != nil {
+				attachments.Close()
+				return nil, err
 			}
-			continue
-		}
-		if shape != nil && index != len(mail.Attachments) {
-			shape.nonCanonical = true
-			if index < 0 {
+			mail, ok := mails[mailID]
+			if !ok {
+				if shape != nil {
+					shape.nonCanonical = true
+				}
 				continue
 			}
+			hasAttachments = true
+			if shape != nil && index != len(mail.Attachments) {
+				shape.nonCanonical = true
+				if index < 0 {
+					continue
+				}
+			}
+			attachment.ExpireAt = scanTime(expireAt)
+			if shape != nil && rawEntry != nil && len(rawEntry) == 0 {
+				// The public aggregate loader normalizes an empty BLOB to nil. A
+				// replacement must still preserve its NULL-versus-empty behavior.
+				shape.nonCanonical = true
+			}
+			attachment.RawEntry = append([]byte(nil), rawEntry...)
+			for len(mail.Attachments) <= index {
+				mail.Attachments = append(mail.Attachments, repository.MailAttachment{})
+			}
+			mail.Attachments[index] = attachment
+			mails[mailID] = mail
 		}
-		attachment.ExpireAt = scanTime(expireAt)
-		if shape != nil && rawEntry != nil && len(rawEntry) == 0 {
-			// The public aggregate loader normalizes an empty BLOB to nil. A
-			// replacement must still preserve its NULL-versus-empty behavior.
-			shape.nonCanonical = true
-		}
-		attachment.RawEntry = append([]byte(nil), rawEntry...)
-		for len(mail.Attachments) <= index {
-			mail.Attachments = append(mail.Attachments, repository.MailAttachment{})
-		}
-		mail.Attachments[index] = attachment
-		mails[mailID] = mail
 	}
 	if err := attachments.Err(); err != nil {
 		attachments.Close()
@@ -287,6 +293,9 @@ func loadMailsWithShape(
 		return nil, err
 	}
 
+	if shape == nil && !hasAttachments {
+		return mails, nil
+	}
 	extras, err := router.db.QueryContext(
 		ctx,
 		router.selectQuery("SELECT mail_id, attachment_index, extra_key, extra_value FROM "+attachmentExtraTable+" WHERE character_id = ? ORDER BY mail_id, attachment_index, extra_key"),
@@ -296,24 +305,27 @@ func loadMailsWithShape(
 		return nil, err
 	}
 	defer extras.Close()
-	for extras.Next() {
+	{
 		var mailID, key, value string
 		var index int
-		if err := extras.Scan(&mailID, &index, &key, &value); err != nil {
-			return nil, err
-		}
-		mail, ok := mails[mailID]
-		if !ok || index < 0 || index >= len(mail.Attachments) {
-			if shape != nil {
-				shape.nonCanonical = true
+		dest := []any{&mailID, &index, &key, &value}
+		for extras.Next() {
+			if err := extras.Scan(dest...); err != nil {
+				return nil, err
 			}
-			continue
+			mail, ok := mails[mailID]
+			if !ok || index < 0 || index >= len(mail.Attachments) {
+				if shape != nil {
+					shape.nonCanonical = true
+				}
+				continue
+			}
+			if mail.Attachments[index].Extra == nil {
+				mail.Attachments[index].Extra = make(map[string]string)
+			}
+			mail.Attachments[index].Extra[key] = value
+			mails[mailID] = mail
 		}
-		if mail.Attachments[index].Extra == nil {
-			mail.Attachments[index].Extra = make(map[string]string)
-		}
-		mail.Attachments[index].Extra[key] = value
-		mails[mailID] = mail
 	}
 	if err := extras.Err(); err != nil {
 		return nil, err

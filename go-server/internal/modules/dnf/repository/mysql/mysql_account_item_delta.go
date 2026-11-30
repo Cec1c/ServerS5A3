@@ -3,7 +3,6 @@ package mysql
 import (
 	"context"
 	"maps"
-	"reflect"
 	"sort"
 
 	"longheng.io/server/internal/modules/dnf/repository"
@@ -16,7 +15,7 @@ func changedAccountItemKeys(before, after map[string]repository.ItemStack) []str
 	keys := make([]string, 0)
 	for key, previous := range before {
 		current, found := after[key]
-		if !found || !reflect.DeepEqual(previous, current) {
+		if !found || !itemStackEqual(previous, current) {
 			keys = append(keys, key)
 		}
 	}

@@ -2,6 +2,7 @@ package onlineevent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	repo "longheng.io/server/internal/modules/dnf/repository"
 	pvf "longheng.io/server/internal/platform/pvf"
@@ -16,6 +17,21 @@ func epicTestCampaign(t *testing.T, g repo.Group) EpicCampaign {
 	c, e := ActivateEpicCampaign(nil, g, "a", "1", time.Date(2026, 10, 10, 10, 0, 0, 0, ChinaCalendar), func() bool { return true })
 	if e != nil {
 		t.Fatal(e)
+	}
+	return c
+}
+
+func legacyEpicTestCampaign(t *testing.T, g repo.Group) EpicCampaign {
+	t.Helper()
+	created := time.Date(2026, 10, 10, 10, 0, 0, 0, ChinaCalendar)
+	starts := epicCampaignStart(created)
+	c := EpicCampaign{Version: EpicCampaignVersion, Starts: starts, Ends: starts.AddDate(0, 0, 28), CreatedAt: created.UTC()}
+	raw, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Settings.Save(nil, repo.SettingsRecord{Scope: EpicCampaignScope, Values: map[string]string{"season": string(raw)}}); err != nil {
+		t.Fatal(err)
 	}
 	return c
 }
@@ -45,13 +61,13 @@ func TestEpicCampaignGlobalAnchorNoRestartRolloverOrClockReset(t *testing.T) {
 	if !first.Starts.Equal(want) || !first.Ends.Equal(want.AddDate(0, 0, 28)) {
 		t.Fatal(first)
 	}
-	for _, after := range []time.Time{first.CreatedAt.Add(time.Hour), first.CreatedAt.AddDate(0, 1, 0), first.CreatedAt.AddDate(0, 0, -1)} {
-		c, e := ActivateEpicCampaign(nil, g, "b", "3", after, func() bool { return true })
+	for _, within := range []time.Time{first.CreatedAt.Add(time.Hour), first.Ends.Add(-time.Second), first.CreatedAt.AddDate(0, 0, -1)} {
+		c, e := ActivateEpicCampaign(nil, g, "b", "3", within, func() bool { return true })
 		if e != nil || c.Key() != first.Key() || !c.CreatedAt.Equal(first.CreatedAt) {
 			t.Fatal(c, e)
 		}
 	}
-	if first.Active(first.CreatedAt.Add(-time.Second)) || first.Active(first.Ends) || !first.Active(first.Ends.Add(-time.Nanosecond)) {
+	if first.Active(first.CreatedAt.Add(-time.Second)) || !first.Active(first.Ends) || !first.Active(first.Ends.AddDate(1, 0, 0)) {
 		t.Fatal("campaign boundary")
 	}
 	var wg sync.WaitGroup
@@ -68,6 +84,16 @@ func TestEpicCampaignGlobalAnchorNoRestartRolloverOrClockReset(t *testing.T) {
 	wg.Wait()
 	if _, e := ActivateEpicCampaign(nil, g, "b", "1", first.CreatedAt, func() bool { return true }); e == nil {
 		t.Fatal("foreign owner")
+	}
+	// The historical Ends field never changes the cumulative campaign identity.
+	rollAt := first.Ends.Add(2 * time.Hour)
+	continued, e := ActivateEpicCampaign(nil, g, "b", "3", rollAt, func() bool { return true })
+	if e != nil || continued.Key() != first.Key() || !continued.Active(rollAt) || !continued.Starts.Equal(first.Starts) || !continued.Ends.Equal(first.Ends) {
+		t.Fatalf("expired campaign changed identity: continued=%+v err=%v", continued, e)
+	}
+	again, e := ActivateEpicCampaign(nil, g, "a", "1", rollAt.Add(24*time.Hour), func() bool { return true })
+	if e != nil || again.Key() != continued.Key() || !again.CreatedAt.Equal(continued.CreatedAt) {
+		t.Fatalf("continuous campaign did not remain anchored: again=%+v continued=%+v err=%v", again, continued, e)
 	}
 }
 func TestEpicClaimConcurrentIndexReplayAndCharacterScope(t *testing.T) {
@@ -92,6 +118,9 @@ func TestEpicClaimConcurrentIndexReplayAndCharacterScope(t *testing.T) {
 		t.Fatal(state, e, len(m.Mails))
 	}
 	other, _, _ := g.Character.Load(nil, "2")
+	if e := EnsureEpicContinuity(&other, cmd.Campaign, cmd.Now); e != nil {
+		t.Fatal(e)
+	}
 	s, e := EpicCharacterSnapshot(other, cmd.Campaign, cmd.Now)
 	if e != nil || s.Invitations != 0 || s.Claimed != 0 {
 		t.Fatal("shared counter", s, e)
@@ -138,7 +167,7 @@ func TestEpicClaimLateRollbackThenRetry(t *testing.T) {
 	}
 }
 func TestEpicClaimInvalidOwnersCampaignIndexThresholdClock(t *testing.T) {
-	for _, name := range []string{"account", "character", "index", "expired", "rollback", "foreigncampaign", "threshold", "generation", "panic"} {
+	for _, name := range []string{"account", "character", "index", "prestart", "rollback", "foreigncampaign", "threshold", "generation", "panic"} {
 		t.Run(name, func(t *testing.T) {
 			g, cat, c := epicTestClaim(t)
 			switch name {
@@ -148,15 +177,12 @@ func TestEpicClaimInvalidOwnersCampaignIndexThresholdClock(t *testing.T) {
 				c.CharacterID = "2"
 			case "index":
 				c.Index = 3
-			case "expired":
-				c.Now = c.Campaign.Ends
+			case "prestart":
+				c.Now = c.Campaign.CreatedAt.Add(-time.Second)
 			case "rollback":
 				c.Now = c.Now.Add(-time.Second)
 			case "foreigncampaign":
-				c.Campaign.Starts = c.Campaign.Starts.AddDate(0, 0, 1)
-				c.Campaign.Ends = c.Campaign.Ends.AddDate(0, 0, 1)
-				c.Campaign.CreatedAt = c.Campaign.CreatedAt.AddDate(0, 0, 1)
-				c.Now = c.Campaign.CreatedAt
+				c.Campaign.Version = EpicCampaignVersion
 			case "threshold":
 				ch, _, _ := g.Character.Load(nil, "1")
 				ch.Stats[epicStatKey(c.Campaign, "invitations")] = 1799

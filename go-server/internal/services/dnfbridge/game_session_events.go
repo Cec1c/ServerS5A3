@@ -161,6 +161,9 @@ func (s *Service) startGameSessionEvents(ctx context.Context, session *gameSessi
 }
 
 func (s *Service) beginGameSessionClose(session *gameSession) {
+	if session != nil {
+		session.partyMonsterExperience.discardAll()
+	}
 	resetPartyRoomMove(session, true)
 	resetCurrentRaidTableReturn(session, true)
 	resetCurrentRaidRefresh(session, true)

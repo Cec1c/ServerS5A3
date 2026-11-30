@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 	"math"
 	"strconv"
 	"strings"
@@ -150,7 +151,7 @@ func (s *Service) currentItemTradeInvitationCharacter(ctx context.Context, ident
 	if !ok || repositories.Character == nil {
 		return 0, 0, false
 	}
-	record, found, err := repositories.Character.Load(ctx, strconv.Itoa(int(identity.character)))
+	record, found, err := dnfrepo.LoadCharacterMirrorStats(ctx, repositories.Character, strconv.Itoa(int(identity.character)), "gold")
 	if err != nil || !found || record.CharacterID != strconv.Itoa(int(identity.character)) ||
 		strings.TrimSpace(record.AccountID) != strings.TrimSpace(identity.session.accountID) ||
 		record.CreatedAt.IsZero() || !s.boundGameSessionCharacterCurrent(identity) {

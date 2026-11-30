@@ -149,11 +149,11 @@ func (u *mysqlAccountCharacterAssetUnitOfWork) withinAccountCharacterAssets(
 	if includeLedger {
 		ledger = &rentalScopedAccountRepository{accountID: accountID, base: txGroup.Account}
 		// 先锁账号再锁其它资产，避免与拾取自增/图鉴制作发生反序。
-		record, found, err := ledger.Load(ctx, accountID)
+		found, err := txRouter.lockAccountRow(ctx, accountID)
 		if err != nil {
 			return errors.Join(err, tx.Rollback())
 		}
-		if !found || record.AccountID != accountID {
+		if !found {
 			return repository.ErrAccountCharacterAssetTransactionUnavailable
 		}
 	}

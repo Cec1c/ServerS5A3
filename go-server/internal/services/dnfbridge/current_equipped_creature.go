@@ -68,7 +68,7 @@ func (s *Service) currentEquippedCreatureForCharacterWithError(
 	}
 
 	if repos.Equipment != nil {
-		equipment, found, err := repos.Equipment.Load(ctx, characterID)
+		equipment, found, err := dnfrepo.LoadEquipmentEntriesBySlots(ctx, repos.Equipment, characterID, 26)
 		if err != nil {
 			return currentEquippedCreatureSnapshot{}, fmt.Errorf(
 				"load equipped creature slot for character %s: %w",
@@ -77,7 +77,7 @@ func (s *Service) currentEquippedCreatureForCharacterWithError(
 			)
 		}
 		if found {
-			entry, worn := currentEquippedCreatureEquipmentEntry(equipment)
+			entry, worn := currentEquippedCreatureEquipmentEntries(equipment.Entries)
 			if !worn {
 				// A present equipment record is authoritative. Do not resurrect
 				// a stale PetRecord.EquippedKey after slot 26 was removed.
@@ -119,10 +119,13 @@ func (s *Service) currentEquippedCreatureForCharacterWithError(
 }
 
 func currentEquippedCreatureEquipmentEntry(record dnfrepo.EquipmentRecord) (dnfrepo.EquipmentEntry, bool) {
-	if entry, ok := record.Entries["26"]; ok && entry.SlotIndex == 26 && entry.ItemID > 0 {
+	return currentEquippedCreatureEquipmentEntries(record.Entries)
+}
+func currentEquippedCreatureEquipmentEntries(entries map[string]dnfrepo.EquipmentEntry) (dnfrepo.EquipmentEntry, bool) {
+	if entry, ok := entries["26"]; ok && entry.SlotIndex == 26 && entry.ItemID > 0 {
 		return entry, true
 	}
-	for _, entry := range record.Entries {
+	for _, entry := range entries {
 		if entry.SlotIndex == 26 && entry.ItemID > 0 {
 			return entry, true
 		}

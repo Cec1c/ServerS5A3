@@ -47,21 +47,28 @@ func (s *Service) handleCurrentRaidFailureMovieCompletion(p *gameSession, op uin
 	}
 	s.raidMu.Lock()
 	live := s.runtimeRaidByMemberLocked(p.selectedCharacterID)
+	if live == nil || live.Battle == nil || !live.Battle.TimedOut || live.Battle.PhaseCompleted {
+		s.raidMu.Unlock()
+		return false, nil
+	}
+	b := live.Battle
+	if b.ChannelID != p.channel.ID || b.ChannelType != p.channel.Type || b.MemberAccounts[p.selectedCharacterID] != s.accountIDForSession(p) {
+		s.raidMu.Unlock()
+		return true, s.sendRaidCommandFailure(p, op)
+	}
+	target := currentRaidMoviePromptTarget{raidKey: live.RaidKey, instanceID: b.InstanceID, phase: b.Phase}
 	var state runtimeRaidState
-	if live != nil && live.Battle != nil && live.Battle.TimedOut && !live.Battle.PhaseCompleted {
+	if completed {
 		state = cloneRuntimeRaidState(*live)
 	}
 	s.raidMu.Unlock()
-	b := state.Battle
-	if b == nil {
-		return false, nil
-	}
-	if b.ChannelID != p.channel.ID || b.ChannelType != p.channel.Type || b.MemberAccounts[p.selectedCharacterID] != s.accountIDForSession(p) || !currentAntonResultDelivered(p, state) {
+	if !currentAntonResultDeliveredTarget(p, target) {
 		return true, s.sendRaidCommandFailure(p, op)
 	}
 	if !completed {
-		return true, s.sendCurrentRaidMovieSkipPrompt(p, state, op)
+		return true, s.sendCurrentRaidMovieSkipPrompt(p, target, op)
 	}
+	b = state.Battle
 	identity := currentRaidProjectionIdentity{InstanceID: b.InstanceID, Phase: b.Phase, CharID: p.selectedCharacterID, Generation: p.characterGeneration}
 	o := &p.raidProjection
 	packets := []currentAntonRewardPacket{{opcode: op, class: 1, body: []byte{1}}}

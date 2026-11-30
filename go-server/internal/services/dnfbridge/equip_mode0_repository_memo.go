@@ -383,3 +383,125 @@ func (r memoAccountRepository) Save(ctx context.Context, record dnfrepo.AccountR
 	r.memo.invalidate()
 	return r.inner.Save(ctx, record)
 }
+
+// Optional readers reuse only a full snapshot already loaded in this request.
+func (r memoCharacterRepository) LoadCharacterIdentity(ctx context.Context, id string) (dnfrepo.CharacterIdentity, bool, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return dnfrepo.CharacterIdentity{}, false, err
+		}
+	}
+	r.memo.mu.Lock()
+	entry, ok := r.memo.character[id]
+	r.memo.mu.Unlock()
+	if ok {
+		return dnfrepo.CharacterIdentity{CharacterID: entry.record.CharacterID, AccountID: entry.record.AccountID}, entry.found, nil
+	}
+	return dnfrepo.LoadCharacterIdentity(ctx, r.inner, id)
+}
+func (r memoCharacterRepository) LoadCharacterAppearanceStats(ctx context.Context, id string) (map[string]int64, bool, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
+	}
+	r.memo.mu.Lock()
+	entry, ok := r.memo.character[id]
+	r.memo.mu.Unlock()
+	if ok {
+		var stats map[string]int64
+		if entry.record.Stats != nil {
+			stats = make(map[string]int64, len(entry.record.Stats))
+			for k, v := range entry.record.Stats {
+				stats[k] = v
+			}
+		}
+		return stats, entry.found, nil
+	}
+	return dnfrepo.LoadCharacterAppearanceStats(ctx, r.inner, id)
+}
+func (r memoCharacterRepository) LoadCharacterUserStateBits(ctx context.Context, id string) (dnfrepo.CharacterUserStateBits, bool, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return dnfrepo.CharacterUserStateBits{}, false, err
+		}
+	}
+	r.memo.mu.Lock()
+	entry, ok := r.memo.character[id]
+	r.memo.mu.Unlock()
+	if ok {
+		value, exists := entry.record.Stats["user_state_bits"]
+		return dnfrepo.CharacterUserStateBits{AccountID: entry.record.AccountID, Value: value, Exists: exists}, entry.found, nil
+	}
+	return dnfrepo.LoadCharacterUserStateBits(ctx, r.inner, id)
+}
+func (r memoAccountRepository) LoadAccountMetadataKeys(ctx context.Context, id string, keys ...string) (map[string]string, bool, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
+	}
+	r.memo.mu.Lock()
+	entry, ok := r.memo.account[id]
+	r.memo.mu.Unlock()
+	if ok {
+		return dnfrepo.SelectAccountMetadataKeys(entry.record.Metadata, keys...), entry.found, nil
+	}
+	return dnfrepo.LoadAccountMetadataKeys(ctx, r.inner, id, keys...)
+}
+
+func (r memoEquipmentRepository) LoadEquipmentEntrySubset(ctx context.Context, id string, keys []string, slots []int) (dnfrepo.EquipmentEntrySubset, bool, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return dnfrepo.EquipmentEntrySubset{}, false, err
+		}
+	}
+	r.memo.mu.Lock()
+	entry, ok := r.memo.equipment[id]
+	r.memo.mu.Unlock()
+	if ok {
+		return dnfrepo.SelectEquipmentEntrySubset(entry.record, keys, slots), entry.found, nil
+	}
+	return dnfrepo.LoadEquipmentEntrySubset(ctx, r.inner, id, keys, slots)
+}
+
+func (r memoAccountRepository) LoadAccountMetadataOwner(ctx context.Context, id string, keys ...string) (dnfrepo.AccountMetadataOwner, bool, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return dnfrepo.AccountMetadataOwner{}, false, err
+		}
+	}
+	r.memo.mu.Lock()
+	entry, ok := r.memo.account[id]
+	r.memo.mu.Unlock()
+	if ok {
+		return dnfrepo.AccountMetadataOwner{AccountID: entry.record.AccountID, Metadata: dnfrepo.SelectAccountMetadataKeys(entry.record.Metadata, keys...)}, entry.found, nil
+	}
+	return dnfrepo.LoadAccountMetadataOwner(ctx, r.inner, id, keys...)
+}
+
+func (r memoCharacterRepository) LoadCharacterMirrorStats(ctx context.Context, id string, keys ...string) (dnfrepo.CharacterMirrorStats, bool, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return dnfrepo.CharacterMirrorStats{}, false, err
+		}
+	}
+	r.memo.mu.Lock()
+	entry, ok := r.memo.character[id]
+	if ok {
+		record := dnfrepo.SelectCharacterMirrorStats(entry.record, keys...)
+		r.memo.mu.Unlock()
+		return record, entry.found, nil
+	}
+	r.memo.mu.Unlock()
+	if reader, ok := r.inner.(dnfrepo.CharacterMirrorStatsReader); ok {
+		return reader.LoadCharacterMirrorStats(ctx, id, keys...)
+	}
+	// When the wrapped store has no dedicated narrow reader, falling back
+	// through r.Load caches the full record we already paid for in this batch.
+	record, found, err := r.Load(ctx, id)
+	if err != nil || !found {
+		return dnfrepo.CharacterMirrorStats{}, found, err
+	}
+	return dnfrepo.SelectCharacterMirrorStats(record, keys...), true, nil
+}

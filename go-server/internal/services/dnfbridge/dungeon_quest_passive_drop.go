@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 	"strconv"
 
 	"longheng.io/server/internal/modules/dnf/dungeoncmd"
@@ -180,9 +181,9 @@ func (s *Service) handleCurrentDungeonQuestPassiveDropDeathLocked(
 			"reason", "no_matching_active_type3_reward_or_probability_miss")
 		return true, nil
 	}
-	if err := s.sendCurrentDungeonQuestDropRefresh(
+	if err := s.sendCurrentDungeonQuestDropSlotsRefresh(
 		session,
-		result.Inventory,
+		result.Inventory.Slots,
 		result.Slots,
 		enemyCode,
 	); err != nil {
@@ -280,16 +281,20 @@ func (s *Service) refreshCurrentDungeonPassiveQuestDropReceiptLocked(
 	ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
 	defer cancel()
 	characterID := strconv.FormatUint(uint64(session.selectedCharacterID), 10)
-	inventory, found, err := repositories.Inventory.Load(ctx, characterID)
+	keys := make([]string, 0, len(receipt.Slots))
+	for _, slot := range receipt.Slots {
+		keys = append(keys, currentCeraShopInventorySlotKey(dnfrepo.MainInventoryListType, slot))
+	}
+	inventory, found, err := dnfrepo.LoadInventorySlotKeys(ctx, repositories.Inventory, characterID, keys, nil)
 	if err != nil {
 		return err
 	}
 	if !found {
 		return errors.New("dungeon quest passive drop inventory was not found")
 	}
-	if err := s.sendCurrentDungeonQuestDropRefresh(
+	if err := s.sendCurrentDungeonQuestDropSlotsRefresh(
 		session,
-		inventory,
+		inventory.Slots,
 		receipt.Slots,
 		receipt.EnemyCode,
 	); err != nil {

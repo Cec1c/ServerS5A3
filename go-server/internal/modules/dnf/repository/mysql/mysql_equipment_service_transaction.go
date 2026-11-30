@@ -35,12 +35,15 @@ func (u *mysqlMailboxAssetUnitOfWork) WithinEquipmentServiceAssets(ctx context.C
 	r.readDBs = append([]string(nil), r.writeDBs...)
 	r.lockReads = true
 	base := newMySQLGroupFromRouter(r, false)
+	base.Account.(*mysqlAccountStore).trackMetadataChanges = true
+	enableInventoryDeltaTracking(base)
+	// Character is read for two owners and is not exposed as writable.
 	// 先锁账号，与碎片原子自增所锁账号行保持同一顺序，避免旧快照覆盖进账。
-	a, found, err := base.Account.Load(ctx, accountID)
+	found, err := r.lockAccountRow(ctx, accountID)
 	if err != nil {
 		return err
 	}
-	if !found || a.AccountID != accountID {
+	if !found {
 		return repository.ErrMailboxAssetTransactionUnavailable
 	}
 	source, found, err := base.Character.Load(ctx, sourceID)

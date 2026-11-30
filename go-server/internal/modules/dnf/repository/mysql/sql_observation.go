@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"strconv"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -96,8 +95,14 @@ func (o *SQLObservation) finish(path, kind int, start time.Time, rows int64, err
 	if o == nil {
 		return
 	}
+	o.finishWithDuration(path, kind, time.Since(start), rows, err)
+}
+
+func (o *SQLObservation) finishWithDuration(path, kind int, d time.Duration, rows int64, err error) {
+	if o == nil {
+		return
+	}
 	s := &o.series[path][kind]
-	d := time.Since(start)
 	s.nanos.Add(int64(d))
 	s.rows.Add(rows)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -135,8 +140,11 @@ func (a *ObservedSQLDB) BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.
 func (a *ObservedSQLDB) ExecContext(ctx context.Context, q string, args ...any) (sql.Result, error) {
 	start := a.Observation.start()
 	result, err := a.SQLDB.ExecContext(ctx, q, args...)
-	a.Observation.finish(0, sqlObserveExec, start, 0, err)
-	a.Observation.finishFamily(sqlObserveExec, start, 0, []sqlFamilyObservation{sqlFamily(q)})
+	if a.Observation != nil {
+		d := time.Since(start)
+		a.Observation.finishWithDuration(0, sqlObserveExec, d, 0, err)
+		a.Observation.finishFamily(sqlObserveExec, d, 0, sqlFamily(q))
+	}
 	return result, err
 }
 func (a *ObservedSQLDB) QueryContext(ctx context.Context, q string, args ...any) (SQLRows, error) {
@@ -158,59 +166,70 @@ func (a *ObservedSQLDB) PingContext(ctx context.Context) error {
 
 type observedSQLRow struct {
 	SQLRow
-	observer *SQLObservation
-	path     int
-	start    time.Time
-	once     sync.Once
-	family   []sqlFamilyObservation
+	observer  *SQLObservation
+	path      int
+	start     time.Time
+	done      atomic.Bool
+	family    sqlFamilyObservation
+	hasFamily bool
 }
 
-func observedRow(o *SQLObservation, path int, start time.Time, row SQLRow, family ...sqlFamilyObservation) SQLRow {
+func observedRow(o *SQLObservation, path int, start time.Time, row SQLRow, family sqlFamilyObservation) SQLRow {
 	if o == nil {
 		return row
 	}
-	return &observedSQLRow{SQLRow: row, observer: o, path: path, start: start, family: family}
+	return &observedSQLRow{SQLRow: row, observer: o, path: path, start: start, family: family, hasFamily: family.family >= 0}
 }
 func (r *observedSQLRow) Scan(dest ...any) error {
 	err := r.SQLRow.Scan(dest...)
-	r.once.Do(func() {
+	if r.done.CompareAndSwap(false, true) {
 		var count int64
 		if err == nil {
 			count = 1
 		}
-		r.observer.finish(r.path, sqlObserveRow, r.start, count, err)
-		r.observer.finishFamily(sqlObserveRow, r.start, count, r.family)
-	})
+		d := time.Since(r.start)
+		r.observer.finishWithDuration(r.path, sqlObserveRow, d, count, err)
+		if r.hasFamily {
+			r.observer.finishFamily(sqlObserveRow, d, count, r.family)
+		}
+	}
 	return err
 }
 
 type observedSQLRows struct {
 	SQLRows
-	observer *SQLObservation
-	path     int
-	start    time.Time
-	once     sync.Once
-	rows     int64
-	scanErr  error
-	family   []sqlFamilyObservation
+	observer  *SQLObservation
+	path      int
+	start     time.Time
+	done      atomic.Bool
+	rows      int64
+	scanErr   error
+	family    sqlFamilyObservation
+	hasFamily bool
 }
 
-func observedRows(o *SQLObservation, path int, start time.Time, rows SQLRows, err error, family ...sqlFamilyObservation) (SQLRows, error) {
+func observedRows(o *SQLObservation, path int, start time.Time, rows SQLRows, err error, family sqlFamilyObservation) (SQLRows, error) {
 	if o == nil {
 		return rows, err
 	}
 	if err != nil {
-		o.finish(path, sqlObserveQuery, start, 0, err)
-		o.finishFamily(sqlObserveQuery, start, 0, family)
+		d := time.Since(start)
+		o.finishWithDuration(path, sqlObserveQuery, d, 0, err)
+		if family.family >= 0 {
+			o.finishFamily(sqlObserveQuery, d, 0, family)
+		}
 		return rows, err
 	}
-	return &observedSQLRows{SQLRows: rows, observer: o, path: path, start: start, family: family}, nil
+	return &observedSQLRows{SQLRows: rows, observer: o, path: path, start: start, family: family, hasFamily: family.family >= 0}, nil
 }
 func (r *observedSQLRows) finish(err error) {
-	r.once.Do(func() {
-		r.observer.finish(r.path, sqlObserveQuery, r.start, r.rows, errors.Join(r.scanErr, err))
-		r.observer.finishFamily(sqlObserveQuery, r.start, r.rows, r.family)
-	})
+	if r.done.CompareAndSwap(false, true) {
+		d := time.Since(r.start)
+		r.observer.finishWithDuration(r.path, sqlObserveQuery, d, r.rows, joinNonNilErrors(r.scanErr, err))
+		if r.hasFamily {
+			r.observer.finishFamily(sqlObserveQuery, d, r.rows, r.family)
+		}
+	}
 }
 func (r *observedSQLRows) Next() bool {
 	ok := r.SQLRows.Next()
@@ -230,6 +249,16 @@ func (r *observedSQLRows) Scan(dest ...any) error {
 }
 func (r *observedSQLRows) Close() error {
 	err := r.SQLRows.Close()
-	r.finish(errors.Join(r.SQLRows.Err(), err))
+	r.finish(joinNonNilErrors(r.SQLRows.Err(), err))
 	return err
+}
+
+func joinNonNilErrors(a, b error) error {
+	if a == nil {
+		return b
+	}
+	if b == nil {
+		return a
+	}
+	return errors.Join(a, b)
 }

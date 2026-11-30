@@ -138,7 +138,7 @@ func (s *Service) handleCurrentGuildInvitation(session *gameSession, body []byte
 	}
 	actorOwner := dnfrepo.GuildOwner{CharacterID: strconv.Itoa(int(source.character)), AccountID: s.accountIDForSession(session)}
 	targetOwner := dnfrepo.GuildOwner{CharacterID: id, AccountID: s.accountIDForSession(target.session)}
-	actor, actorFound, err := repos.Character.Load(ctx, actorOwner.CharacterID)
+	actor, actorFound, err := dnfrepo.LoadCharacterMirrorStats(ctx, repos.Character, actorOwner.CharacterID)
 	if err != nil || !actorFound || actor.AccountID != actorOwner.AccountID {
 		return s.sendGameUpperFailure(session, currentGuildInviteOpcode, 34)
 	}

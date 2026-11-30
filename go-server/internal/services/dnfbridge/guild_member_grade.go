@@ -49,7 +49,7 @@ func (s *Service) handleCurrentGuildMemberGrade(session *gameSession, body []byt
 		if err != nil || !found {
 			return dnfguild.ErrCharacterNotFound
 		}
-		target, found, err := repos.Character.Load(ctx, id)
+		target, found, err := dnfrepo.LoadCharacterIdentity(ctx, repos.Character, id)
 		if err != nil || !found {
 			return dnfguild.ErrCharacterNotFound
 		}

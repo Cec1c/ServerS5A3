@@ -57,6 +57,23 @@ func newCurrentGuildNameEncoder() *currentGuildNameEncoder {
 }
 
 func (e *currentGuildNameEncoder) writeDstr(w *packetWriter, name string) {
+	if len(name) == 0 {
+		w.writeRawDstr(nil)
+		return
+	}
+	ascii := true
+	for i := 0; i < len(name); i++ {
+		if name[i] >= 0x80 {
+			ascii = false
+			break
+		}
+	}
+	if ascii {
+		w.writeInt32(len(name))
+		w.buffer.WriteString(name)
+		return
+	}
+
 	if e == nil || e.encoder == nil {
 		w.writeRawDstr([]byte(name))
 		return
@@ -428,7 +445,8 @@ func buildCurrentGuildMemberListChunkBodyWithEncoder(guild *dnfguild.Guild, incl
 	}
 	writer.writeUint16(uint16(len(members)))
 	for _, member := range members {
-		writer.writeUint32(currentGuildNumericID(member.CharacterID))
+		numericID := currentGuildNumericID(member.CharacterID)
+		writer.writeUint32(numericID)
 		names.writeDstr(&writer, member.Name)
 		names.writeDstr(&writer, member.Memo)
 		writer.writeUint16(uint16(member.Level))
@@ -448,7 +466,7 @@ func buildCurrentGuildMemberListChunkBodyWithEncoder(guild *dnfguild.Guild, incl
 		writer.writeByte(0)
 		writer.writeByte(member.Grade) // Matched roster record grade byte.
 		writer.writeUint32(currentGuildMemberOfflineSeconds(member, online, now))
-		writer.writeUint32(currentGuildNumericID(member.CharacterID))
+		writer.writeUint32(numericID)
 		offlineListable := byte(0)
 		if !online {
 			offlineListable = 1

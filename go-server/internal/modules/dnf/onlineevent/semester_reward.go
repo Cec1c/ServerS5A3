@@ -58,11 +58,17 @@ func LoadSemesterCatalog(ctx context.Context, source pvf.Source) (*SemesterCatal
 }
 
 func SemesterJournalKey(c EpicCampaign) string {
+	if isContinuousCampaign(c) {
+		return SemesterCampaignContinuousKey
+	}
 	return "event_new_semester_v1:" + c.Starts.UTC().Format("20060102T150405Z")
 }
 
 func SemesterCharacterStatKeys(c EpicCampaign) []string {
 	k := SemesterJournalKey(c)
+	if isContinuousCampaign(c) {
+		return []string{k + ":qualified_days", k + ":last_day", k + ":version", k + ":claim_bitmap", k + ":claim_observed", EpicContinuityMarkerKey}
+	}
 	return []string{k + ":day_bitmap", k + ":qualified_days", k + ":version", k + ":claim_bitmap", k + ":claim_observed"}
 }
 
@@ -77,6 +83,40 @@ func SemesterCharacterSnapshot(ch repo.CharacterRecord, c EpicCampaign, now time
 		return SemesterSnapshot{}, ErrOwnerUnavailable
 	}
 	k := SemesterJournalKey(c)
+	if isContinuousCampaign(c) {
+		if !EpicContinuityReady(ch) {
+			return SemesterSnapshot{}, fmt.Errorf("semester continuity marker missing")
+		}
+		total := ch.Stats[k+":qualified_days"]
+		lastDay := ch.Stats[k+":last_day"]
+		version := ch.Stats[k+":version"]
+		claimed := ch.Stats[k+":claim_bitmap"]
+		observed := ch.Stats[k+":claim_observed"]
+		currentDay := semesterServiceDay(now)
+		if total < 0 || lastDay < 0 || lastDay > currentDay.Unix() || version != EpicCampaignContinuousVersion || claimed < 0 || claimed > 7 || observed < 0 || observed > now.Unix() {
+			return SemesterSnapshot{}, fmt.Errorf("semester continuous state invalid or clock rollback")
+		}
+		if lastDay != 0 && semesterServiceDay(time.Unix(lastDay, 0)).Unix() != lastDay {
+			return SemesterSnapshot{}, fmt.Errorf("semester continuous last day misaligned")
+		}
+		display := total
+		if display > 28 {
+			display = 28
+		}
+		out := SemesterSnapshot{Qualified: uint8(display), Processed: uint8(display), Claimed: uint32(claimed)}
+		if lastDay == currentDay.Unix() {
+			out.Today = 1
+		}
+		for i, threshold := range []int64{8, 16, 24} {
+			if total >= threshold {
+				out.Eligible |= 1 << uint(i)
+			}
+		}
+		if out.Claimed&^out.Eligible != 0 {
+			return SemesterSnapshot{}, fmt.Errorf("semester impossible claimed bit")
+		}
+		return out, nil
+	}
 	mask := ch.Stats[k+":day_bitmap"]
 	n := ch.Stats[k+":qualified_days"]
 	version := ch.Stats[k+":version"]
@@ -173,12 +213,26 @@ func ClaimSemesterReward(ctx context.Context, g repo.Group, c *SemesterCatalog, 
 			return ErrOwnerUnavailable
 		}
 		ch = repo.CloneCharacter(ch)
+		continuityChanged := false
+		if isContinuousCampaign(cmd.Campaign) {
+			changed, err := ensureEpicContinuity(&ch, cmd.Campaign, cmd.Now)
+			if err != nil {
+				return err
+			}
+			continuityChanged = changed
+		}
 		state, e := SemesterCharacterSnapshot(ch, cmd.Campaign, cmd.Now)
 		if e != nil {
 			return e
 		}
 		bit := uint32(1) << cmd.Index
 		if state.Claimed&bit != 0 {
+			if continuityChanged {
+				ch.UpdatedAt = cmd.Now
+				if e := repo.SaveCharacterFields(ctx, chars, ch, repo.CharacterFieldStats); e != nil {
+					return e
+				}
+			}
 			out = state
 			return nil
 		}

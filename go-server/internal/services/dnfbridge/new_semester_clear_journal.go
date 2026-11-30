@@ -11,7 +11,6 @@ import (
 	quest "longheng.io/server/internal/modules/dnf/quest"
 	repo "longheng.io/server/internal/modules/dnf/repository"
 	"longheng.io/server/internal/modules/dnf/worldmap"
-	"math/bits"
 	"sort"
 	"strconv"
 	"sync"
@@ -21,7 +20,7 @@ import (
 var errSemesterClearOwner = errors.New("new semester clear owner is unavailable")
 
 // This journal has no packet or claim entrypoint. Its role scope, 06:00 day
-// boundary and shared 28-day campaign are explicit local operating policy.
+// boundary and shared continuous campaign are explicit local operating policy.
 type currentSemesterMember struct {
 	owner    repo.SemesterClearOwner
 	identity boundGameSessionCharacter
@@ -113,7 +112,7 @@ func sameSemesterCampaign(a, b oe.EpicCampaign) bool {
 }
 
 func semesterDayKey(c oe.EpicCampaign) string {
-	return "event_new_semester_v1:" + c.Starts.UTC().Format("20060102T150405Z")
+	return oe.SemesterJournalKey(c)
 }
 func semesterReceiptScope(nonce string) string { return "server:new-semester-clear:v1:" + nonce }
 
@@ -275,31 +274,14 @@ func (s *Service) persistCurrentSemesterClear(ctx context.Context, session *game
 		if known {
 			return nil
 		}
-		day := receipt.CompletedAt.In(oe.ChinaCalendar).Add(-6 * time.Hour)
-		start := run.campaign.Starts.In(oe.ChinaCalendar).Add(-6 * time.Hour)
-		dayDate := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, oe.ChinaCalendar)
-		startDate := time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, oe.ChinaCalendar)
-		ordinal := int(dayDate.Sub(startDate) / (24 * time.Hour))
-		if ordinal < 0 || ordinal >= 28 {
-			return errSemesterClearOwner
-		}
-		key := semesterDayKey(run.campaign)
 		for _, participant := range owners {
 			ch, _, err := tx.Character.Load(ctx, participant.CharacterID)
 			if err != nil {
 				return err
 			}
-			bitmap := ch.Stats[key+":day_bitmap"]
-			if bitmap < 0 || bitmap >= (1<<28) {
-				return errSemesterClearOwner
+			if err = oe.RecordSemesterQualifiedDayReceipt(&ch, run.campaign, receipt.CompletedAt, s.gameplayNow()); err != nil {
+				return err
 			}
-			mask := uint32(bitmap) | (uint32(1) << uint(ordinal))
-			if ch.Stats == nil {
-				ch.Stats = map[string]int64{}
-			}
-			ch.Stats[key+":day_bitmap"] = int64(mask)
-			ch.Stats[key+":qualified_days"] = int64(bits.OnesCount32(mask))
-			ch.Stats[key+":version"] = 1
 			if err = repo.SaveCharacterFields(ctx, tx.Character, ch, repo.CharacterFieldStats); err != nil {
 				return err
 			}

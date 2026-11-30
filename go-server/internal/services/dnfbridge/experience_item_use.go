@@ -117,7 +117,7 @@ func (s *Service) handleCurrentExperienceItemUse(session *gameSession, body []by
 	defer cancel()
 	characterID := strconv.Itoa(int(session.selectedCharacterID))
 
-	inventory, found, err := repositories.Inventory.Load(ctx, characterID)
+	inventory, found, err := dnfrepo.LoadInventorySlotKeys(ctx, repositories.Inventory, characterID, []string{experienceItemMainSlotKey(slotIndex)}, nil)
 	if err != nil {
 		return fmt.Errorf("load increase-status inventory: %w", err)
 	}
@@ -140,7 +140,7 @@ func (s *Service) handleCurrentExperienceItemUse(session *gameSession, body []by
 		return s.answerRejectedExperienceItem(session, slotIndex, stack.ItemID, "not_a_skill_book", err)
 	}
 
-	character, characterFound, err := repositories.Character.Load(ctx, characterID)
+	character, characterFound, err := dnfrepo.LoadCharacterMirrorStats(ctx, repositories.Character, characterID)
 	if err != nil {
 		return fmt.Errorf("load increase-status character: %w", err)
 	}

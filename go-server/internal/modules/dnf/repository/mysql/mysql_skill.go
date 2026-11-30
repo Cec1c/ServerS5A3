@@ -66,7 +66,7 @@ func (s *mysqlSkillStore) Load(ctx context.Context, characterID string) (reposit
 		return repository.SkillRecord{}, false, err
 	}
 	record.UpdatedAt = scanTime(updatedAt)
-	return repository.CloneSkill(record), true, nil
+	return record, true, nil
 }
 
 // Save 保存完整 DNF 技能记录到 MySQL。
@@ -164,16 +164,20 @@ func loadSkillStates(ctx context.Context, router mysqlRouter, table, characterID
 	}
 	defer rows.Close()
 	var values map[int64]repository.SkillState
-	for rows.Next() {
+	{
 		var skillID int64
 		var state repository.SkillState
-		if err := rows.Scan(&skillID, &state.Level, &state.Enabled); err != nil {
-			return nil, err
+		dest := []any{&skillID, &state.Level, &state.Enabled}
+		for rows.Next() {
+			state = repository.SkillState{}
+			if err := rows.Scan(dest...); err != nil {
+				return nil, err
+			}
+			if values == nil {
+				values = make(map[int64]repository.SkillState)
+			}
+			values[skillID] = state
 		}
-		if values == nil {
-			values = make(map[int64]repository.SkillState)
-		}
-		values[skillID] = state
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -192,21 +196,24 @@ func loadSkillLayouts(ctx context.Context, router mysqlRouter, table, characterI
 	}
 	defer rows.Close()
 	var layouts map[int]repository.SkillLayout
-	for rows.Next() {
+	{
 		var treeID, slot int
 		var skillID uint16
-		if err := rows.Scan(&treeID, &slot, &skillID); err != nil {
-			return nil, err
+		dest := []any{&treeID, &slot, &skillID}
+		for rows.Next() {
+			if err := rows.Scan(dest...); err != nil {
+				return nil, err
+			}
+			if layouts == nil {
+				layouts = make(map[int]repository.SkillLayout)
+			}
+			layout := layouts[treeID]
+			if layout == nil {
+				layout = make(repository.SkillLayout)
+			}
+			layout[slot] = skillID
+			layouts[treeID] = layout
 		}
-		if layouts == nil {
-			layouts = make(map[int]repository.SkillLayout)
-		}
-		layout := layouts[treeID]
-		if layout == nil {
-			layout = make(repository.SkillLayout)
-		}
-		layout[slot] = skillID
-		layouts[treeID] = layout
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -225,16 +232,20 @@ func loadSkillCooldowns(ctx context.Context, router mysqlRouter, table, characte
 	}
 	defer rows.Close()
 	var cooldowns map[int64]time.Time
-	for rows.Next() {
+	{
 		var skillID int64
 		var expiresAt time.Time
-		if err := rows.Scan(&skillID, &expiresAt); err != nil {
-			return nil, err
+		dest := []any{&skillID, &expiresAt}
+		for rows.Next() {
+			expiresAt = time.Time{}
+			if err := rows.Scan(dest...); err != nil {
+				return nil, err
+			}
+			if cooldowns == nil {
+				cooldowns = make(map[int64]time.Time)
+			}
+			cooldowns[skillID] = expiresAt.UTC()
 		}
-		if cooldowns == nil {
-			cooldowns = make(map[int64]time.Time)
-		}
-		cooldowns[skillID] = expiresAt.UTC()
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

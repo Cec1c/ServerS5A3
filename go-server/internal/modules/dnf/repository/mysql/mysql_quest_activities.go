@@ -45,19 +45,24 @@ func (s *mysqlQuestStore) LoadCharacterQuestActivities(ctx context.Context, char
 	defer rows.Close()
 	var activities []repository.QuestActivity
 	found := false
-	for rows.Next() {
+	{
 		var storedID string
 		var questID sql.NullInt64
 		var status sql.NullString
-		if err := rows.Scan(&storedID, &questID, &status); err != nil {
-			return nil, false, err
-		}
-		if storedID != characterID {
-			return nil, false, nil
-		}
-		found = true
-		if questID.Valid && status.Valid {
-			activities = append(activities, repository.QuestActivity{QuestID: questID.Int64, Status: status.String})
+		dest := []any{&storedID, &questID, &status}
+		for rows.Next() {
+			questID = sql.NullInt64{}
+			status = sql.NullString{}
+			if err := rows.Scan(dest...); err != nil {
+				return nil, false, err
+			}
+			if storedID != characterID {
+				return nil, false, nil
+			}
+			found = true
+			if questID.Valid && status.Valid {
+				activities = append(activities, repository.QuestActivity{QuestID: questID.Int64, Status: status.String})
+			}
 		}
 	}
 	if err := rows.Err(); err != nil {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 	"regexp"
 	"sort"
 	"strconv"
@@ -258,7 +259,7 @@ func (s *Service) broadcastNoticeRecipientName(ctx context.Context, target bound
 		}
 	}
 	if repos, ok := s.repositoryGroup(); ok && repos.Character != nil {
-		if ch, found, err := repos.Character.Load(ctx, strconv.Itoa(int(target.character))); err == nil && found && ch.Name != "" {
+		if ch, found, err := dnfrepo.LoadCharacterMirrorStats(ctx, repos.Character, strconv.Itoa(int(target.character))); err == nil && found && ch.Name != "" {
 			return ch.Name
 		}
 	}

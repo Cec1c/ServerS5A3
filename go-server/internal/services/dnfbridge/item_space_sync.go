@@ -2,6 +2,7 @@ package dnfbridge
 
 import (
 	"context"
+	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 	"strconv"
 	"strings"
 
@@ -52,7 +53,7 @@ func (s *Service) handleCurrentItemSpaceSync(session *gameSession, body []byte) 
 
 	ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
 	defer cancel()
-	account, found, err := repositories.Account.Load(ctx, accountID)
+	account, found, err := loadReadOnlyOwnedAccountMetadata(ctx, repositories.Account, accountID)
 	if err != nil {
 		return reject("account_load_failed")
 	}
@@ -60,7 +61,7 @@ func (s *Service) handleCurrentItemSpaceSync(session *gameSession, body []byte) 
 		return reject("account_owner_unverified")
 	}
 	characterID := strconv.Itoa(int(identity.character))
-	character, found, err := repositories.Character.Load(ctx, characterID)
+	character, found, err := dnfrepo.LoadCharacterIdentity(ctx, repositories.Character, characterID)
 	if err != nil {
 		return reject("character_load_failed")
 	}

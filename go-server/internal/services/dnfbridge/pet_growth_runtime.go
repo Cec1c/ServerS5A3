@@ -237,7 +237,7 @@ func currentEquippedPetArtifactItemIDs(ctx context.Context, repositories dnfrepo
 	if repositories.Pet == nil || characterID == 0 {
 		return nil, nil
 	}
-	record, found, err := repositories.Pet.Load(ctx, strconv.Itoa(int(characterID)))
+	record, found, err := dnfrepo.LoadPetArtifacts(ctx, repositories.Pet, strconv.Itoa(int(characterID)))
 	if err != nil || !found {
 		return nil, err
 	}
@@ -400,14 +400,14 @@ func currentPetGrowthEntry(ctx context.Context, repositories dnfrepo.Group, char
 	if repositories.Pet == nil || characterID == 0 || petKey == "" {
 		return dnfrepo.PetEntry{}, fmt.Errorf("pet growth entry owner is unavailable")
 	}
-	record, found, err := repositories.Pet.Load(ctx, strconv.Itoa(int(characterID)))
+	record, found, err := dnfrepo.LoadPetEntry(ctx, repositories.Pet, strconv.Itoa(int(characterID)), petKey)
 	if err != nil {
 		return dnfrepo.PetEntry{}, err
 	}
 	if !found {
 		return dnfrepo.PetEntry{}, fmt.Errorf("pet record was not found")
 	}
-	entry, found := record.Entries[petKey]
+	entry, found := record.Entry, record.Exists
 	if !found {
 		return dnfrepo.PetEntry{}, fmt.Errorf("pet entry %s was not found", petKey)
 	}

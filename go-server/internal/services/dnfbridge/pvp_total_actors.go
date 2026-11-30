@@ -94,7 +94,7 @@ func (s *Service) loadCurrentPVPTotalTeam(ctx context.Context, session *gameSess
 		return nil, err
 	}
 	team := &currentPVPTotalTeam{snapshot: snapshot}
-	account, found, err := repos.Account.Load(ctx, session.accountID)
+	account, found, err := loadReadOnlyAccountMetadata(ctx, repos.Account, session.accountID, dnfpvp.TotalProgressMetadataKey)
 	if err != nil {
 		return nil, err
 	}

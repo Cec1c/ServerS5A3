@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 	"strconv"
 )
 
@@ -78,7 +79,7 @@ func (s *Service) handleCurrentSoloTeleport(session *gameSession, body []byte) e
 	ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
 	defer cancel()
 	characterID := strconv.FormatUint(uint64(session.selectedCharacterID), 10)
-	character, found, err := repositories.Character.Load(ctx, characterID)
+	character, found, err := dnfrepo.LoadCharacterMirrorStats(ctx, repositories.Character, characterID, "town_id")
 	if err != nil {
 		return err
 	}

@@ -51,7 +51,7 @@ func (s *mysqlBuffPetMetadataStore) LoadBuffPetEntries(ctx context.Context, char
 		return repository.PetRecord{}, false, err
 	}
 	record.UpdatedAt = scanTime(updatedAt)
-	return repository.ClonePet(record), true, nil
+	return record, true, nil
 }
 
 func loadBuffPetEntryMetadata(
@@ -65,38 +65,27 @@ func loadBuffPetEntryMetadata(
 		return nil, err
 	}
 	var entries map[string]repository.PetEntry
-	for rows.Next() {
+	{
 		var key string
 		var entry repository.PetEntry
 		var nameRaw, rawEntry []byte
-		if err := rows.Scan(
-			&key,
-			&entry.CreatureKey,
-			&entry.ItemID,
-			&entry.SourceListType,
-			&entry.SourceSlotIndex,
-			&entry.Name,
-			&nameRaw,
-			&entry.Satiety,
-			&entry.SatietyMicros,
-			&entry.ModeFlag,
-			&entry.Mode1Field0A,
-			&entry.Mode1Field0B,
-			&entry.Level,
-			&entry.Exp,
-			&entry.TailFlag,
-			&rawEntry,
-		); err != nil {
-			rows.Close()
-			return nil, err
+		dest := []any{&key, &entry.CreatureKey, &entry.ItemID, &entry.SourceListType, &entry.SourceSlotIndex, &entry.Name, &nameRaw, &entry.Satiety, &entry.SatietyMicros, &entry.ModeFlag, &entry.Mode1Field0A, &entry.Mode1Field0B, &entry.Level, &entry.Exp, &entry.TailFlag, &rawEntry}
+		for rows.Next() {
+			entry = repository.PetEntry{}
+			nameRaw = nil
+			rawEntry = nil
+			if err := rows.Scan(dest...); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			entry.PetKey = key
+			entry.NameRaw = append([]byte(nil), nameRaw...)
+			entry.RawEntry = append([]byte(nil), rawEntry...)
+			if entries == nil {
+				entries = make(map[string]repository.PetEntry)
+			}
+			entries[key] = entry
 		}
-		entry.PetKey = key
-		entry.NameRaw = append([]byte(nil), nameRaw...)
-		entry.RawEntry = append([]byte(nil), rawEntry...)
-		if entries == nil {
-			entries = make(map[string]repository.PetEntry)
-		}
-		entries[key] = entry
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
@@ -114,21 +103,24 @@ func loadBuffPetEntryMetadata(
 	if err != nil {
 		return nil, err
 	}
-	for extras.Next() {
+	{
 		var petKey, key, value string
-		if err := extras.Scan(&petKey, &key, &value); err != nil {
-			extras.Close()
-			return nil, err
+		dest := []any{&petKey, &key, &value}
+		for extras.Next() {
+			if err := extras.Scan(dest...); err != nil {
+				extras.Close()
+				return nil, err
+			}
+			entry, ok := entries[petKey]
+			if !ok {
+				continue
+			}
+			if entry.Extra == nil {
+				entry.Extra = make(map[string]string)
+			}
+			entry.Extra[key] = value
+			entries[petKey] = entry
 		}
-		entry, ok := entries[petKey]
-		if !ok {
-			continue
-		}
-		if entry.Extra == nil {
-			entry.Extra = make(map[string]string)
-		}
-		entry.Extra[key] = value
-		entries[petKey] = entry
 	}
 	if err := extras.Err(); err != nil {
 		extras.Close()

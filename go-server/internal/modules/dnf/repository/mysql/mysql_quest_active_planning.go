@@ -53,15 +53,18 @@ func (s *mysqlQuestStore) LoadQuestActivePlanning(ctx context.Context, id string
 		return repository.QuestRecord{}, false, err
 	}
 	var ids []int64
-	for rows.Next() {
+	{
 		var questID int64
 		var status string
-		if err := rows.Scan(&questID, &status); err != nil {
-			rows.Close()
-			return repository.QuestRecord{}, false, err
-		}
-		if repository.QuestStatusActive(status) {
-			ids = append(ids, questID)
+		dest := []any{&questID, &status}
+		for rows.Next() {
+			if err := rows.Scan(dest...); err != nil {
+				rows.Close()
+				return repository.QuestRecord{}, false, err
+			}
+			if repository.QuestStatusActive(status) {
+				ids = append(ids, questID)
+			}
 		}
 	}
 	if err := rows.Err(); err != nil {

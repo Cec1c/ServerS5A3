@@ -45,7 +45,7 @@ func (o *Owner) Add(ctx context.Context, accountID, sourceID, targetID string) e
 	if !ok {
 		return ErrUnavailable
 	}
-	target, found, err := o.repositories.Character.Load(ctx, targetID)
+	target, found, err := dnfrepo.LoadCharacterMirrorStats(ctx, o.repositories.Character, targetID)
 	if err != nil {
 		return err
 	}
@@ -129,7 +129,7 @@ func (o *Owner) loadSource(ctx context.Context, accountID, sourceID string) (dnf
 	if !found || account.AccountID != accountID {
 		return dnfrepo.AccountRecord{}, ErrAccountMissing
 	}
-	source, found, err := o.repositories.Character.Load(ctx, sourceID)
+	source, found, err := dnfrepo.LoadCharacterIdentity(ctx, o.repositories.Character, sourceID)
 	if err != nil {
 		return dnfrepo.AccountRecord{}, err
 	}

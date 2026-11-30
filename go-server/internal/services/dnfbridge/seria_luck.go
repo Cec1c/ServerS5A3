@@ -47,7 +47,7 @@ func (s *Service) sendInitialSeriaLuckGauge(session *gameSession, source string)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), currentSpendTimeWriteTimeout)
 	defer cancel()
-	account, found, err := repos.Account.Load(ctx, accountID)
+	account, found, err := loadReadOnlyAccountMetadata(ctx, repos.Account, accountID, packageitem.SeriaLuckMetadataKey)
 	if err != nil {
 		s.logGameEvent(session, "赛丽亚幸运值登录同步暂缓", "error", err)
 		return nil
