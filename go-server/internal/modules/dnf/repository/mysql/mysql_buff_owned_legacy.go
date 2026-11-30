@@ -54,30 +54,35 @@ func (s *mysqlBuffOwnedLegacyStore) SelectOwnedBuffItems(ctx context.Context, ch
 		if err != nil {
 			return nil, err
 		}
-		for rows.Next() {
+		{
 			var row repository.OwnedLegacyItem
 			var ownerID int64
 			var charID sql.NullInt64
 			var listRaw, slotRaw int64
-			err = rows.Scan(&row.ItemUID, &row.OwnerScope, &ownerID, &charID, &row.ItemKind, &listRaw, &slotRaw, &row.Item.ItemTemplateID, &row.Item.StackCount, &row.Item.InstanceValue, &row.Item.Durability, &row.Item.SealFlag, &row.Item.OptionValue, &row.Item.Marker16, &row.Item.PetSerialOrHandle)
-			if err != nil {
-				rows.Close()
-				return nil, err
+			dest := []any{&row.ItemUID, &row.OwnerScope, &ownerID, &charID, &row.ItemKind, &listRaw, &slotRaw, &row.Item.ItemTemplateID, &row.Item.StackCount, &row.Item.InstanceValue, &row.Item.Durability, &row.Item.SealFlag, &row.Item.OptionValue, &row.Item.Marker16, &row.Item.PetSerialOrHandle}
+			for rows.Next() {
+				row = repository.OwnedLegacyItem{}
+				charID = sql.NullInt64{}
+				err = rows.Scan(dest...)
+				if err != nil {
+					rows.Close()
+					return nil, err
+				}
+				if row.ItemUID <= 0 || row.OwnerScope != "character" || ownerID != id || !charID.Valid || charID.Int64 != id || listRaw != int64(list) || slotRaw < 0 || slotRaw > 32767 {
+					rows.Close()
+					return nil, repository.ErrBuffLegacyOwnerMismatch
+				}
+				if seenUID[row.ItemUID] {
+					rows.Close()
+					return nil, repository.ErrBuffLegacyAmbiguous
+				}
+				seenUID[row.ItemUID] = true
+				row.OwnerID = strconv.FormatInt(ownerID, 10)
+				row.CharacterID = strconv.FormatInt(charID.Int64, 10)
+				row.Item.ListType, row.Item.SlotIndex = list, int16(slotRaw)
+				itemIndexes[row.ItemUID] = len(out)
+				out = append(out, row)
 			}
-			if row.ItemUID <= 0 || row.OwnerScope != "character" || ownerID != id || !charID.Valid || charID.Int64 != id || listRaw != int64(list) || slotRaw < 0 || slotRaw > 32767 {
-				rows.Close()
-				return nil, repository.ErrBuffLegacyOwnerMismatch
-			}
-			if seenUID[row.ItemUID] {
-				rows.Close()
-				return nil, repository.ErrBuffLegacyAmbiguous
-			}
-			seenUID[row.ItemUID] = true
-			row.OwnerID = strconv.FormatInt(ownerID, 10)
-			row.CharacterID = strconv.FormatInt(charID.Int64, 10)
-			row.Item.ListType, row.Item.SlotIndex = list, int16(slotRaw)
-			itemIndexes[row.ItemUID] = len(out)
-			out = append(out, row)
 		}
 		err = rows.Err()
 		closeErr := rows.Close()
@@ -98,26 +103,29 @@ func (s *mysqlBuffOwnedLegacyStore) SelectOwnedBuffItems(ctx context.Context, ch
 		if err != nil {
 			return nil, err
 		}
-		for extras.Next() {
+		{
 			var uid int64
 			var key, value string
-			if err := extras.Scan(&uid, &key, &value); err != nil {
-				extras.Close()
-				return nil, err
+			dest := []any{&uid, &key, &value}
+			for extras.Next() {
+				if err := extras.Scan(dest...); err != nil {
+					extras.Close()
+					return nil, err
+				}
+				index, exists := itemIndexes[uid]
+				if !exists || out[index].Item.ListType != list {
+					extras.Close()
+					return nil, repository.ErrBuffLegacyOwnerMismatch
+				}
+				if out[index].Item.Extra == nil {
+					out[index].Item.Extra = make(map[string]string)
+				}
+				if _, duplicate := out[index].Item.Extra[key]; duplicate {
+					extras.Close()
+					return nil, repository.ErrBuffLegacyAmbiguous
+				}
+				out[index].Item.Extra[key] = value
 			}
-			index, exists := itemIndexes[uid]
-			if !exists || out[index].Item.ListType != list {
-				extras.Close()
-				return nil, repository.ErrBuffLegacyOwnerMismatch
-			}
-			if out[index].Item.Extra == nil {
-				out[index].Item.Extra = make(map[string]string)
-			}
-			if _, duplicate := out[index].Item.Extra[key]; duplicate {
-				extras.Close()
-				return nil, repository.ErrBuffLegacyAmbiguous
-			}
-			out[index].Item.Extra[key] = value
 		}
 		if err := extras.Err(); err != nil {
 			extras.Close()

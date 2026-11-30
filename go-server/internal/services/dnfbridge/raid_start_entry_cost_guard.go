@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"longheng.io/server/internal/modules/dnf/alignedcmd"
 	"longheng.io/server/internal/modules/dnf/raid"
 	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 )
@@ -81,6 +82,10 @@ type raidStartMemberCost struct {
 	Owned       int64
 }
 
+// raidEntryCostChanges names the exact main-bag rows debited by one committed
+// admission. Each member receives only this member's rows.
+type raidEntryCostChanges map[uint16][]alignedcmd.ItemSlotRefresh
+
 // evaluateRaidStartCost 是纯判定：够/不够 + 谁不够。
 func evaluateRaidStartCost(rule raid.AdmissionRule, members []raidStartMemberCost) (statuses []raid.EntryCostStatus, short []uint16) {
 	statuses = make([]raid.EntryCostStatus, 0, len(members))
@@ -146,21 +151,35 @@ func (s *Service) consumeRaidEntryCostAndDaily(ctx context.Context, ids []string
 }
 
 func (s *Service) consumeRaidEntryCostAndReceipt(ctx context.Context, ids []string, leaderID, leaderAccount string, rule raid.AdmissionRule, daily *currentRaidDailyRule, debit *raid.EntryDebit, holdings ...raid.AdmissionRule) (int64, error) {
+	consumed, _, err := s.consumeRaidEntryCostAndReceiptChanges(ctx, ids, leaderID, leaderAccount, rule, daily, debit, holdings...)
+	return consumed, err
+}
+
+func (s *Service) consumeRaidEntryCostAndReceiptChanges(ctx context.Context, ids []string, leaderID, leaderAccount string, rule raid.AdmissionRule, daily *currentRaidDailyRule, debit *raid.EntryDebit, holdings ...raid.AdmissionRule) (int64, raidEntryCostChanges, error) {
 	if rule.ItemID == 0 || rule.Count <= 0 || strings.TrimSpace(leaderAccount) == "" {
-		return 0, fmt.Errorf("raid entry cost rule or owner unsupported")
+		return 0, nil, fmt.Errorf("raid entry cost rule or owner unsupported")
 	}
 	ids, err := dnfrepo.CharacterInventoryGroupIDs(ids)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
+	}
+	memberIDs := make(map[string]uint16, len(ids))
+	for _, id := range ids {
+		value, err := strconv.ParseUint(id, 10, 16)
+		if err != nil || value == 0 {
+			return 0, nil, fmt.Errorf("raid entry cost character id invalid: %s", id)
+		}
+		memberIDs[id] = uint16(value)
 	}
 	repos, ok := s.repositoryGroup()
 	if !ok {
-		return 0, fmt.Errorf("raid entry cost repositories unavailable")
+		return 0, nil, fmt.Errorf("raid entry cost repositories unavailable")
 	}
 	unit, ok := repos.CharacterTrade.(dnfrepo.CharacterInventoryGroupUnitOfWork)
 	if !ok {
-		return 0, fmt.Errorf("raid group inventory transaction unavailable")
+		return 0, nil, fmt.Errorf("raid group inventory transaction unavailable")
 	}
+	changes := make(raidEntryCostChanges, len(ids))
 	mutate := func(characters dnfrepo.CharacterRepository, inventories dnfrepo.InventoryRepository, settings dnfrepo.SettingsRepository) error {
 		// Stable owner order matches other trade transactions. Validate every member
 		// under row locks before saving; a late shortage or save error rolls back all.
@@ -188,7 +207,8 @@ func (s *Service) consumeRaidEntryCostAndReceipt(ctx context.Context, ids []stri
 					return fmt.Errorf("raid member %s: entrance holding requirement not met", id)
 				}
 			}
-			if err := takeRaidEntryCost(&inventory, rule); err != nil {
+			refreshes, err := takeRaidEntryCostWithChanges(&inventory, rule)
+			if err != nil {
 				idValue, _ := strconv.ParseUint(id, 10, 16)
 				return &raidStartRejection{message: "队员入场材料不足，请补齐门票", members: []uint16{uint16(idValue)}, cause: fmt.Errorf("raid member %s: %w", id, err)}
 			}
@@ -201,6 +221,7 @@ func (s *Service) consumeRaidEntryCostAndReceipt(ctx context.Context, ids []stri
 			}
 			updated = append(updated, inventory)
 			accounts = append(accounts, character.AccountID)
+			changes[memberIDs[id]] = refreshes
 		}
 		if daily != nil {
 			record, _, err := settings.Load(ctx, daily.Scope)
@@ -230,24 +251,30 @@ func (s *Service) consumeRaidEntryCostAndReceipt(ctx context.Context, ids []stri
 	if daily != nil {
 		assets, ok := repos.CharacterTrade.(dnfrepo.RaidEntryAssetUnitOfWork)
 		if !ok {
-			return 0, fmt.Errorf("团本日次数与门票原子事务不可用")
+			return 0, nil, fmt.Errorf("团本日次数与门票原子事务不可用")
 		}
 		err = assets.WithinRaidEntryAssets(ctx, ids, daily.Scope, mutate)
 	} else {
 		err = unit.WithinCharacterInventoryGroup(ctx, ids, func(c dnfrepo.CharacterRepository, i dnfrepo.InventoryRepository) error { return mutate(c, i, nil) })
 	}
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
-	return rule.Count * int64(len(ids)), nil
+	return rule.Count * int64(len(ids)), changes, nil
 }
 
 func takeRaidEntryCost(inventory *dnfrepo.InventoryRecord, rule raid.AdmissionRule) error {
+	_, err := takeRaidEntryCostWithChanges(inventory, rule)
+	return err
+}
+
+func takeRaidEntryCostWithChanges(inventory *dnfrepo.InventoryRecord, rule raid.AdmissionRule) ([]alignedcmd.ItemSlotRefresh, error) {
 	owned := raidEntryCostOwnedCount(*inventory, int64(rule.ItemID))
 	if owned < rule.Count {
-		return fmt.Errorf("entry cost short at commit: owned=%d required=%d", owned, rule.Count)
+		return nil, fmt.Errorf("entry cost short at commit: owned=%d required=%d", owned, rule.Count)
 	}
 	remaining := rule.Count
+	changes := make([]alignedcmd.ItemSlotRefresh, 0, 1)
 	keys := make([]string, 0, len(inventory.Slots))
 	for key := range inventory.Slots {
 		keys = append(keys, key)
@@ -270,30 +297,36 @@ func takeRaidEntryCost(inventory *dnfrepo.InventoryRecord, rule raid.AdmissionRu
 		} else {
 			inventory.Slots[key] = stack
 		}
+		changes = append(changes, alignedcmd.ItemSlotRefresh{ListType: 0, SlotIndex: slot})
 	}
 	if remaining != 0 {
-		return fmt.Errorf("entry cost incomplete: remaining=%d", remaining)
+		return nil, fmt.Errorf("entry cost incomplete: remaining=%d", remaining)
 	}
-	return nil
+	return changes, nil
 }
 
 // Caller holds raidMu through authorization, group commit and Started update.
 // log/off keep their no-write behavior; enforce fails closed on every dependency.
 func (s *Service) guardRaidStartEntryCost(session *gameSession, state runtimeRaidState) (bool, error) {
+	allowed, _, err := s.guardRaidStartEntryCostChanges(session, state)
+	return allowed, err
+}
+
+func (s *Service) guardRaidStartEntryCostChanges(session *gameSession, state runtimeRaidState) (bool, raidEntryCostChanges, error) {
 	mode := s.raidStartEntryCostMode()
 	if mode == raidStartEntryCostGuardOff {
-		return true, nil
+		return true, nil, nil
 	}
-	dependencyFailure := func(reason string, err error) (bool, error) {
+	dependencyFailure := func(reason string, err error) (bool, raidEntryCostChanges, error) {
 		decision := "allow"
 		if mode == raidStartEntryCostGuardEnforce {
 			decision = "reject"
 		}
 		s.logGameEvent(session, "game-raid-start-entry-cost-guard", "decision", decision, "mode", mode, "raid_key", state.RaidKey, "reason", reason, "error", err)
 		if mode == raidStartEntryCostGuardEnforce {
-			return false, err
+			return false, nil, err
 		}
-		return true, nil
+		return true, nil, nil
 	}
 	rule, err := s.currentRaidAdmissionRule(session)
 	if err != nil {
@@ -343,10 +376,10 @@ func (s *Service) guardRaidStartEntryCost(session *gameSession, state runtimeRai
 	}
 	s.logGameEvent(session, "game-raid-start-entry-cost-guard", "decision", decision, "mode", mode, "raid_key", state.RaidKey, "item_id", rule.ItemID, "required", rule.Count, "member_count", len(statuses), "short_count", len(short), "owned", strings.Join(owned, ","), "reason", reason)
 	if decision == "reject" {
-		return false, &raidStartRejection{message: "队员入场材料不足，请补齐门票", members: append([]uint16(nil), short...)}
+		return false, nil, &raidStartRejection{message: "队员入场材料不足，请补齐门票", members: append([]uint16(nil), short...)}
 	}
 	if mode != raidStartEntryCostGuardEnforce {
-		return true, nil
+		return true, nil, nil
 	}
 	ids := make([]string, len(members))
 	for i, member := range members {
@@ -376,7 +409,7 @@ func (s *Service) guardRaidStartEntryCost(session *gameSession, state runtimeRai
 	if state.Battle != nil && s.options.currentClientVersion == "official-24.9" {
 		debit = &raid.EntryDebit{InstanceID: state.Battle.InstanceID, Mode: state.Battle.Mode, ItemID: rule.ItemID, Count: rule.Count, RefundItemID: rule.ItemID, RefundCount: rule.Count, PaidAt: state.Battle.StartedAt}
 	}
-	consumed, err := s.consumeRaidEntryCostAndReceipt(ctx, ids, strconv.Itoa(int(state.LeaderID)), s.accountIDForSession(session), rule, daily, debit, holdings...)
+	consumed, changes, err := s.consumeRaidEntryCostAndReceiptChanges(ctx, ids, strconv.Itoa(int(state.LeaderID)), s.accountIDForSession(session), rule, daily, debit, holdings...)
 	if err != nil {
 		return dependencyFailure("group_commit_failed", err)
 	}
@@ -384,5 +417,5 @@ func (s *Service) guardRaidStartEntryCost(session *gameSession, state runtimeRai
 		state.Battle.EntryDebit = debit
 	}
 	s.logGameEvent(session, "game-raid-start-entry-cost-consumed", "raid_key", state.RaidKey, "item_id", rule.ItemID, "required_each", rule.Count, "members", len(members), "consumed_total", consumed, "transaction", "all_members")
-	return true, nil
+	return true, changes, nil
 }

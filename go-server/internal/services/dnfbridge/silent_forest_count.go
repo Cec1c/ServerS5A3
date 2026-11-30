@@ -40,7 +40,7 @@ func (s *Service) sendCurrentSilentForestCount(session *gameSession, character d
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
 	defer cancel()
-	account, found, err := g.Account.Load(ctx, character.AccountID)
+	account, found, err := loadReadOnlyOwnedAccountMetadata(ctx, g.Account, character.AccountID, "dungeon_account_daily_entry_6062_v1")
 	if err != nil {
 		return err
 	}

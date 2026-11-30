@@ -30,14 +30,14 @@ func TestNewSemesterActualFrozenReceiptRejectsMutation(t *testing.T) {
 		})
 	}
 }
-func TestNewSemesterActualInvalidDayBitmapRejectsAllWrites(t *testing.T) {
-	for _, bitmap := range []int64{-1, 1 << 28} {
+func TestNewSemesterActualInvalidContinuousDayStateRejectsAllWrites(t *testing.T) {
+	for _, bitmap := range []int64{-1, 1 << 60} {
 		t.Run(string(rune('a'+(bitmap&1))), func(t *testing.T) {
 			s, a, c := prepareSemesterActualReady(t)
 			r := completeSemesterActualRun(t, s, a, true)
 			g, _ := s.repositoryGroup()
 			ch, _, _ := g.Character.Load(context.Background(), "99")
-			ch.Stats[semesterDayKey(c)+":day_bitmap"] = bitmap
+			ch.Stats[semesterDayKey(c)+":last_day"] = bitmap
 			if e := g.Character.Save(context.Background(), ch); e != nil {
 				t.Fatal(e)
 			}
@@ -48,7 +48,7 @@ func TestNewSemesterActualInvalidDayBitmapRejectsAllWrites(t *testing.T) {
 				t.Fatal("invalid day bitmap accepted")
 			}
 			after, _, _ := g.Character.Load(context.Background(), "99")
-			if after.Stats[semesterDayKey(c)+":day_bitmap"] != bitmap || after.Stats[semesterQualifiedKey(c)] != 0 {
+			if after.Stats[semesterDayKey(c)+":last_day"] != bitmap || after.Stats[semesterQualifiedKey(c)] != 0 {
 				t.Fatal("invalid bitmap mutated state")
 			}
 			if _, found, e := g.Settings.Load(context.Background(), semesterReceiptScope(r.semesterRun.nonce)); e != nil || found {

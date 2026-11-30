@@ -184,7 +184,7 @@ func (s *Service) commitCurrentEpicEntryLocked(session *gameSession, runtime *ru
 	if repos.Account == nil {
 		return dnfdungeon.ErrEntryItemConsumeInvalid
 	}
-	coinAccount, coinAccountFound, coinAccountErr := repos.Account.Load(ctx, cmd.AccountID)
+	coinAccount, coinAccountFound, coinAccountErr := loadReadOnlyOwnedAccountMetadata(ctx, repos.Account, cmd.AccountID, premium.MetadataKey(premium.TypeBlackDiamond))
 	if coinAccountErr != nil {
 		return coinAccountErr
 	}

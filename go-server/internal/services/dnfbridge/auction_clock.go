@@ -149,7 +149,7 @@ func (s *Service) maintainCurrentAuctionLocked(ctx context.Context) (bool, error
 			break
 		}
 		s.auctionMaintenanceCursor = id
-		actor, present, err := r.Character.Load(ctx, id)
+		actor, present, err := dnfrepo.LoadCharacterMirrorStats(ctx, r.Character, id, "delete_flag")
 		if err != nil {
 			deferred = append(deferred, err)
 			continue

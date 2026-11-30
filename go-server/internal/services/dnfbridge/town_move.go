@@ -647,7 +647,7 @@ func (s *Service) townAreaQuestRequirement(ctx context.Context, repositories dnf
 	if repositories.Quest == nil {
 		return false, 0, dnfrepo.ErrRepoMissing
 	}
-	record, found, err := repositories.Quest.Load(ctx, characterID)
+	record, found, err := dnfrepo.LoadQuestStatesByIDs(ctx, repositories.Quest, characterID, needQuests...)
 	if err != nil {
 		return false, 0, err
 	}
@@ -663,7 +663,7 @@ func (s *Service) townAreaQuestRequirement(ctx context.Context, repositories dnf
 		if questID <= 0 {
 			continue
 		}
-		if !townQuestStateCompleted(record, questID) {
+		if !townQuestStateCompleted(dnfrepo.QuestRecord{States: record.States, Progress: record.Progress, PlanningPartial: true}, questID) {
 			return false, questID, nil
 		}
 	}

@@ -2,6 +2,7 @@ package dnfbridge
 
 import (
 	"context"
+	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 	"path"
 	"reflect"
 	"strconv"
@@ -113,7 +114,7 @@ func (s *Service) currentDungeonStoryProcDeath(session *gameSession, runtime *ru
 	if !ok || repos.Quest == nil {
 		return dungeonStoryProcDeathEvidence{}, false
 	}
-	record, found, err := repos.Quest.Load(ctx, strconv.FormatUint(uint64(session.selectedCharacterID), 10))
+	record, found, err := dnfrepo.LoadQuestStatesByIDs(ctx, repos.Quest, strconv.FormatUint(uint64(session.selectedCharacterID), 10), questID)
 	if err != nil || !found || record.States[questID].Status != "active" || record.States[questID].ProgressValue <= 0 {
 		return dungeonStoryProcDeathEvidence{}, false
 	}

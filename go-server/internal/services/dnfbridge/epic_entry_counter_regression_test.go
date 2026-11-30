@@ -8,7 +8,6 @@ import (
 	repo "longheng.io/server/internal/modules/dnf/repository"
 	"longheng.io/server/internal/modules/dnf/worldmap"
 	"testing"
-	"time"
 )
 
 func TestEpicBenefitsActualPreparedEntryCounterIsInvitationConsumption(t *testing.T) {
@@ -78,9 +77,11 @@ func TestEpicBenefitsActualPreparedEntryCounterIsInvitationConsumption(t *testin
 				t.Fatal("commit", e)
 			}
 			after, _, _ := g.Character.Load(ctx, "99")
-			day := s.gameplayNow().In(onlineevent.ChinaCalendar).Add(-6 * time.Hour)
-			anchor := time.Date(day.Year(), day.Month(), day.Day(), 6, 0, 0, 0, onlineevent.ChinaCalendar)
-			key := "event_epic_road_v1:" + anchor.UTC().Format("20060102T150405Z") + ":invitations"
+			campaign, found, err := onlineevent.LoadEpicCampaign(ctx, g.Settings)
+			if err != nil || !found {
+				t.Fatal("missing committed campaign", err)
+			}
+			key := campaign.Key() + ":invitations"
 			if after.Stats[key] != need {
 				t.Fatalf("successful paid entry counter=%d want actual invitation consumption=%d", after.Stats[key], need)
 			}

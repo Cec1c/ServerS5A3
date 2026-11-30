@@ -75,7 +75,7 @@ func (s *Service) currentLimitedCubePolicyForRequest(session *gameSession, body 
 	ctx, cancel := context.WithTimeout(context.Background(), currentRepositorySnapshotTimeout)
 	defer cancel()
 	characterID := strconv.Itoa(int(session.selectedCharacterID))
-	inventory, found, err := repositories.Inventory.Load(ctx, characterID)
+	inventory, found, err := dnfrepo.LoadInventorySlotKeys(ctx, repositories.Inventory, characterID, []string{currentLimitedCubeMainSlotKey(request.TicketSlot)}, nil)
 	if err != nil || !found {
 		return request, dnflimitedcube.Policy{}, false, err
 	}

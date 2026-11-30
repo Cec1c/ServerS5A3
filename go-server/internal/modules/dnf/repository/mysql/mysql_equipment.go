@@ -6,7 +6,7 @@ import (
 	"database/sql"
 	"fmt"
 	"longheng.io/server/internal/modules/dnf/repository"
-	"reflect"
+	"strings"
 	"time"
 )
 
@@ -168,7 +168,7 @@ func (s *mysqlEquipmentStore) SaveEquipmentEntryDelta(
 func changedEquipmentEntryKeys(before, after map[string]repository.EquipmentEntry) []string {
 	var keys []string
 	for key, old := range before {
-		if next, found := after[key]; !found || !reflect.DeepEqual(old, next) {
+		if next, found := after[key]; !found || !equipmentEntryEqual(old, next) {
 			keys = append(keys, key)
 		}
 	}
@@ -198,20 +198,61 @@ func loadEquipmentEntries(
 	router mysqlRouter,
 	entriesTable, extraTable, characterID string,
 ) (map[string]repository.EquipmentEntry, error) {
-	query := router.selectQuery("SELECT entry_key, slot_index, item_id, bind_flag, expire_at, raw_entry FROM " + entriesTable + " WHERE character_id = ? ORDER BY entry_key")
-	rows, err := router.db.QueryContext(ctx, query, characterID)
+	return loadEquipmentEntriesFiltered(ctx, router, entriesTable, extraTable, characterID, nil, nil, false)
+}
+func loadEquipmentEntriesFiltered(ctx context.Context, router mysqlRouter, entriesTable, extraTable, characterID string, keys []string, slots []int, subset bool) (map[string]repository.EquipmentEntry, error) {
+	args := []any{characterID}
+	suffix := ""
+	wantedKeys := make(map[string]bool, len(keys))
+	wantedSlots := make(map[int]bool, len(slots))
+	if subset {
+		var conditions []string
+		var marks []string
+		for _, key := range keys {
+			if !wantedKeys[key] {
+				wantedKeys[key] = true
+				marks = append(marks, "?")
+				args = append(args, key)
+			}
+		}
+		if len(marks) > 0 {
+			conditions = append(conditions, "entry_key IN ("+strings.Join(marks, ",")+")")
+		}
+		marks = nil
+		for _, slot := range slots {
+			if !wantedSlots[slot] {
+				wantedSlots[slot] = true
+				marks = append(marks, "?")
+				args = append(args, slot)
+			}
+		}
+		if len(marks) > 0 {
+			conditions = append(conditions, "slot_index IN ("+strings.Join(marks, ",")+")")
+		}
+		if len(conditions) == 0 {
+			return nil, nil
+		}
+		suffix = " AND (" + strings.Join(conditions, " OR ") + ")"
+	}
+	query := router.selectQuery("SELECT entry_key, slot_index, item_id, bind_flag, expire_at, raw_entry FROM " + entriesTable + " WHERE character_id = ?" + suffix + " ORDER BY entry_key")
+	rows, err := router.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	var entries map[string]repository.EquipmentEntry
+	var key string
+	var entry repository.EquipmentEntry
+	var expireAt sql.NullTime
+	var rawEntry []byte
+	dest := []any{&key, &entry.SlotIndex, &entry.ItemID, &entry.Bind, &expireAt, &rawEntry}
 	for rows.Next() {
-		var key string
-		var entry repository.EquipmentEntry
-		var expireAt sql.NullTime
-		var rawEntry []byte
-		if err := rows.Scan(&key, &entry.SlotIndex, &entry.ItemID, &entry.Bind, &expireAt, &rawEntry); err != nil {
+		entry = repository.EquipmentEntry{}
+		if err := rows.Scan(dest...); err != nil {
 			rows.Close()
 			return nil, err
+		}
+		if subset && !wantedKeys[key] && !wantedSlots[int(entry.SlotIndex)] {
+			continue
 		}
 		entry.ExpireAt = scanTime(expireAt)
 		entry.RawEntry = append([]byte(nil), rawEntry...)
@@ -227,14 +268,29 @@ func loadEquipmentEntries(
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
-	extras, err := router.db.QueryContext(ctx, router.selectQuery("SELECT entry_key, extra_key, extra_value FROM "+extraTable+" WHERE character_id = ? ORDER BY entry_key, extra_key"), characterID)
+	if !router.lockReads && len(entries) == 0 {
+		return nil, nil
+	}
+	extraSuffix := ""
+	extraArgs := []any{characterID}
+	if subset {
+		matched := sortedStringKeys(entries)
+		marks := make([]string, len(matched))
+		for i, key := range matched {
+			marks[i] = "?"
+			extraArgs = append(extraArgs, key)
+		}
+		extraSuffix = " AND entry_key IN (" + strings.Join(marks, ",") + ")"
+	}
+	extras, err := router.db.QueryContext(ctx, router.selectQuery("SELECT entry_key, extra_key, extra_value FROM "+extraTable+" WHERE character_id = ?"+extraSuffix+" ORDER BY entry_key, extra_key"), extraArgs...)
 	if err != nil {
 		return nil, err
 	}
 	defer extras.Close()
+	var entryKey, extraKey, extraValue string
+	extraDest := []any{&entryKey, &extraKey, &extraValue}
 	for extras.Next() {
-		var entryKey, extraKey, extraValue string
-		if err := extras.Scan(&entryKey, &extraKey, &extraValue); err != nil {
+		if err := extras.Scan(extraDest...); err != nil {
 			return nil, err
 		}
 		entry, ok := entries[entryKey]

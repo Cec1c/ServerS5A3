@@ -18,10 +18,11 @@ func seedSemesterAdapter(t *testing.T) (*Service, *gameSession, *bufferConn, oe.
 	s.gameplayTimers = q
 	g, _ := s.repositoryGroup()
 	ch, _, _ := g.Character.Load(nil, "1")
-	k := oe.SemesterJournalKey(campaign)
-	ch.Stats[k+":day_bitmap"] = (1 << 24) - 1
-	ch.Stats[k+":qualified_days"] = 24
-	ch.Stats[k+":version"] = 1
+	for day := 0; day < 24; day++ {
+		if e := oe.RecordSemesterQualifiedDay(&ch, campaign, campaign.CreatedAt.AddDate(0, 0, day)); e != nil {
+			t.Fatal(e)
+		}
+	}
 	if e := g.Character.Save(nil, ch); e != nil {
 		t.Fatal(e)
 	}
@@ -68,7 +69,7 @@ func TestSemesterAdapterActualCatalogClaimPublishReplay(t *testing.T) {
 		t.Fatal(again, e)
 	}
 	ch, _, _ := g.Character.Load(nil, "1")
-	if ch.Stats[oe.SemesterJournalKey(campaign)+":day_bitmap"] != (1<<24)-1 {
+	if ch.Stats[oe.SemesterJournalKey(campaign)+":qualified_days"] != 24 {
 		t.Fatal("journal lost")
 	}
 }
@@ -205,8 +206,8 @@ func TestSemesterAdapterSamplesNowAfterReservationWait(t *testing.T) {
 	g, _ := s.repositoryGroup()
 	ch, _, _ := g.Character.Load(nil, "1")
 	key := oe.SemesterJournalKey(campaign)
-	ch.Stats[key+":day_bitmap"] = (1 << 8) - 1
 	ch.Stats[key+":qualified_days"] = 8
+	ch.Stats[key+":last_day"] = campaign.Starts.AddDate(0, 0, 7).Unix()
 	if e := g.Character.Save(nil, ch); e != nil {
 		t.Fatal(e)
 	}

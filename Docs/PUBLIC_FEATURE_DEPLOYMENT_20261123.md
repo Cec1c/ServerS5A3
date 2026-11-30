@@ -6,7 +6,7 @@
 
 下载[累计公开配套包](https://github.com/Cec1c/ServerS5A3/releases/tag/client-v217-public-native-cumulative-20261123)的 `client-v217-public-native-cumulative-20261123.zip`。它包含 `DNF.exe`、`Script.pvf`、`DpsMeter.dll`、`CombatPower.dll`、`AtlasWorkers101.dll` 和 `ImagePacks2/sprite_interface_private_features20261113.NPK`，以及 `manifest.json`。这是用于已有 official-24.9 完整客户端的更新包。完整基础客户端的其他 NPK、运行库和正常登录入口仍须保留。
 
-Windows：先解压到独立目录，运行仓库中的 `resource-recipes\selected-native-20261123\VERIFY_CLIENT.bat <解压目录>`，全部六个组件通过后，备份原六项并安装到原客户端相同相对路径。Linux 准备目录可用 `python3 resource-recipes/selected-native-20261123/verify_bundle.py <解压目录>` 核验（Python 3.11+）。客户端关闭时替换；EXE 新增静态导入的 AtlasWorkers DLL 必须同时安装。
+Windows：先解压到独立目录，运行仓库中的 `resource-recipes\selected-native-20261123\VERIFY_CLIENT.bat <解压目录>`，全部六个组件通过后，备份原六项并安装到原客户端相同相对路径。Linux 准备目录可用 `python3 resource-recipes/selected-native-20261123/verify_bundle.py <解压目录>` 核验（Python 3.10+）。客户端关闭时替换；EXE 新增静态导入的 AtlasWorkers DLL 必须同时安装。
 
 | 产物 | SHA-256 |
 | --- | --- |

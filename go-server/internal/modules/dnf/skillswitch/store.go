@@ -476,7 +476,7 @@ func (o *Owner) Apply(ctx context.Context, characterID string, accountID string,
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	character, found, err := o.characters.Load(ctx, characterID)
+	character, found, err := dnfrepo.LoadCharacterMirrorStats(ctx, o.characters, characterID)
 	if err != nil {
 		return ApplyResult{}, err
 	}

@@ -27,7 +27,7 @@ func (s *Service) nextCurrentRelativeItemExpiration(session *gameSession, now ti
 	}
 	id := strconv.Itoa(int(session.selectedCharacterID))
 	account := s.accountIDForSession(session)
-	character, found, err := repos.Character.Load(ctx, id)
+	character, found, err := dnfrepo.LoadCharacterIdentity(ctx, repos.Character, id)
 	if err != nil {
 		return time.Time{}, err
 	}

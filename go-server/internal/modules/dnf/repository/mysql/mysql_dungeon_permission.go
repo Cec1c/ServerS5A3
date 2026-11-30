@@ -37,27 +37,31 @@ func (s *mysqlDungeonPermissionStore) Load(
 	}
 	defer rows.Close()
 	record := repository.DungeonPermissionRecord{CharacterID: characterID}
-	for rows.Next() {
+	{
 		var dungeonID uint64
 		var clearState uint8
 		var sortOrder int
 		var updatedAt sql.NullTime
-		if err := rows.Scan(&dungeonID, &clearState, &sortOrder, &updatedAt); err != nil {
-			return repository.DungeonPermissionRecord{}, false, err
+		dest := []any{&dungeonID, &clearState, &sortOrder, &updatedAt}
+		for rows.Next() {
+			updatedAt = sql.NullTime{}
+			if err := rows.Scan(dest...); err != nil {
+				return repository.DungeonPermissionRecord{}, false, err
+			}
+			if dungeonID == 0 || dungeonID > uint64(^uint32(0)) || clearState == 0 {
+				continue
+			}
+			entry := repository.DungeonPermissionEntry{
+				DungeonID:  uint32(dungeonID),
+				ClearState: byte(clearState),
+				SortOrder:  sortOrder,
+				UpdatedAt:  scanTime(updatedAt),
+			}
+			if entry.UpdatedAt.After(record.UpdatedAt) {
+				record.UpdatedAt = entry.UpdatedAt
+			}
+			record.Entries = append(record.Entries, entry)
 		}
-		if dungeonID == 0 || dungeonID > uint64(^uint32(0)) || clearState == 0 {
-			continue
-		}
-		entry := repository.DungeonPermissionEntry{
-			DungeonID:  uint32(dungeonID),
-			ClearState: byte(clearState),
-			SortOrder:  sortOrder,
-			UpdatedAt:  scanTime(updatedAt),
-		}
-		if entry.UpdatedAt.After(record.UpdatedAt) {
-			record.UpdatedAt = entry.UpdatedAt
-		}
-		record.Entries = append(record.Entries, entry)
 	}
 	if err := rows.Err(); err != nil {
 		return repository.DungeonPermissionRecord{}, false, err
@@ -65,7 +69,7 @@ func (s *mysqlDungeonPermissionStore) Load(
 	if len(record.Entries) == 0 {
 		return repository.DungeonPermissionRecord{}, false, nil
 	}
-	return repository.CloneDungeonPermission(record), true, nil
+	return record, true, nil
 }
 
 func (s *mysqlDungeonPermissionStore) UpsertMax(

@@ -129,7 +129,7 @@ func (o *Owner) State(
 	if !found {
 		return State{}, ErrAccountNotFound
 	}
-	character, found, err := o.repositories.Character.Load(ctx, characterID)
+	character, found, err := dnfrepo.LoadCharacterMirrorStats(ctx, o.repositories.Character, characterID, selectionStatKey)
 	if err != nil {
 		return State{}, err
 	}
@@ -143,16 +143,23 @@ func (o *Owner) State(
 	if !active {
 		return State{Active: false, Selection: SelectionNone}, nil
 	}
-	selection := storedSelection(character)
+	selection := storedSelectionStats(character.Stats)
 	itemID, valid := o.catalog.ItemID(selection)
 	if !valid {
 		return State{Active: true, Selection: SelectionNone}, nil
 	}
-	accountInventory, found, err := o.repositories.AccountInventory.Load(ctx, accountID)
+	slot, validSlot := o.catalog.AccountSlot(selection)
+	var keys []string
+	if validSlot {
+		keys = []string{dnfrepo.AccountSharedInventorySlotKey(slot)}
+	}
+	// Keep the historical Load/error behavior even for a catalog without a slot.
+	accountInventory, found, err := dnfrepo.LoadAccountInventorySlotKeys(ctx, o.repositories.AccountInventory, accountID, keys)
 	if err != nil {
 		return State{}, err
 	}
-	if !found || !accountInventoryHasSelectedCube(accountInventory, o.catalog, selection, itemID) {
+	stack := accountInventory.Slots[dnfrepo.AccountSharedInventorySlotKey(slot)]
+	if !found || !validSlot || stack.ItemID != itemID || stack.Count <= 0 {
 		return State{Active: true, Selection: SelectionNone}, nil
 	}
 	return State{Active: true, Selection: selection, CubeItemID: itemID}, nil
@@ -372,10 +379,14 @@ func normalizeOwnerIDs(accountID string, characterID string) (string, string, er
 }
 
 func storedSelection(character dnfrepo.CharacterRecord) int8 {
-	if character.Stats == nil {
+	return storedSelectionStats(character.Stats)
+}
+
+func storedSelectionStats(stats map[string]int64) int8 {
+	if stats == nil {
 		return SelectionNone
 	}
-	value, found := character.Stats[selectionStatKey]
+	value, found := stats[selectionStatKey]
 	if !found || value < 0 || value >= SelectionCount {
 		return SelectionNone
 	}

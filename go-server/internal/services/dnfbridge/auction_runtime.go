@@ -461,7 +461,7 @@ func (s *Service) currentAuctionSourceSlots(
 	if accountID == "" {
 		return nil, dnfauction.ErrUnavailable
 	}
-	account, found, err := repositories.AccountInventory.Load(ctx, accountID)
+	account, found, err := dnfrepo.LoadAccountInventorySlotKeys(ctx, repositories.AccountInventory, accountID, []string{inventorySlotKey(request.ListType, request.Slot)})
 	if err != nil {
 		return nil, err
 	}
@@ -572,7 +572,7 @@ func (s *Service) registerCurrentAuctionItemLocked(session *gameSession, body []
 	if count > stack.Count {
 		return reject("count", dnfauction.ErrItemUnavailable)
 	}
-	character, found, err := repositories.Character.Load(ctx, characterID)
+	character, found, err := dnfrepo.LoadCharacterMirrorStats(ctx, repositories.Character, characterID)
 	if err != nil || !found {
 		return reject("load_character", err)
 	}

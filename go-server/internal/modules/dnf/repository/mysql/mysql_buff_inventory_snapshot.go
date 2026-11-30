@@ -54,7 +54,7 @@ func (s *mysqlBuffInventoryStore) Load(ctx context.Context, characterID string) 
 		snapshot := repository.CloneInventory(record)
 		s.loadedSnapshot = &snapshot
 	}
-	return repository.CloneInventory(record), true, nil
+	return record, true, nil
 }
 
 // LoadInventorySlots reads only the character's slots collection inside the
@@ -126,21 +126,27 @@ func loadBuffLockedItemStackCollection(
 		return nil, err
 	}
 	var values map[string]repository.ItemStack
-	for rows.Next() {
+	{
 		var key string
 		var stack repository.ItemStack
 		var expireAt sql.NullTime
 		var rawEntry []byte
-		if err := rows.Scan(&key, &stack.ItemID, &stack.Count, &stack.Bind, &expireAt, &rawEntry); err != nil {
-			rows.Close()
-			return nil, err
+		dest := []any{&key, &stack.ItemID, &stack.Count, &stack.Bind, &expireAt, &rawEntry}
+		for rows.Next() {
+			stack = repository.ItemStack{}
+			expireAt = sql.NullTime{}
+			rawEntry = nil
+			if err := rows.Scan(dest...); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			stack.ExpireAt = scanTime(expireAt)
+			stack.RawEntry = append([]byte(nil), rawEntry...)
+			if values == nil {
+				values = make(map[string]repository.ItemStack)
+			}
+			values[key] = stack
 		}
-		stack.ExpireAt = scanTime(expireAt)
-		stack.RawEntry = append([]byte(nil), rawEntry...)
-		if values == nil {
-			values = make(map[string]repository.ItemStack)
-		}
-		values[key] = stack
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
@@ -161,21 +167,24 @@ func loadBuffLockedItemStackCollection(
 	if err != nil {
 		return nil, err
 	}
-	for extras.Next() {
+	{
 		var entryKey, extraKey, extraValue string
-		if err := extras.Scan(&entryKey, &extraKey, &extraValue); err != nil {
-			extras.Close()
-			return nil, err
+		dest := []any{&entryKey, &extraKey, &extraValue}
+		for extras.Next() {
+			if err := extras.Scan(dest...); err != nil {
+				extras.Close()
+				return nil, err
+			}
+			stack, ok := values[entryKey]
+			if !ok {
+				continue
+			}
+			if stack.Extra == nil {
+				stack.Extra = make(map[string]string)
+			}
+			stack.Extra[extraKey] = extraValue
+			values[entryKey] = stack
 		}
-		stack, ok := values[entryKey]
-		if !ok {
-			continue
-		}
-		if stack.Extra == nil {
-			stack.Extra = make(map[string]string)
-		}
-		stack.Extra[extraKey] = extraValue
-		values[entryKey] = stack
 	}
 	if err := extras.Err(); err != nil {
 		extras.Close()

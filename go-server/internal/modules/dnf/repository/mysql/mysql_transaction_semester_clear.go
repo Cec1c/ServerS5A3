@@ -39,12 +39,16 @@ func (u *mysqlSemesterClearUnitOfWork) WithinSemesterClear(ctx context.Context, 
 	router.writeDBs = append([]string(nil), u.router.writeDBs...)
 	router.lockReads = true
 	raw := newMySQLGroupFromRouter(router, false)
+	if len(ordered) == 1 {
+		raw.Character.(*mysqlCharStore).trackStatChanges = true
+	}
+	raw.Settings.(*mysqlSettingsStore).cacheLockedReads = true
 	scoped := repository.SemesterClearScopedGroup(raw, source, ordered, scope)
 	if _, _, err = scoped.Settings.Load(ctx, scope); err != nil {
 		return err
 	}
 	for _, owner := range ordered {
-		if _, _, err = scoped.Character.Load(ctx, owner.CharacterID); err != nil {
+		if _, _, err = repository.LoadCharacterIdentity(ctx, scoped.Character, owner.CharacterID); err != nil {
 			return err
 		}
 	}

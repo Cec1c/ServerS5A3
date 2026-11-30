@@ -31,14 +31,14 @@ func (s *Service) currentRosterSpecialChannelPermissions(ctx context.Context, ch
 		return permissions
 	}
 	for _, character := range characters {
-		record, found, err := repos.Quest.Load(ctx, character.CharacterID)
+		record, found, err := dnfrepo.LoadQuestStatesByIDs(ctx, repos.Quest, character.CharacterID, rule.AntonQuestID, rule.LukeQuestID, rule.FiendWarQuestID)
 		if err != nil || !found || record.CharacterID != character.CharacterID {
 			if err != nil {
 				s.logPacketEvent("game-roster-channel-permission-unavailable", "char_id", character.CharacterID, "reason", "quest_repository", "error", err)
 			}
 			continue
 		}
-		permission := catalog.SpecialChannelPermissionForRecord(rule, record)
+		permission := catalog.SpecialChannelPermissionForRecord(rule, dnfrepo.QuestRecord{CharacterID: record.CharacterID, States: record.States, Progress: record.Progress, PlanningPartial: true})
 		permissions[character.CharacterID] = permission
 		s.logPacketEvent("game-roster-channel-permission-projected", "char_id", character.CharacterID, "anton_quest_id", rule.AntonQuestID, "luke_quest_id", rule.LukeQuestID, "fiendwar_quest_id", rule.FiendWarQuestID, "anton", permission.Anton, "luke", permission.Luke, "fiendwar", permission.FiendWar, "source", dnfquest.SpecialChannelRulePath)
 	}

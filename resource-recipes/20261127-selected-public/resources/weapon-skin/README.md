@@ -23,7 +23,7 @@ Linus shop specification and the two mold price edits.
 
 ## Build
 
-From the repository root, on 101:
+From the repository root:
 
 ```text
 python resource-recipes/20261127-selected-public/resources/weapon-skin/build_weapon_skin.py \
@@ -38,7 +38,7 @@ reviewed. The tool refuses an unaccepted input, an existing output, a plan hash
 mismatch, a duplicate or conflicting index row, a partial shop/mold edit, or any
 change outside the planned paths. Existing index entries are never replaced.
 
-## Verification on 101
+## Verification
 
 Run serially with the main line (the Go module root is `go-server`):
 

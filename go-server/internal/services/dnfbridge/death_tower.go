@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 	"math/rand"
 	"strconv"
 	"time"
@@ -205,7 +206,7 @@ func (s *Service) syncCurrentDeathTowerClearMap(session *gameSession, rt *deathT
 	if !ok || repos.Quest == nil || repos.Character == nil {
 		return
 	}
-	if _, found, err := repos.Quest.Load(ctx, characterID); err != nil || !found {
+	if _, found, err := dnfrepo.LoadQuestStatesByIDs(ctx, repos.Quest, characterID); err != nil || !found {
 		return
 	}
 	catalog, err := s.loadQuestCatalog(ctx)

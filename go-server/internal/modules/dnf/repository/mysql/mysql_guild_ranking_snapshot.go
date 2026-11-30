@@ -143,24 +143,27 @@ func readGuildRankingSnapshot(ctx context.Context, router mysqlRouter, accounts,
 				for _, id := range batch {
 					allowed[id] = true
 				}
-				for rows.Next() {
+				{
 					var id, key string
 					var stamp int64
-					if err = rows.Scan(&id, &key, &stamp); err != nil {
-						return err
+					dest := []any{&id, &key, &stamp}
+					for rows.Next() {
+						if err = rows.Scan(dest...); err != nil {
+							return err
+						}
+						c, ok := result.Members[id]
+						if !ok || !allowed[id] || !strings.HasPrefix(key, "raid_clear_v1_") {
+							return r.ErrGuildTransaction
+						}
+						if c.RaidClears == nil {
+							c.RaidClears = map[string]int64{}
+						}
+						if _, dup := c.RaidClears[key]; dup {
+							return r.ErrGuildTransaction
+						}
+						c.RaidClears[key] = stamp
+						result.Members[id] = c
 					}
-					c, ok := result.Members[id]
-					if !ok || !allowed[id] || !strings.HasPrefix(key, "raid_clear_v1_") {
-						return r.ErrGuildTransaction
-					}
-					if c.RaidClears == nil {
-						c.RaidClears = map[string]int64{}
-					}
-					if _, dup := c.RaidClears[key]; dup {
-						return r.ErrGuildTransaction
-					}
-					c.RaidClears[key] = stamp
-					result.Members[id] = c
 				}
 				return rows.Err()
 			}()
@@ -198,12 +201,16 @@ func scanGuildRankingCharacters(ctx context.Context, db SQLDB, query string, arg
 		return nil, err
 	}
 	defer func() { err = errors.Join(err, rows.Close()) }()
-	for rows.Next() {
+	{
 		var c r.GuildRankingCharacter
-		if err = rows.Scan(&c.CharacterID, &c.AccountID, &c.Slot, &c.Level, &c.DeleteFlag, &c.PVPGrade); err != nil {
-			return nil, err
+		dest := []any{&c.CharacterID, &c.AccountID, &c.Slot, &c.Level, &c.DeleteFlag, &c.PVPGrade}
+		for rows.Next() {
+			c = r.GuildRankingCharacter{}
+			if err = rows.Scan(dest...); err != nil {
+				return nil, err
+			}
+			result = append(result, c)
 		}
-		result = append(result, c)
 	}
 	return result, rows.Err()
 }

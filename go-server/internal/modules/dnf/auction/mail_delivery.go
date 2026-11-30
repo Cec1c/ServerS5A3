@@ -41,7 +41,7 @@ func (o *Owner) DeliverItemMail(ctx context.Context, q ConfirmDeliveryCommand, d
 	if d.RecipientCharacterID != q.BuyerID || d.Gold != q.Gold || len(d.Attachments) != 1 || d.Attachments[0].ItemID != q.ItemID || d.Attachments[0].Count != q.Count {
 		return ErrInvalidRequest
 	}
-	recipient, found, err := o.repositories.Character.Load(ctx, q.BuyerID)
+	recipient, found, err := repo.LoadCharacterMirrorStats(ctx, o.repositories.Character, q.BuyerID, "delete_flag")
 	if err != nil {
 		return err
 	}
@@ -63,7 +63,7 @@ func (o *Owner) DeliverPayoutMail(ctx context.Context, q ConfirmPayoutCommand, d
 	if d.RecipientCharacterID != q.SellerID || d.Gold != q.Gold || len(d.Attachments) != 0 {
 		return ErrInvalidRequest
 	}
-	recipient, found, err := o.repositories.Character.Load(ctx, q.SellerID)
+	recipient, found, err := repo.LoadCharacterMirrorStats(ctx, o.repositories.Character, q.SellerID, "delete_flag")
 	if err != nil {
 		return err
 	}

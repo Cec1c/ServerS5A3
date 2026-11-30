@@ -28,6 +28,50 @@ func mergeCharacterExtraStat(
 	return true
 }
 
+func loadCharacterExtraStats(
+	ctx context.Context,
+	router mysqlRouter,
+	statsTable string,
+	characterID string,
+	record *repository.CharacterRecord,
+	shadowStats ...*bool,
+) error {
+	rows, err := router.db.QueryContext(
+		ctx,
+		router.selectQuery("SELECT stat_key, stat_value FROM "+statsTable+" WHERE character_id = ? ORDER BY stat_key"),
+		characterID,
+	)
+	if err != nil {
+		return err
+	}
+	// 权威列优先：mirror 键（grow_type 等）的权威值已经由
+	// mergeCharacterMirrorStats 从 `dnf_characters` 的列写进 Stats，而
+	// `dnf_character_stats` 按设计只保存非 mirror 的"额外"键
+	// （replaceCharacterExtraStats 主动跳过 mirror 键，所以线上该表永远没有
+	// grow_type 行）。历史 stats_json 迁移或手工 SQL 仍可能留下同名影子行，
+	// 旧实现让它在 mirror 之后覆盖权威列 —— 对 grow_type 而言那会把一个已转职
+	// 角色静默改回未转职，分支技能随即被判"该方向不可学"。默认跳过影子行。
+	mirrorAuthoritative := router.environment().mirrorStatsAuthoritative
+	var key string
+	var value int64
+	dest := []any{&key, &value}
+	for rows.Next() {
+		if err := rows.Scan(dest...); err != nil {
+			rows.Close()
+			return err
+		}
+		if isMySQLCharacterMirrorStatKey(key) && len(shadowStats) == 1 && shadowStats[0] != nil {
+			*shadowStats[0] = true
+		}
+		mergeCharacterExtraStat(record, key, value, mirrorAuthoritative)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	return rows.Close()
+}
+
 func loadCharacterSupplement(
 	ctx context.Context,
 	router mysqlRouter,
@@ -56,39 +100,7 @@ func loadCharacterSupplement(
 		return err
 	}
 
-	rows, err := router.db.QueryContext(
-		ctx,
-		router.selectQuery("SELECT stat_key, stat_value FROM "+statsTable+" WHERE character_id = ? ORDER BY stat_key"),
-		characterID,
-	)
-	if err != nil {
-		return err
-	}
-	// 权威列优先：mirror 键（grow_type 等）的权威值已经由
-	// mergeCharacterMirrorStats 从 `dnf_characters` 的列写进 Stats，而
-	// `dnf_character_stats` 按设计只保存非 mirror 的"额外"键
-	// （replaceCharacterExtraStats 主动跳过 mirror 键，所以线上该表永远没有
-	// grow_type 行）。历史 stats_json 迁移或手工 SQL 仍可能留下同名影子行，
-	// 旧实现让它在 mirror 之后覆盖权威列 —— 对 grow_type 而言那会把一个已转职
-	// 角色静默改回未转职，分支技能随即被判"该方向不可学"。默认跳过影子行。
-	mirrorAuthoritative := router.environment().mirrorStatsAuthoritative
-	for rows.Next() {
-		var key string
-		var value int64
-		if err := rows.Scan(&key, &value); err != nil {
-			rows.Close()
-			return err
-		}
-		if isMySQLCharacterMirrorStatKey(key) && len(shadowStats) == 1 && shadowStats[0] != nil {
-			*shadowStats[0] = true
-		}
-		mergeCharacterExtraStat(record, key, value, mirrorAuthoritative)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	if err := rows.Close(); err != nil {
+	if err := loadCharacterExtraStats(ctx, router, statsTable, characterID, record, shadowStats...); err != nil {
 		return err
 	}
 
@@ -206,16 +218,12 @@ func replaceCharacterExtraStats(
 		len(repository.CharacterWeddingStatPrefix), repository.CharacterWeddingStatPrefix); err != nil {
 		return err
 	}
-	known := make(map[string]struct{}, len(mysqlCharacterStatColumns))
-	for _, stat := range mysqlCharacterStatColumns {
-		known[stat.key] = struct{}{}
-	}
 	var changed []string
 	for _, key := range sortedStringKeys(stats) {
 		if repository.IsCharacterWeddingStat(key) {
 			continue
 		}
-		if _, ok := known[key]; ok {
+		if isMySQLCharacterMirrorStatKey(key) {
 			continue
 		}
 		changed = append(changed, key)
@@ -405,23 +413,20 @@ func loadCharacterRoster(
 	if err != nil {
 		return err
 	}
-	for equipmentRows.Next() {
+	{
 		var row repository.CharacterRosterEquipSummary
 		var rawEntry []byte
-		if err := equipmentRows.Scan(
-			&row.Slot,
-			&row.ItemIDOrIcon,
-			&rawEntry,
-			&row.PackedFlags,
-			&row.OptionalIDOrExpire,
-			&row.AuxValue,
-			&row.AuxFlag,
-		); err != nil {
-			equipmentRows.Close()
-			return err
+		dest := []any{&row.Slot, &row.ItemIDOrIcon, &rawEntry, &row.PackedFlags, &row.OptionalIDOrExpire, &row.AuxValue, &row.AuxFlag}
+		for equipmentRows.Next() {
+			row = repository.CharacterRosterEquipSummary{}
+			rawEntry = nil
+			if err := equipmentRows.Scan(dest...); err != nil {
+				equipmentRows.Close()
+				return err
+			}
+			row.RawEntry = append([]byte(nil), rawEntry...)
+			roster.Entry.EquipSummary = append(roster.Entry.EquipSummary, row)
 		}
-		row.RawEntry = append([]byte(nil), rawEntry...)
-		roster.Entry.EquipSummary = append(roster.Entry.EquipSummary, row)
 	}
 	if err := equipmentRows.Err(); err != nil {
 		equipmentRows.Close()
@@ -439,17 +444,20 @@ func loadCharacterRoster(
 		return err
 	}
 	defer listRows.Close()
-	for listRows.Next() {
+	{
 		var listName string
 		var value int64
-		if err := listRows.Scan(&listName, &value); err != nil {
-			return err
-		}
-		switch listName {
-		case "flags":
-			roster.Entry.Flags = append(roster.Entry.Flags, value)
-		case "linked_ids":
-			roster.Entry.LinkedIDBlock = append(roster.Entry.LinkedIDBlock, value)
+		dest := []any{&listName, &value}
+		for listRows.Next() {
+			if err := listRows.Scan(dest...); err != nil {
+				return err
+			}
+			switch listName {
+			case "flags":
+				roster.Entry.Flags = append(roster.Entry.Flags, value)
+			case "linked_ids":
+				roster.Entry.LinkedIDBlock = append(roster.Entry.LinkedIDBlock, value)
+			}
 		}
 	}
 	if err := listRows.Err(); err != nil {

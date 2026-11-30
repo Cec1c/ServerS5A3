@@ -74,7 +74,7 @@ func (s *mysqlPetStore) Load(ctx context.Context, characterID string) (repositor
 		snapshot := repository.ClonePet(record)
 		s.loadedSnapshot = &snapshot
 	}
-	return repository.ClonePet(record), true, nil
+	return record, true, nil
 }
 
 // Save writes the complete creature record.
@@ -173,36 +173,50 @@ func loadPetEntries(
 	router mysqlRouter,
 	entriesTable, extraTable, tokensTable, characterID string,
 ) (map[string]repository.PetEntry, error) {
-	query := router.selectQuery("SELECT pet_key, creature_key, item_id, source_list_type, source_slot_index, pet_name, name_raw, satiety, satiety_micros, mode_flag, mode1_field_0a, mode1_field_0b, pet_level, pet_exp, tail_flag, raw_entry FROM " + entriesTable + " WHERE character_id = ? ORDER BY pet_key")
-	rows, err := router.db.QueryContext(ctx, query, characterID)
+	return loadPetEntriesFiltered(ctx, router, entriesTable, extraTable, tokensTable, characterID, nil)
+}
+func loadPetEntriesFiltered(ctx context.Context, router mysqlRouter, entriesTable, extraTable, tokensTable, characterID string, selectedKey *string) (map[string]repository.PetEntry, error) {
+	suffix, extraSuffix := "", ""
+	args := []any{characterID}
+	if selectedKey != nil {
+		suffix = " AND pet_key = ?"
+		extraSuffix = " AND entry_key = ?"
+		args = append(args, *selectedKey)
+	}
+	query := router.selectQuery("SELECT pet_key, creature_key, item_id, source_list_type, source_slot_index, pet_name, name_raw, satiety, satiety_micros, mode_flag, mode1_field_0a, mode1_field_0b, pet_level, pet_exp, tail_flag, raw_entry FROM " + entriesTable + " WHERE character_id = ?" + suffix + " ORDER BY pet_key")
+	rows, err := router.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	var entries map[string]repository.PetEntry
+	var key string
+	var entry repository.PetEntry
+	var nameRaw, rawEntry []byte
+	dest := []any{&key,
+		&entry.CreatureKey,
+		&entry.ItemID,
+		&entry.SourceListType,
+		&entry.SourceSlotIndex,
+		&entry.Name,
+		&nameRaw,
+		&entry.Satiety,
+		&entry.SatietyMicros,
+		&entry.ModeFlag,
+		&entry.Mode1Field0A,
+		&entry.Mode1Field0B,
+		&entry.Level,
+		&entry.Exp,
+		&entry.TailFlag,
+		&rawEntry,
+	}
 	for rows.Next() {
-		var key string
-		var entry repository.PetEntry
-		var nameRaw, rawEntry []byte
-		if err := rows.Scan(
-			&key,
-			&entry.CreatureKey,
-			&entry.ItemID,
-			&entry.SourceListType,
-			&entry.SourceSlotIndex,
-			&entry.Name,
-			&nameRaw,
-			&entry.Satiety,
-			&entry.SatietyMicros,
-			&entry.ModeFlag,
-			&entry.Mode1Field0A,
-			&entry.Mode1Field0B,
-			&entry.Level,
-			&entry.Exp,
-			&entry.TailFlag,
-			&rawEntry,
-		); err != nil {
+		entry = repository.PetEntry{}
+		if err := rows.Scan(dest...); err != nil {
 			rows.Close()
 			return nil, err
+		}
+		if selectedKey != nil && key != *selectedKey {
+			continue
 		}
 		entry.PetKey = key
 		entry.NameRaw = append([]byte(nil), nameRaw...)
@@ -220,17 +234,21 @@ func loadPetEntries(
 		return nil, err
 	}
 
+	if !router.lockReads && len(entries) == 0 {
+		return nil, nil
+	}
 	extras, err := router.db.QueryContext(
 		ctx,
-		router.selectQuery("SELECT entry_key, extra_key, extra_value FROM "+extraTable+" WHERE character_id = ? ORDER BY entry_key, extra_key"),
-		characterID,
+		router.selectQuery("SELECT entry_key, extra_key, extra_value FROM "+extraTable+" WHERE character_id = ?"+extraSuffix+" ORDER BY entry_key, extra_key"),
+		args...,
 	)
 	if err != nil {
 		return nil, err
 	}
+	var petKey, extraKey, value string
+	extraDest := []any{&petKey, &extraKey, &value}
 	for extras.Next() {
-		var petKey, key, value string
-		if err := extras.Scan(&petKey, &key, &value); err != nil {
+		if err := extras.Scan(extraDest...); err != nil {
 			extras.Close()
 			return nil, err
 		}
@@ -241,7 +259,7 @@ func loadPetEntries(
 		if entry.Extra == nil {
 			entry.Extra = make(map[string]string)
 		}
-		entry.Extra[key] = value
+		entry.Extra[extraKey] = value
 		entries[petKey] = entry
 	}
 	if err := extras.Err(); err != nil {
@@ -254,17 +272,18 @@ func loadPetEntries(
 
 	tokens, err := router.db.QueryContext(
 		ctx,
-		router.selectQuery("SELECT pet_key, token, applied FROM "+tokensTable+" WHERE character_id = ? ORDER BY pet_key, token_order"),
-		characterID,
+		router.selectQuery("SELECT pet_key, token, applied FROM "+tokensTable+" WHERE character_id = ?"+suffix+" ORDER BY pet_key, token_order"),
+		args...,
 	)
 	if err != nil {
 		return nil, err
 	}
 	defer tokens.Close()
+	var token string
+	var applied bool
+	tokenDest := []any{&petKey, &token, &applied}
 	for tokens.Next() {
-		var petKey, token string
-		var applied bool
-		if err := tokens.Scan(&petKey, &token, &applied); err != nil {
+		if err := tokens.Scan(tokenDest...); err != nil {
 			return nil, err
 		}
 		entry, ok := entries[petKey]

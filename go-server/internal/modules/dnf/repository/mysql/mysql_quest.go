@@ -115,6 +115,9 @@ func loadSelectedQuestStates(ctx context.Context, router mysqlRouter, statesTabl
 }
 
 func loadQuestStatesWithActiveExtras(ctx context.Context, router mysqlRouter, statesTable, extraTable, characterID, stateGroup, suffix string, selectedArgs []any, activeExtras bool) (map[int64]repository.QuestState, error) {
+	return loadQuestStateProjection(ctx, router, statesTable, extraTable, characterID, stateGroup, suffix, selectedArgs, activeExtras, false)
+}
+func loadQuestStateProjection(ctx context.Context, router mysqlRouter, statesTable, extraTable, characterID, stateGroup, suffix string, selectedArgs []any, activeExtras, headersOnly bool) (map[int64]repository.QuestState, error) {
 	args := append([]any{characterID, stateGroup}, selectedArgs...)
 	query := router.selectQuery("SELECT quest_id, status, trigger_type, progress_value, reward_select_index, multiplier, state_updated_at FROM " + statesTable + " WHERE character_id = ? AND state_group = ?" + suffix + " ORDER BY quest_id")
 	rows, err := router.db.QueryContext(ctx, query, args...)
@@ -122,19 +125,13 @@ func loadQuestStatesWithActiveExtras(ctx context.Context, router mysqlRouter, st
 		return nil, err
 	}
 	var states map[int64]repository.QuestState
+	var questID int64
+	var state repository.QuestState
+	var updatedAt sql.NullTime
+	dest := []any{&questID, &state.Status, &state.TriggerType, &state.ProgressValue, &state.RewardSelectIndex, &state.Multiplier, &updatedAt}
 	for rows.Next() {
-		var questID int64
-		var state repository.QuestState
-		var updatedAt sql.NullTime
-		if err := rows.Scan(
-			&questID,
-			&state.Status,
-			&state.TriggerType,
-			&state.ProgressValue,
-			&state.RewardSelectIndex,
-			&state.Multiplier,
-			&updatedAt,
-		); err != nil {
+		state = repository.QuestState{}
+		if err := rows.Scan(dest...); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -150,6 +147,9 @@ func loadQuestStatesWithActiveExtras(ctx context.Context, router mysqlRouter, st
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
+	}
+	if headersOnly {
+		return states, nil
 	}
 	if activeExtras {
 		active := make([]int64, 0)
@@ -193,10 +193,11 @@ func loadQuestExtrasInto(ctx context.Context, router mysqlRouter, extraTable, ch
 		return err
 	}
 	defer extras.Close()
+	var questID int64
+	var key, value string
+	dest := []any{&questID, &key, &value}
 	for extras.Next() {
-		var questID int64
-		var key, value string
-		if err := extras.Scan(&questID, &key, &value); err != nil {
+		if err := extras.Scan(dest...); err != nil {
 			return err
 		}
 		state, ok := states[questID]

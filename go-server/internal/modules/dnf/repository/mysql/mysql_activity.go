@@ -101,16 +101,15 @@ func (s *mysqlActivityStore) Summary(ctx context.Context, q repository.ActivityQ
 		return out, err
 	}
 	defer rows.Close()
+	var ch, m string
+	var n, dungeon int64
+	var source int
+	dest := []any{&ch, &m, &n}
+	if q.IncludeEpicSources {
+		dest = append(dest, &dungeon, &source)
+	}
 	for rows.Next() {
-		var ch, m string
-		var n int64
-		var dungeon int64
-		var source int
-		if q.IncludeEpicSources {
-			err = rows.Scan(&ch, &m, &n, &dungeon, &source)
-		} else {
-			err = rows.Scan(&ch, &m, &n)
-		}
+		err = rows.Scan(dest...)
 		if err != nil {
 			return out, err
 		}
@@ -162,9 +161,11 @@ func (s *mysqlActivityStore) Events(ctx context.Context, q repository.ActivityQu
 	}
 	defer rows.Close()
 	out := []repository.ActivityEvent{}
+	var e repository.ActivityEvent
+	dest := []any{&e.ID, &e.AccountID, &e.CharacterID, &e.CharacterName, &e.Metric, &e.Amount, &e.OccurredAt, &e.DungeonID, &e.ItemID, &e.Rarity, &e.Source}
 	for rows.Next() {
-		var e repository.ActivityEvent
-		if err = scanActivity(rows, &e); err != nil {
+		e = repository.ActivityEvent{}
+		if err = rows.Scan(dest...); err != nil {
 			return nil, err
 		}
 		out = append(out, e)

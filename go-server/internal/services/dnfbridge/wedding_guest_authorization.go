@@ -31,6 +31,6 @@ func (s *Service) currentWeddingNamedGuestAllowed(ctx context.Context, source r.
 	if !foundA || !foundB || am.GuildID == 0 || am.GuildID != bm.GuildID || am.AccountID != source.AccountID {
 		return false
 	}
-	target, found, err := repos.Character.Load(ctx, targetID)
+	target, found, err := r.LoadCharacterIdentity(ctx, repos.Character, targetID)
 	return err == nil && found && target.AccountID == bm.AccountID
 }

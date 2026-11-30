@@ -351,7 +351,7 @@ func (s *Service) applyItemSlotFamilyGuard(
 	characterID := strconv.FormatUint(uint64(session.selectedCharacterID), 10)
 	ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
 	defer cancel()
-	record, found, err := repos.Inventory.Load(ctx, characterID)
+	record, found, err := dnfrepo.LoadInventorySlotKeys(ctx, repos.Inventory, characterID, []string{currentCeraShopInventorySlotKey(request.SourceListType, request.SourceSlotIndex)}, nil)
 	if err != nil || !found {
 		// 读不到就"不校验"：**不打日志**，保证 log 档的契约是"一次命中一条事件"。
 		// 这种情况下 owner 自己会给出它那条具名拒绝原因。

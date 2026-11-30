@@ -57,11 +57,35 @@ func (s *Service) currentEpicCampaign(session *gameSession) (onlineevent.EpicCam
 	if _, e := s.currentEpicCatalog(ctx); e != nil {
 		return onlineevent.EpicCampaign{}, e
 	}
+	return s.currentEpicCampaignForIdentity(ctx, identity, s.accountIDForSession(session))
+}
+
+func (s *Service) currentEpicCampaignForIdentity(ctx context.Context, identity boundGameSessionCharacter, accountID string) (onlineevent.EpicCampaign, error) {
 	g, ok := s.repositoryGroup()
 	if !ok {
 		return onlineevent.EpicCampaign{}, onlineevent.ErrOwnerUnavailable
 	}
-	return onlineevent.ActivateEpicCampaign(ctx, g, s.accountIDForSession(session), strconv.Itoa(int(identity.character)), s.gameplayNow(), func() bool { return s.boundGameSessionCharacterCurrent(identity) && s.currentEpicBenefitsEnabled() })
+	characterID := strconv.Itoa(int(identity.character))
+	campaign, found, err := onlineevent.LoadEpicCampaign(ctx, g.Settings)
+	if err != nil {
+		return onlineevent.EpicCampaign{}, err
+	}
+	if found && campaign.Version == onlineevent.EpicCampaignContinuousVersion {
+		projection, known, err := repo.LoadCharacterExtraStats(ctx, g.Character, characterID, onlineevent.EpicContinuityMarkerKey)
+		if err != nil {
+			return onlineevent.EpicCampaign{}, err
+		}
+		if !known || projection.CharacterID != characterID || projection.AccountID != accountID {
+			return onlineevent.EpicCampaign{}, onlineevent.ErrOwnerUnavailable
+		}
+		if onlineevent.EpicContinuityReady(repo.CharacterRecord{Stats: projection.Stats}) {
+			if !s.boundGameSessionCharacterCurrent(identity) || !s.currentEpicBenefitsEnabled() {
+				return onlineevent.EpicCampaign{}, onlineevent.ErrOwnerUnavailable
+			}
+			return campaign, nil
+		}
+	}
+	return onlineevent.ActivateEpicCampaign(ctx, g, accountID, characterID, s.gameplayNow(), func() bool { return s.boundGameSessionCharacterCurrent(identity) && s.currentEpicBenefitsEnabled() })
 }
 func buildCurrentEpicStateBody(state onlineevent.EpicSnapshot) []byte {
 	b := make([]byte, 8)
@@ -217,9 +241,5 @@ func (s *Service) currentEpicCampaignForEntry(session *gameSession, runtime *run
 	if _, e := s.currentEpicCatalog(ctx); e != nil {
 		return onlineevent.EpicCampaign{}, e
 	}
-	g, ok := s.repositoryGroup()
-	if !ok {
-		return onlineevent.EpicCampaign{}, onlineevent.ErrOwnerUnavailable
-	}
-	return onlineevent.ActivateEpicCampaign(ctx, g, runtime.AccountID, runtime.Character.CharacterID, s.gameplayNow(), func() bool { return s.boundGameSessionCharacterCurrent(identity) && s.currentEpicBenefitsEnabled() })
+	return s.currentEpicCampaignForIdentity(ctx, identity, runtime.AccountID)
 }

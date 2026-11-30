@@ -46,7 +46,7 @@ func (s *mysqlAccountInventoryStore) Load(ctx context.Context, accountID string)
 		snapshot := repository.CloneAccountInventory(record)
 		s.loadedSnapshot = &snapshot
 	}
-	return repository.CloneAccountInventory(record), true, nil
+	return record, true, nil
 }
 
 func (s *mysqlAccountInventoryStore) Save(ctx context.Context, record repository.AccountInventoryRecord) error {
@@ -89,4 +89,42 @@ func (s *mysqlAccountInventoryStore) Save(ctx context.Context, record repository
 		s.loadedSnapshot = &snapshot
 	}
 	return err
+}
+
+func (s *mysqlAccountInventoryStore) LoadAccountInventorySlotKeys(ctx context.Context, id string, keys []string) (repository.AccountInventorySlotKeys, bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return repository.AccountInventorySlotKeys{}, false, err
+	}
+	if s.router.lockReads || s.trackSlotChanges || len(keys) == 0 {
+		record, found, err := s.Load(ctx, id)
+		if err != nil {
+			return repository.AccountInventorySlotKeys{}, false, err
+		}
+		return repository.SelectAccountInventorySlotKeys(record, keys), found, nil
+	}
+	var result repository.AccountInventorySlotKeys
+	table, err := s.router.readTable(mysqlAccountInventoryTable, id)
+	if err != nil {
+		return result, false, err
+	}
+	if err = s.router.db.QueryRowContext(ctx, "SELECT account_id FROM "+table+" WHERE account_id = ?", id).Scan(&result.AccountID); err != nil {
+		found, e := scanErr(err)
+		return result, found, e
+	}
+	items, err := s.router.readTable(mysqlAccountInventoryItemsTable, id)
+	if err != nil {
+		return repository.AccountInventorySlotKeys{}, false, err
+	}
+	extra, err := s.router.readTable(mysqlAccountInventoryExtraTable, id)
+	if err != nil {
+		return repository.AccountInventorySlotKeys{}, false, err
+	}
+	result.Slots, err = loadItemStackCollectionFilter(ctx, s.router.db, items, extra, "account_id", id, "", false, "", keys)
+	if err != nil {
+		return repository.AccountInventorySlotKeys{}, false, err
+	}
+	return result, true, nil
 }

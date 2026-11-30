@@ -267,7 +267,7 @@ func handleMailboxQueryCharacter(ctx context.Context, req alignedcmd.Request) (a
 	if !found {
 		return class1Result(req.Opcode, "mailbox_query_rejected", "recipient not found: "+parsed.Name, buildErrorAck(mailboxErrorCode(ErrMailboxRecipientMissing))), nil
 	}
-	character, found, err := req.Repositories.Character.Load(ctx, characterID)
+	character, found, err := dnfrepo.LoadCharacterMirrorStats(ctx, req.Repositories.Character, characterID, "grow_type")
 	if err != nil || !found {
 		if err == nil {
 			err = ErrMailboxRecipientMissing
@@ -291,7 +291,7 @@ func handleMailboxQueryCharacter(ctx context.Context, req alignedcmd.Request) (a
 	), nil
 }
 
-func mailboxCharacterProjection(character dnfrepo.CharacterRecord) (byte, byte, uint16, error) {
+func mailboxCharacterProjection(character dnfrepo.CharacterMirrorStats) (byte, byte, uint16, error) {
 	jobValue, err := strconv.ParseUint(strings.TrimSpace(character.Job), 10, 8)
 	if err != nil {
 		return 0, 0, 0, fmt.Errorf("%w: invalid job %q", ErrMailboxInvalidRequest, character.Job)

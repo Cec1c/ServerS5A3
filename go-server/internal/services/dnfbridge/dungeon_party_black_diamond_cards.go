@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"longheng.io/server/internal/modules/dnf/premium"
+	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 	"strconv"
 	"strings"
 )
@@ -83,11 +84,11 @@ func (s *Service) partyMemberBlackDiamondActive(ctx context.Context, owner uint1
 	if !ok || repositories.Character == nil || repositories.Account == nil {
 		return false
 	}
-	character, found, err := repositories.Character.Load(ctx, strconv.Itoa(int(owner)))
+	character, found, err := dnfrepo.LoadCharacterIdentity(ctx, repositories.Character, strconv.Itoa(int(owner)))
 	if err != nil || !found || character.AccountID == "" {
 		return false
 	}
-	account, found, err := repositories.Account.Load(ctx, character.AccountID)
+	account, found, err := loadReadOnlyAccountMetadata(ctx, repositories.Account, character.AccountID, premium.MetadataKey(premium.TypeBlackDiamond))
 	return err == nil && found && premium.Active(account, premium.TypeBlackDiamond, s.gameplayNow().UTC())
 }
 

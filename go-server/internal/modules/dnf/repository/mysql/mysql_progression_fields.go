@@ -61,13 +61,16 @@ func (s *mysqlCharStore) LoadProgressionCharacter(ctx context.Context, id string
 		return repository.CharacterRecord{}, false, err
 	}
 	defer rows.Close()
-	for rows.Next() {
+	{
 		var key string
 		var value int64
-		if err := rows.Scan(&key, &value); err != nil {
-			return repository.CharacterRecord{}, false, err
+		dest := []any{&key, &value}
+		for rows.Next() {
+			if err := rows.Scan(dest...); err != nil {
+				return repository.CharacterRecord{}, false, err
+			}
+			mergeCharacterExtraStat(&record, key, value, s.router.environment().mirrorStatsAuthoritative)
 		}
-		mergeCharacterExtraStat(&record, key, value, s.router.environment().mirrorStatsAuthoritative)
 	}
 	if err := rows.Err(); err != nil {
 		return repository.CharacterRecord{}, false, err

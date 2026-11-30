@@ -74,6 +74,7 @@ type currentRaidProjectionOwner struct {
 	rewardScreenSent            bool
 	rewardFlowIdentity          currentRaidProjectionIdentity
 	rewardFlowSignature         [32]byte
+	rewardRefreshReceipts       [2]currentRaidPersonalRewardRefreshReceipt
 	rewardDisplayIdentity       currentRaidProjectionIdentity
 	rewardDisplaySignature      [32]byte
 	rewardListIdentity          currentRaidProjectionIdentity
@@ -443,15 +444,46 @@ func (s *Service) sendCurrentRaidProgressProjectionLocked(session *gameSession, 
 func (s *Service) latestCurrentRaidProjectionState(session *gameSession, state runtimeRaidState) (runtimeRaidState, error) {
 	s.raidMu.Lock()
 	defer s.raidMu.Unlock()
-	live := s.runtimeRaidByMemberLocked(session.selectedCharacterID)
-	valid := live != nil && live.Started && live.RaidKey == state.RaidKey && live.Battle != nil && live.Battle.InstanceID == state.Battle.InstanceID && live.Battle.Phase == state.Battle.Phase && live.Battle.MemberAccounts[session.selectedCharacterID] == s.accountIDForSession(session)
-	if !valid {
-		return runtimeRaidState{}, fmt.Errorf("raid projection instance/phase replaced")
-	}
-	if live.Battle.ChannelID != session.channel.ID || live.Battle.ChannelType != session.channel.Type {
-		return runtimeRaidState{}, fmt.Errorf("raid projection frozen channel mismatch")
+	live, err := s.currentRaidLiveProjectionLocked(session, currentRaidProjectionExpectation{
+		RaidKey:        state.RaidKey,
+		InstanceID:     state.Battle.InstanceID,
+		Phase:          state.Battle.Phase,
+		MatchIdentity:  true,
+		RequireStarted: true,
+	})
+	if err != nil {
+		return runtimeRaidState{}, err
 	}
 	return cloneRuntimeRaidState(*live), nil
+}
+
+type currentRaidProjectionExpectation struct {
+	RaidKey        uint32
+	InstanceID     string
+	Phase          byte
+	MatchIdentity  bool
+	RequireStarted bool
+}
+
+// currentRaidLiveProjectionLocked is the shared security gate for current
+// clients reading a raid projection. Callers hold raidMu. The returned state
+// remains live and must only be inspected while that lock is held.
+func (s *Service) currentRaidLiveProjectionLocked(session *gameSession, expected currentRaidProjectionExpectation) (*runtimeRaidState, error) {
+	if session == nil {
+		return nil, fmt.Errorf("raid projection instance/phase replaced")
+	}
+	live := s.runtimeRaidByMemberLocked(session.selectedCharacterID)
+	valid := live != nil && live.Battle != nil && (!expected.RequireStarted || live.Started)
+	if valid && expected.MatchIdentity {
+		valid = live.RaidKey == expected.RaidKey && live.Battle.InstanceID == expected.InstanceID && live.Battle.Phase == expected.Phase
+	}
+	if !valid || live.Battle.MemberAccounts[session.selectedCharacterID] != s.accountIDForSession(session) {
+		return nil, fmt.Errorf("raid projection instance/phase replaced")
+	}
+	if live.Battle.ChannelID != session.channel.ID || live.Battle.ChannelType != session.channel.Type {
+		return nil, fmt.Errorf("raid projection frozen channel mismatch")
+	}
+	return live, nil
 }
 
 func (s *Service) sendCurrentRaidProgressProjection(session *gameSession, state runtimeRaidState, initial, resubscribe bool) error {

@@ -117,7 +117,7 @@ func (s *Service) sendCurrentLevelAimingSelector(session *gameSession) error {
 	if !ok || repos.Account == nil || repos.Character == nil {
 		return dnfonlineevent.ErrOwnerUnavailable
 	}
-	account, found, err := repos.Account.Load(ctx, s.accountIDForSession(session))
+	account, found, err := loadReadOnlyOwnedAccountMetadata(ctx, repos.Account, s.accountIDForSession(session), dnfonlineevent.LevelAimingMetadataKey)
 	if err != nil {
 		return err
 	}

@@ -162,20 +162,24 @@ func TestNewSemesterActualConcurrentPeerReceiptReplay(t *testing.T) {
 	}
 }
 
-func TestNewSemesterActualSharedCampaignExpiryNoNewDay(t *testing.T) {
+func TestNewSemesterActualSharedCampaignContinuesPastOldExpiry(t *testing.T) {
 	s, a, r, c := prepareSemesterActualCompleted(t)
 	q := s.gameplayTimers.(*fakeCurrentDungeonDeathTimerQueue)
 	q.mu.Lock()
 	q.now = c.Ends
 	q.mu.Unlock()
 	next := completeSemesterActualRun(t, s, a)
-	if next.semesterRun != nil {
-		t.Fatal("expired campaign froze new journal owner")
+	if next.semesterRun == nil {
+		t.Fatal("continuous campaign lost qualified clear")
+	}
+	rolled := next.semesterRun.campaign
+	if rolled.Key() != c.Key() || !sameSemesterCampaign(c, rolled) {
+		t.Fatalf("continuous campaign identity changed: old=%+v current=%+v", c, rolled)
 	}
 	g, _ := s.repositoryGroup()
 	ch, _, _ := g.Character.Load(context.Background(), "99")
-	if ch.Stats[semesterQualifiedKey(c)] != 1 {
-		t.Fatal("expiry added day")
+	if ch.Stats[semesterQualifiedKey(c)] != 2 {
+		t.Fatalf("continuous campaign lost old/new days: stats=%v", ch.Stats)
 	}
 	if next == r {
 		t.Fatal("not new run")

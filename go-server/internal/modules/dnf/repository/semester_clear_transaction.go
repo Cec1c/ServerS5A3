@@ -69,6 +69,17 @@ func (r *semesterCharacters) Load(ctx context.Context, id string) (CharacterReco
 	}
 	return record, found, err
 }
+func (r *semesterCharacters) LoadCharacterIdentity(ctx context.Context, id string) (CharacterIdentity, bool, error) {
+	account, ok := r.allowed[id]
+	if !ok {
+		return CharacterIdentity{}, false, ErrSemesterClearTransaction
+	}
+	record, found, err := LoadCharacterIdentity(ctx, r.base, id)
+	if err == nil && (!found || record.CharacterID != id || record.AccountID != account) {
+		return CharacterIdentity{}, false, ErrSemesterClearTransaction
+	}
+	return record, found, err
+}
 func (r *semesterCharacters) Save(ctx context.Context, record CharacterRecord) error {
 	if account, ok := r.allowed[record.CharacterID]; !ok || account != record.AccountID {
 		return ErrSemesterClearTransaction
@@ -127,4 +138,16 @@ func (r *semesterSettings) Save(ctx context.Context, rec SettingsRecord) error {
 		return err
 	}
 	return r.base.Save(ctx, rec)
+}
+
+func (r *semesterCharacters) LoadCharacterMirrorStats(ctx context.Context, id string, keys ...string) (CharacterMirrorStats, bool, error) {
+	account, ok := r.allowed[id]
+	if !ok {
+		return CharacterMirrorStats{}, false, ErrSemesterClearTransaction
+	}
+	record, found, err := LoadCharacterMirrorStats(ctx, r.base, id, keys...)
+	if err == nil && (!found || record.CharacterID != id || record.AccountID != account) {
+		return CharacterMirrorStats{}, false, ErrSemesterClearTransaction
+	}
+	return record, found, err
 }

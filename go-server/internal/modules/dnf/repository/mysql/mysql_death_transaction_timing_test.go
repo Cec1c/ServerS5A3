@@ -25,6 +25,7 @@ func TestMySQLSettlementOwnershipNarrowReadMatchesFullReads(t *testing.T) {
 			accounts := tx.Account.(*characterSettlementAccountRepository)
 			if full {
 				accounts.characters = fullOwnershipCharacterReader{accounts.characters}
+				accounts.verifiedOwner = nil
 			}
 			for i := 0; i < 2; i++ {
 				if owner, err := accounts.accountID(context.Background()); err != nil || owner != "acct-77" {
@@ -38,7 +39,7 @@ func TestMySQLSettlementOwnershipNarrowReadMatchesFullReads(t *testing.T) {
 		}
 		readCounts = append(readCounts, len(s.calls)-callbackStart)
 	}
-	if readCounts[0] <= readCounts[1] || readCounts[1] != 2 {
+	if readCounts[0] <= readCounts[1] || readCounts[1] != 0 {
 		t.Fatal("归属校验读取未减少", readCounts)
 	}
 	t.Logf("两次实时归属校验SQL读取：%d→%d，角色行锁和返回账号一致", readCounts[0], readCounts[1])
@@ -93,8 +94,8 @@ func TestMySQLSettlementAccountOwnershipReadsOnlyLockedOwner(t *testing.T) {
 			}
 		}
 		// One lookup precedes the account lock; the locked recheck and both
-		// account operations must read the live owner under the character lock.
-		if narrow != 3 || unlocked != 1 || full != 0 {
+		// account operations reuse that lock evidence until a SQL write invalidates it.
+		if narrow != 1 || unlocked != 1 || full != 0 {
 			t.Fatal("归属校验不应重复读取完整角色", narrow, unlocked, full)
 		}
 		// The primary ownership hint is now outside the timed SQL transaction.

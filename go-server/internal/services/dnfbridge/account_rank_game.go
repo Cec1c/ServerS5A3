@@ -106,7 +106,7 @@ func (s *Service) buildAccountRankGame(ctx context.Context, identity localPlayer
 		return nil, repo.ErrActivityTransaction
 	}
 	name := func(account, id string) (string, error) {
-		ch, found, e := group.Character.Load(ctx, id)
+		ch, found, e := repo.LoadCharacterMirrorStats(ctx, group.Character, id)
 		if e != nil {
 			return "", e
 		}

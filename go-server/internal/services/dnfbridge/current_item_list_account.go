@@ -21,7 +21,7 @@ func (s *Service) buildCurrentAccountCargoItemListBodyForSession(
 		// or manufacture rows from another owner.
 		return buildCurrentItemListBody(12, nil, dnfrepo.CharacterContainerState{}), "account_cargo_owner_unavailable_empty", 0, true
 	}
-	account, found, err := repos.Account.Load(ctx, accountID)
+	account, found, err := loadReadOnlyAccountMetadata(ctx, repos.Account, accountID, "account_cargo_level", "account_cargo_gold")
 	if err != nil {
 		s.logPacketEvent("game-upper-current-account-cargo-account-load-failed",
 			"conn_id", session.connID,

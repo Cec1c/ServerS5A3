@@ -99,7 +99,7 @@ func (s *Service) handleCurrentMonsterCardCommand(session *gameSession, typ uint
 	if repos.Character == nil {
 		return reject("角色仓储缺失", 0x13)
 	}
-	character, found, err := repos.Character.Load(ctx, strconv.Itoa(int(cmd.CharacterID)))
+	character, found, err := dnfrepo.LoadCharacterIdentity(ctx, repos.Character, strconv.Itoa(int(cmd.CharacterID)))
 	if err != nil {
 		return reject(err.Error(), 0x13)
 	}

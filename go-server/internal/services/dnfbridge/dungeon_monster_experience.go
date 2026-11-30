@@ -454,12 +454,46 @@ func (s *Service) prepareCurrentDungeonMonsterExperienceBonuses(
 	runtime *runtimeDungeonState,
 	result currentDungeonMonsterExperienceCommitResult,
 ) (currentDungeonMonsterExperienceCommitResult, error) {
+	return s.prepareCurrentDungeonMonsterExperienceBonusesWithCache(ctx, session, runtime, result, nil)
+}
+
+// The cache is scoped to one accepted death wave. It reuses account and guild
+// entitlements across that wave while preserving the existing per-base rounding
+// and saturating addition rules. A later kill reloads the entitlements.
+type currentDungeonMonsterExperienceBonusCache struct {
+	growthLoaded bool
+	growthEffect currentPremiumEffectInfo
+	growthActive bool
+	guild        currentGuildMonsterExperienceBonusCache
+}
+
+func newCurrentDungeonMonsterExperienceBonusCache() *currentDungeonMonsterExperienceBonusCache {
+	return &currentDungeonMonsterExperienceBonusCache{}
+}
+
+func (s *Service) prepareCurrentDungeonMonsterExperienceBonusesWithCache(
+	ctx context.Context,
+	session *gameSession,
+	runtime *runtimeDungeonState,
+	result currentDungeonMonsterExperienceCommitResult,
+	cache *currentDungeonMonsterExperienceBonusCache,
+) (currentDungeonMonsterExperienceCommitResult, error) {
+	if cache == nil {
+		cache = newCurrentDungeonMonsterExperienceBonusCache()
+	}
 	// 成长契约 (premium type 84): +20% monster kill experience while active.
 	// The total is what gets planned and committed; the base Gain stays the
 	// pure PVF/86JP monster award for logging and tests.
-	growthBonus := s.currentGrowthContractBonusExp(ctx, strings.TrimSpace(s.accountIDForSession(session)), result.Award.Gain)
+	if !cache.growthLoaded {
+		cache.growthEffect, cache.growthActive = s.currentGrowthContractEffect(ctx, strings.TrimSpace(s.accountIDForSession(session)))
+		cache.growthLoaded = true
+	}
+	growthBonus := uint32(0)
+	if cache.growthActive {
+		growthBonus = currentPercentageBonusUint32(result.Award.Gain, cache.growthEffect.BonusExperiencePercent)
+	}
 	result.GrowthContractBonus = growthBonus
-	guildBonus, err := s.currentGuildMonsterExperienceBonus(ctx, session, result.Award.Gain)
+	guildBonus, err := s.currentGuildMonsterExperienceBonusWithCache(ctx, session, result.Award.Gain, &cache.guild)
 	if err != nil {
 		return currentDungeonMonsterExperienceCommitResult{}, err
 	}

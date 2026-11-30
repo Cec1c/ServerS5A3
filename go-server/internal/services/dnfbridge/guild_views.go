@@ -45,21 +45,39 @@ func currentGuildMemberChannelByte(channel int) byte {
 }
 
 func (s *Service) currentGuildOnlineChannels(g *dnfguild.Guild, requester *gameSession) map[string]byte {
-	online := map[string]byte{}
-	if g == nil {
-		return online
+	if g == nil || len(g.Members) == 0 {
+		return nil
 	}
+	online := make(map[string]byte, len(g.Members))
 	for id, m := range g.Members {
-		numericID, err := strconv.ParseUint(id, 10, 16)
-		if err != nil || numericID == 0 {
-			continue
-		}
-		peer, ok := s.onlineGameSessionCharacterSnapshot(uint16(numericID))
-		if ok && peer.session.conn != nil && s.accountIDForSession(peer.session) == m.AccountID && s.boundGameSessionCharacterCurrent(peer) {
-			online[id] = currentGuildMemberChannelByte(peer.session.channel.ID)
+		if channel, ok := s.currentGuildOnlineMemberChannel(id, m); ok {
+			online[id] = channel
 		}
 	}
 	return online
+}
+func (s *Service) currentGuildOnlineCount(g *dnfguild.Guild, requester *gameSession) int {
+	if g == nil {
+		return 0
+	}
+	count := 0
+	for id, m := range g.Members {
+		if _, ok := s.currentGuildOnlineMemberChannel(id, m); ok {
+			count++
+		}
+	}
+	return count
+}
+func (s *Service) currentGuildOnlineMemberChannel(id string, m dnfguild.Member) (byte, bool) {
+	numericID, err := strconv.ParseUint(id, 10, 16)
+	if err != nil || numericID == 0 {
+		return 0, false
+	}
+	peer, ok := s.onlineGameSessionCharacterSnapshot(uint16(numericID))
+	if ok && peer.session.conn != nil && s.accountIDForSession(peer.session) == m.AccountID && s.boundGameSessionCharacterCurrent(peer) {
+		return currentGuildMemberChannelByte(peer.session.channel.ID), true
+	}
+	return 0, false
 }
 
 // The caller must already own the selected town-scene lock. Do not call the
@@ -69,7 +87,7 @@ func (s *Service) writeCurrentGuildManagementState(session *gameSession, g *dnfg
 }
 
 func (s *Service) writeCurrentGuildManagementProjection(session *gameSession, g *dnfguild.Guild, notifyMembership bool) error {
-	return s.writeCurrentGuildManagementProjectionWithOnline(session, g, len(s.currentGuildOnlineChannels(g, session)), s.gameplayNow(), notifyMembership)
+	return s.writeCurrentGuildManagementProjectionWithOnline(session, g, s.currentGuildOnlineCount(g, session), s.gameplayNow(), notifyMembership)
 }
 
 func (s *Service) writeCurrentGuildManagementProjectionWithOnline(session *gameSession, g *dnfguild.Guild, onlineCount int, sampledAt time.Time, notifyMembership bool) error {
@@ -114,7 +132,7 @@ func (s *Service) sendCurrentGuildManagementState(session *gameSession, g *dnfgu
 // A roster query also runs when opening the hongbao tab. Keep its model and
 // buff refresh, without replaying login/membership-change notifications.
 func (s *Service) sendCurrentGuildManagementProjection(session *gameSession, g *dnfguild.Guild, notifyMembership bool) error {
-	return s.sendCurrentGuildManagementProjectionWithOnline(session, g, len(s.currentGuildOnlineChannels(g, session)), s.gameplayNow(), notifyMembership)
+	return s.sendCurrentGuildManagementProjectionWithOnline(session, g, s.currentGuildOnlineCount(g, session), s.gameplayNow(), notifyMembership)
 }
 
 func (s *Service) sendCurrentGuildManagementProjectionWithOnline(session *gameSession, g *dnfguild.Guild, onlineCount int, sampledAt time.Time, notifyMembership bool) error {

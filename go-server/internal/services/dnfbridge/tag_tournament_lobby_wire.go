@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 	"reflect"
 	"strconv"
 	"time"
@@ -206,7 +207,7 @@ func (s *Service) prepareCurrentTagTournamentEntry(p *gameSession, body []byte, 
 	defer cancel()
 	current := strconv.Itoa(int(identity.character))
 	repositories, _ := s.repositoryGroup()
-	ch, found, err := repositories.Character.Load(ctx, current)
+	ch, found, err := dnfrepo.LoadCharacterMirrorStats(ctx, repositories.Character, current, "town_id")
 	if err != nil {
 		return refuse(err)
 	}

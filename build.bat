@@ -14,7 +14,7 @@ if not exist "%DNF90_OUTPUT%" mkdir "%DNF90_OUTPUT%"
 if errorlevel 1 exit /b 1
 pushd "%~dp0go-server"
 if errorlevel 1 exit /b 1
-"%GO_EXE%" build -buildvcs=false -mod=readonly -trimpath -o "%DNF90_OUTPUT%\DNF90Server%DNF90_EXT%" ./cmd/server/dnf90
+"%GO_EXE%" build -buildvcs=false -mod=readonly -trimpath -tags timetzdata -o "%DNF90_OUTPUT%\DNF90Server%DNF90_EXT%" ./cmd/server/dnf90
 if errorlevel 1 goto failed
 "%GO_EXE%" build -buildvcs=false -mod=readonly -trimpath -o "%DNF90_OUTPUT%\DNF90Control%DNF90_EXT%" ./cmd/server/control
 if errorlevel 1 goto failed

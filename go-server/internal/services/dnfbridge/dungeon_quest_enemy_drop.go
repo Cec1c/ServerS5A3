@@ -100,9 +100,9 @@ func (s *Service) settleCurrentDungeonRewardEnemyQuestDropLocked(
 	if !result.Granted {
 		return nil
 	}
-	if err := s.sendCurrentDungeonQuestDropRefresh(
+	if err := s.sendCurrentDungeonQuestDropSlotsRefresh(
 		session,
-		result.Inventory,
+		result.Inventory.Slots,
 		result.Slots,
 		enemy.EnemyCode,
 	); err != nil {
@@ -188,14 +188,18 @@ func (s *Service) refreshCurrentDungeonQuestDropReceiptLocked(
 	ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
 	defer cancel()
 	characterID := fmt.Sprintf("%d", key.CharacterID)
-	inventory, found, err := repositories.Inventory.Load(ctx, characterID)
+	keys := make([]string, 0, len(receipt.Slots))
+	for _, slot := range receipt.Slots {
+		keys = append(keys, currentCeraShopInventorySlotKey(dnfrepo.MainInventoryListType, slot))
+	}
+	inventory, found, err := dnfrepo.LoadInventorySlotKeys(ctx, repositories.Inventory, characterID, keys, nil)
 	if err != nil {
 		return err
 	}
 	if !found {
 		return dnfrepo.ErrRepoMissing
 	}
-	if err := s.sendCurrentDungeonQuestDropRefresh(session, inventory, receipt.Slots, key.EnemyCode); err != nil {
+	if err := s.sendCurrentDungeonQuestDropSlotsRefresh(session, inventory.Slots, receipt.Slots, key.EnemyCode); err != nil {
 		return err
 	}
 	receipt.Refreshed = true

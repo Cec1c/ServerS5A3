@@ -3,6 +3,7 @@ package dnfbridge
 import (
 	"context"
 	"encoding/binary"
+	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 	"strconv"
 
 	"longheng.io/server/internal/modules/dnf/dnfenum"
@@ -116,7 +117,7 @@ func (s *Service) sendCurrentGuardianGemWarehouseSlotUpdate(session *gameSession
 	ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
 	defer cancel()
 	characterID := strconv.Itoa(int(session.selectedCharacterID))
-	inventory, found, err := repositories.Inventory.Load(ctx, characterID)
+	inventory, found, err := dnfrepo.LoadInventorySlotKeys(ctx, repositories.Inventory, characterID, nil, []string{currentSocketInventoryKey(listType, slot)})
 	if err != nil {
 		return err
 	}

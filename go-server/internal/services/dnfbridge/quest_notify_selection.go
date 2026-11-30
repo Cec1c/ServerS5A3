@@ -104,7 +104,7 @@ func (s *Service) saveCurrentQuestNotifySelection(session *gameSession, body []b
 		return errSettingsRepositoryUnavailable
 	}
 	characterID := strconv.FormatUint(uint64(session.selectedCharacterID), 10)
-	character, found, err := repos.Character.Load(ctx, characterID)
+	character, found, err := dnfrepo.LoadCharacterIdentity(ctx, repos.Character, characterID)
 	if err != nil {
 		return fmt.Errorf("读取任务追踪所属角色: %w", err)
 	}

@@ -344,21 +344,26 @@ func (s *Service) readCurrentGuildDisplayShared(ctx context.Context, source boun
 			result = g
 			return nil
 		}
-		members := guild.SortedMembers(g)
 		if contribution {
-			members, err = guild.HongbaoContributionMembers(ctx, view.Settings, g)
+			members, err := guild.HongbaoContributionMembers(ctx, view.Settings, g)
 			if err != nil {
 				return err
 			}
+			g.Members = make(map[string]guild.Member, len(members))
+			for _, m := range members {
+				g.Members[m.CharacterID] = m
+			}
 		}
-		g.Members = make(map[string]guild.Member, len(members))
-		for _, m := range members {
+		// This projection owns its member map. Hydration does not need roster
+		// ordering; the protocol builder sorts once when serializing it.
+		for id, m := range g.Members {
 			c, found := characters[m.CharacterID]
 			if !found || c.AccountID != m.AccountID || c.DeleteFlag != 0 {
+				delete(g.Members, id)
 				continue
 			}
 			m.Name, m.Level, m.Job, m.GrowType = c.Name, c.Level, c.Job, strconv.FormatInt(c.GrowType, 10)
-			g.Members[m.CharacterID] = m
+			g.Members[id] = m
 		}
 		result = g
 		if serializeShared && membership != nil {

@@ -1,4 +1,7 @@
-# 90cn 远端测试
+# 90cn 远端测试（历史单机样例）
+
+> [!NOTE]
+> 本文记录早期单机 WireGuard 远端测试拓扑（基于旧版 118 频道表与示例主机名 `90cn` / 用户 `ubuntu`）。全新部署请以 [构建与部署指南](BUILD_AND_DEPLOY.md)、[Docker 运行配置参考](DOCKER_RUNTIME_REFERENCE.md) 与 [120 频道外部表部署说明](CHANNEL_TABLE_DEPLOYMENT.md) 为准，并将主机名、用户名与目录路径替换为自己的环境。
 
 这套环境使用腾讯云 Ubuntu、Docker 和 MariaDB 11.8（MySQL 协议），游戏流量经过 WireGuard 私网。日常入口是仓库根目录的 `START_REMOTE.bat`；`START_LOCAL.bat` 仍连接本机 Docker。两边的角色数据各自保存，初次部署时从本地一致性快照导入远端，以后不会自动合并角色进度。
 

@@ -3,11 +3,11 @@ package dnfbridge
 import (
 	"context"
 	"fmt"
+	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 	"strconv"
 
 	"longheng.io/server/internal/modules/dnf/dnfenum"
 	"longheng.io/server/internal/modules/dnf/raid"
-	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 )
 
 // runtimeRaidEntryCostInventoryBaseline is the per-command before-image used

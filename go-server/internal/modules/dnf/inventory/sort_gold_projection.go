@@ -23,7 +23,7 @@ func loadSortRefreshGold(ctx context.Context, characters dnfrepo.CharacterReposi
 	if listType != listTypeMain || characters == nil {
 		return sortRefreshGold{}, nil
 	}
-	character, found, err := characters.Load(ctx, characterID)
+	character, found, err := dnfrepo.LoadCharacterMirrorStats(ctx, characters, characterID, "gold")
 	if err != nil {
 		return sortRefreshGold{}, err
 	}

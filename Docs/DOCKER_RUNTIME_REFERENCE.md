@@ -51,6 +51,9 @@ sh deploy/docker/manage.sh up
 | `buff_group_sync` | `"on"` | `DNFBRIDGE_BUFF_GROUP_SYNC=on` | V212–V215+ 双组 8 字节 1426 Buff 换装登记协议；未开时双组登记不保存、切图被清空（旧 v56 客户端须设为 `"off"`，详见 [Buff 部署说明](BUFF_GROUP_DEPLOYMENT.md)） |
 | `buff_swap_reapply` | `"on"` | `DNFBRIDGE_BUFF_SWAP_REAPPLY=on` | 登记 Buff 换装栏物品变动后按选定技能即时重算生效 |
 | `tag_buff_group_sync` | `"auto"` | `DNFBRIDGE_TAG_BUFF_GROUP_SYNC` | 已启用普通双组且 `client_dir` 中的 EXE 通过配对核验时开启帝国双组 |
+| `black_diamond_secret_shop` | `"auto"` | `DNFBRIDGE_BLACK_DIAMOND_SECRET_SHOP` | 核对 `client_dir` 中的配套 EXE 摘要后开启加百利秘密商店（含黑钻加成）；未传 `--client-dir` 时回退关闭 |
+| `wedding_gender_policy` | `"default"` | `DNFBRIDGE_WEDDING_GENDER_POLICY` | 结婚系统性别规则策略（默认 `default`） |
+| `packet_log` | `false` | `DNFBRIDGE_PACKET_LOG=false` | 原始协议报文日志开关；排障时可临时设为 `true`，结束后须恢复 `false` 以防记录登录令牌 |
 | `runtime_compatibility.DNFBRIDGE_MILEAGE_SHOP_ENABLED` | `"on"` | `DNFBRIDGE_MILEAGE_SHOP_ENABLED=on` | 启用原生积分账本和商城。客户端须接收余额通知 427 |
 | `disjoint_epic_display` | `"paired-v1"` | `DNFBRIDGE_DISJOINT_EPIC_DISPLAY=paired-v1` | 配套 V210+ 客户端正常弹出史诗分解无色/史诗灵魂结算结果框 |
 | `town_display_only` | `"on"` | `DNFBRIDGE_TOWN_DISPLAY_ONLY=on` | 配套 V211+ 客户端启用共享城镇非队友轻量外观初始化，大幅降低主城同屏重加载开销 |
@@ -91,12 +94,16 @@ DNFBRIDGE_DUNGEON_TOURNAMENT=vendor
 | `DNFBRIDGE_DUNGEON_ENTRY_SELECTION_MODE` | `"allow"` | 允许匹配的地下城难度与入场模式选择 |
 | `DNFBRIDGE_DUNGEON_DEATH_ROOM_PROOF` | `"room_proven"` | 怪物击杀结合服务端房间自证，防止跨房误判 |
 | `DNFBRIDGE_PARTY_FORMATION_ORDER` | `"vendor_wire"` | 按厂商报文序列下发组队编队与端点顺序 |
-| `DNFBRIDGE_PARTY_PEER_ENDPOINTS_AFTER_ROSTER` / `REBROADCAST` | `"repeat"` / `"on"` | 组队名单变更后补发与重播队友 UDP 端点，降低组队断连与隐身 |
-| `DNFBRIDGE_PARTY_SELECTOR_MEMBER_SELF_PREPARE` / `ALL_MEMBER_USER_STATE` | `"on"` / `"all"` | 组队选图界面队员自准备与全员状态同步 |
+| `DNFBRIDGE_PARTY_PEER_ENDPOINTS_AFTER_ROSTER` / `DNFBRIDGE_PARTY_PEER_ENDPOINT_REBROADCAST` | `"repeat"` / `"on"` | 组队名单变更后补发与重播队友 UDP 端点，降低组队断连与隐身 |
+| `DNFBRIDGE_PARTY_SELECTOR_MEMBER_SELF_PREPARE` / `DNFBRIDGE_PARTY_DUNGEON_ALL_MEMBER_USER_STATE` | `"on"` / `"all"` | 组队选图界面队员自准备与全员状态同步 |
 | `DNFBRIDGE_OWNER_CONTEXT_USE_CLIENT_CHANNEL` | `"on"` | 场景对象 owner 上下文对齐客户端当前落点频道 |
 | `DNFBRIDGE_PEER_USERINFO_IDENTITY_CARRIER_MODE0_GUARD` | `"on"` | 同屏角色身份载体 `mode0` 预演保护 |
-| `DNFBRIDGE_TOWN_NPC_EVENT_CATALOG` | `"on"` | 下发城镇活动 NPC 目录附加项 |
+| `DNFBRIDGE_TOWN_NPC_EVENT_CATALOG` | `"on"` | 下发城镇活动 NPC 目录附加项（同时使活动 2395 红尾乔纳森默认开启） |
 | `DNFBRIDGE_LOGIN_AREA_GATES` | `"strict"` | 登录落点按角色已解锁区域门槛严格校验 |
+| `DNFBRIDGE_HOTKEY_SEEDED_LAYOUT` | `"off"` | 关闭自定义种子键位覆盖，保持客户端原生键位布局 |
+| `DNFBRIDGE_SKILL_SWITCH_CANDIDATE_PAIRS` / `DNFBRIDGE_SKILL_SWITCH_DOWNLINK_SHAPE` / `DNFBRIDGE_SKILL_SWITCH_ANSWER_AT_SCENE_READY` | `"off"` | 双天赋/技能切换下行实验项保持保守关闭 |
+| `DNFBRIDGE_LOGIN_SKILL_SWITCH_LOADOUT_AFTER_COMMIT` | `"before_transition_only"` | 仅在切场景前应用登录后技能切换配装，避免过图竞态 |
+| `DNFBRIDGE_PEER_SKILL_PAGE_TOWN` | `"off"` | 城镇非战斗场景不重复广播队友技能页切换 |
 
 ### 5. 多人服容量模板（可选）
 
@@ -127,6 +134,7 @@ keys = (
     "DNFBRIDGE_BUFF_GROUP_SYNC",
     "DNFBRIDGE_BUFF_SWAP_REAPPLY",
     "DNFBRIDGE_TAG_BUFF_GROUP_SYNC",
+    "DNFBRIDGE_BLACK_DIAMOND_SECRET_SHOP",
     "DNFBRIDGE_MILEAGE_SHOP_ENABLED",
     "DNFBRIDGE_DISJOINT_EPIC_DISPLAY",
     "DNFBRIDGE_TOWN_DISPLAY_ONLY",

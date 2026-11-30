@@ -556,7 +556,7 @@ func worldmapPathKey(value string) string {
 	return strings.ToLower(value)
 }
 
-func loadBridgeDungeonStaticData(t *testing.T, source bridgePVFSource) (*worldmap.Table, *worldmap.Resolver, *pvfDungeonMonsterCatalog) {
+func loadBridgeDungeonStaticData(t testing.TB, source bridgePVFSource) (*worldmap.Table, *worldmap.Resolver, *pvfDungeonMonsterCatalog) {
 	t.Helper()
 	table, err := worldmap.LoadSource(context.Background(), source, worldmap.Options{})
 	if err != nil {

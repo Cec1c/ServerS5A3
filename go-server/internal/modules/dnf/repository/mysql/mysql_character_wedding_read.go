@@ -61,13 +61,16 @@ func (s *mysqlCharStore) LoadCharacterWedding(ctx context.Context, id string) (r
 		return r.CharacterWeddingSnapshot{}, false, err
 	}
 	defer rows.Close()
-	for rows.Next() {
+	{
 		var key string
 		var value int64
-		if err := rows.Scan(&key, &value); err != nil {
-			return r.CharacterWeddingSnapshot{}, false, err
+		dest := []any{&key, &value}
+		for rows.Next() {
+			if err := rows.Scan(dest...); err != nil {
+				return r.CharacterWeddingSnapshot{}, false, err
+			}
+			result.Stats[key] = value
 		}
-		result.Stats[key] = value
 	}
 	if err := rows.Err(); err != nil {
 		return r.CharacterWeddingSnapshot{}, false, err

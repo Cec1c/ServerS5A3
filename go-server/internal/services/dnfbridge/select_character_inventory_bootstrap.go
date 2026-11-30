@@ -331,7 +331,7 @@ func (s *Service) buildCurrentSelectInventoryBootstrapBodyWithSnapshot(
 		if repos.Equipment == nil {
 			return nil, source, count, false
 		}
-		_, found, err := repos.Equipment.Load(ctx, characterID)
+		_, found, err := dnfrepo.LoadEquipmentEntryKeys(ctx, repos.Equipment, characterID)
 		if err != nil || found {
 			return nil, source, count, false
 		}
@@ -346,7 +346,7 @@ func (s *Service) buildCurrentSelectInventoryBootstrapBodyWithSnapshot(
 	if repos.Inventory == nil {
 		return nil, source, count, false
 	}
-	_, found, err := repos.Inventory.Load(ctx, characterID)
+	_, found, err := dnfrepo.LoadInventorySlotKeys(ctx, repos.Inventory, characterID, nil, nil)
 	if err != nil || found {
 		return nil, source, count, false
 	}

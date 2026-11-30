@@ -62,6 +62,7 @@ type runtimeRaidBattle struct {
 	PhaseCoins           [2]uint32
 	RunCoins             map[string]uint32
 	ProgressVersion      uint64
+	fiendWarClockVersion uint64 // last progress revision published by the periodic clock
 	PhaseCompleted       bool
 	PhaseCompletedAt     time.Time
 	TimedOut             bool

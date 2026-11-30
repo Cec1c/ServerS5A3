@@ -265,7 +265,7 @@ func (s *Service) handleTeleportPotion(session *gameSession, body []byte) error 
 	if commitErr != nil {
 		return commitErr
 	}
-	moved, found, err := repositories.Character.Load(ctx, characterID)
+	moved, found, err := dnfrepo.LoadCharacterMirrorStats(ctx, repositories.Character, characterID, "town_id", "area_id")
 	if err != nil {
 		return err
 	}

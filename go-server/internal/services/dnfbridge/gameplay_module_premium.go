@@ -129,7 +129,7 @@ func (s *Service) currentPremiumServiceRecords(
 	}
 	accountID := strings.TrimSpace(s.accountIDForSession(session))
 	characterID := strconv.Itoa(int(session.selectedCharacterID))
-	account, found, err := repositories.Account.Load(ctx, accountID)
+	account, found, err := loadReadOnlyAccountMetadata(ctx, repositories.Account, accountID, premium.MetadataKey(premium.TypeBlackDiamond), premium.MetadataKey(premium.DevilSlotType(premium.DevilSlotGoldCard)), premium.MetadataKey(premium.DevilSlotType(premium.DevilSlotDoubleJar)))
 	if err != nil {
 		return dnfrepo.Group{}, dnfrepo.AccountRecord{}, dnfrepo.CharacterRecord{}, fmt.Errorf("load premium account: %w", err)
 	}
@@ -158,7 +158,7 @@ func (s *Service) consumeCurrentPremiumServiceDaily(session *gameSession, slot i
 	}
 	accountID := strings.TrimSpace(s.accountIDForSession(session))
 	characterID := strconv.Itoa(int(session.selectedCharacterID))
-	account, found, err := repositories.Account.Load(ctx, accountID)
+	account, found, err := loadReadOnlyAccountMetadata(ctx, repositories.Account, accountID, premium.MetadataKey(premium.DevilSlotType(slot)))
 	if err != nil {
 		return fmt.Errorf("load premium account: %w", err)
 	}

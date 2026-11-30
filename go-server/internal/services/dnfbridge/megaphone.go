@@ -143,7 +143,7 @@ func (s *Service) handleCurrentMegaphone(p *gameSession, req gameplayRequest) er
 	if !available || repos.Character == nil {
 		return reject(inventory.ErrOwnerUnavailable)
 	}
-	c, found, err := repos.Character.Load(ctx, strconv.Itoa(int(identity.character)))
+	c, found, err := r.LoadCharacterMirrorStats(ctx, repos.Character, strconv.Itoa(int(identity.character)), "server_group_id")
 	if err != nil || !found || c.AccountID != account {
 		return reject(inventory.ErrCharacterRequired)
 	}
@@ -247,7 +247,7 @@ func (s *Service) queueCurrentMegaphone(peer boundGameSessionCharacter, mode byt
 			if !ok || repos.Character == nil {
 				return errInvalidGameSessionEvent
 			}
-			c, found, err := repos.Character.Load(ctx, strconv.Itoa(int(peer.character)))
+			c, found, err := r.LoadCharacterMirrorStats(ctx, repos.Character, strconv.Itoa(int(peer.character)), "server_group_id")
 			if err != nil || !found || c.AccountID != account || c.Stats["server_group_id"] != group {
 				return errInvalidGameSessionEvent
 			}

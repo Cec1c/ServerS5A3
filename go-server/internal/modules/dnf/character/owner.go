@@ -109,12 +109,12 @@ func (o *Owner) Plan(ctx context.Context, cmd Command) (PlanResult, error) {
 			result.NameTaken = taken
 			result.NameOwnerID = id
 			if taken {
-				record, ok, err := o.characters.Load(ctx, id)
+				record, ok, err := dnfrepo.LoadCharacterMirrorStats(ctx, o.characters, id)
 				if err != nil {
 					return PlanResult{}, err
 				}
 				if ok {
-					fillCharacterResult(&result, record)
+					fillCharacterResultFromMirror(&result, record)
 				}
 			}
 		}
@@ -170,6 +170,16 @@ func matchesAccount(record dnfrepo.CharacterRecord, accountID string) bool {
 
 func fillCharacterResult(result *PlanResult, record dnfrepo.CharacterRecord) {
 	record = dnfrepo.CloneCharacter(record)
+	result.CharacterID = record.CharacterID
+	result.CharacterKnown = true
+	result.AccountID = record.AccountID
+	result.Name = record.Name
+	result.Slot = record.Slot
+	result.Job = record.Job
+	result.Level = record.Level
+}
+
+func fillCharacterResultFromMirror(result *PlanResult, record dnfrepo.CharacterMirrorStats) {
 	result.CharacterID = record.CharacterID
 	result.CharacterKnown = true
 	result.AccountID = record.AccountID

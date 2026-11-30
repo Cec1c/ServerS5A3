@@ -50,7 +50,7 @@ func (s *Service) updateCurrentCharacterFatigueMeasured(ctx context.Context, ses
 	account := dnfrepo.AccountRecord{}
 	if repos.Account != nil {
 		var err error
-		account, _, err = repos.Account.Load(ctx, s.accountIDForSession(session))
+		account, _, err = loadReadOnlyAccountMetadata(ctx, repos.Account, s.accountIDForSession(session), premium.MetadataKey(premium.TypeBlackDiamond))
 		if err != nil {
 			return dnfrepo.CharacterRecord{}, 0, err
 		}

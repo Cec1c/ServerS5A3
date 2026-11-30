@@ -127,12 +127,16 @@ func (s *mysqlGuildCharacters) LoadGuildCharacters(ctx context.Context, ids []st
 					return err
 				}
 				defer func() { err = errors.Join(err, rows.Close()) }()
-				for rows.Next() {
+				{
 					var c r.GuildCharacter
-					if err := rows.Scan(&c.CharacterID, &c.AccountID, &c.Name, &c.Job, &c.Level, &c.GrowType, &c.DeleteFlag); err != nil {
-						return err
+					dest := []any{&c.CharacterID, &c.AccountID, &c.Name, &c.Job, &c.Level, &c.GrowType, &c.DeleteFlag}
+					for rows.Next() {
+						c = r.GuildCharacter{}
+						if err := rows.Scan(dest...); err != nil {
+							return err
+						}
+						batch = append(batch, c)
 					}
-					batch = append(batch, c)
 				}
 				return rows.Err()
 			}()

@@ -66,6 +66,14 @@ func prepareSemesterActualReady(t *testing.T) (*Service, *gameSession, oe.EpicCa
 	s.dungeonMonsterTable = monsters
 	s.dungeonAICharacterTable = ai
 	s.initialEquipmentArchive = actual.initialEquipmentArchive
+	// These tests exercise durable clear receipts and day accounting. Load the
+	// real quest catalog before the handler's three-second transaction budget,
+	// as a real client has already loaded its quest list before entering a map.
+	questLoadStarted := time.Now()
+	if _, e = s.loadQuestCatalog(ctx); e != nil {
+		t.Fatal("prepare actual quest catalog", e)
+	}
+	t.Logf("actual quest catalog prepared in %s", time.Since(questLoadStarted))
 	q := newFakeCurrentDungeonDeathTimerQueue()
 	q.now = time.Date(2026, 10, 10, 9, 0, 0, 0, oe.ChinaCalendar)
 	s.gameplayTimers = q
@@ -100,7 +108,7 @@ func TestNewSemesterREDCommitted6062MustJournalQualifiedDay(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	key := "event_new_semester_v1:" + campaign.Starts.UTC().Format("20060102T150405Z") + ":qualified_days"
+	key := oe.SemesterJournalKey(campaign) + ":qualified_days"
 	if ch.Stats[key] != 1 {
 		t.Fatalf("missingcommittedclearjournal: daycount=%d want1 actual6062/boss63851/key=%s", ch.Stats[key], r.clearMapCompletionKey)
 	}
@@ -163,7 +171,7 @@ func completeSemesterActualRun(t *testing.T, s *Service, a *gameSession, beforeB
 	}
 	snap := runtime.Session.Snapshot()
 	if snap.Run.Status != worldmap.DungeonRunCompleted || snap.Scene.Map.Map.ID != 80488 || !runtime.bossDieCheckAccepted || !runtime.clearMapCompletionPhaseAPersisted || runtime.clearMapCompletionKey == "" {
-		t.Fatalf("notactualcompletedreceipt %+v runtime %+v", snap, runtime)
+		t.Fatalf("notactualcompletedreceipt status=%v boss=%v persisted=%v key=%q", snap.Run.Status, runtime.bossDieCheckAccepted, runtime.clearMapCompletionPhaseAPersisted, runtime.clearMapCompletionKey)
 	}
 	found := false
 	for _, m := range runtime.Room.Snapshot().Monsters {
@@ -182,7 +190,7 @@ func completeSemesterActualRun(t *testing.T, s *Service, a *gameSession, beforeB
 }
 
 func semesterQualifiedKey(c oe.EpicCampaign) string {
-	return "event_new_semester_v1:" + c.Starts.UTC().Format("20060102T150405Z") + ":qualified_days"
+	return oe.SemesterJournalKey(c) + ":qualified_days"
 }
 func TestNewSemesterREDSameDayReentryMustCountOnce(t *testing.T) {
 	s, a, first, c := prepareSemesterActualCompleted(t)

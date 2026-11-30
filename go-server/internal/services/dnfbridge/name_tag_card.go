@@ -212,7 +212,7 @@ func (s *Service) currentSendNameTagEquipmentSlotRefresh(ctx context.Context, se
 	if !ok || repositories.Equipment == nil {
 		return nil
 	}
-	equipment, found, err := repositories.Equipment.Load(ctx, strconv.Itoa(int(session.selectedCharacterID)))
+	equipment, found, err := dnfrepo.LoadEquipmentEntryKeys(ctx, repositories.Equipment, strconv.Itoa(int(session.selectedCharacterID)), "30")
 	if err != nil || !found {
 		return err
 	}

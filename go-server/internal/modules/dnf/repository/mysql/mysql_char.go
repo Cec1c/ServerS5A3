@@ -296,7 +296,7 @@ func (s *mysqlCharStore) Load(ctx context.Context, characterID string) (reposito
 		}
 		if record, ok := s.lockedReadCache[characterID]; ok {
 			if s.trackStatChanges {
-				snapshot := repository.CloneCharacter(record)
+				snapshot := record // Cache-owned immutable snapshot; callers still receive a deep copy.
 				s.loadedSnapshot = &snapshot
 			}
 			return repository.CloneCharacter(record), true, nil
@@ -337,19 +337,22 @@ func (s *mysqlCharStore) Load(ctx context.Context, characterID string) (reposito
 	}
 	record.CreatedAt = scanTime(createdAt)
 	record.UpdatedAt = scanTime(updatedAt)
-	if s.trackStatChanges && !shadowStats && characterStatSnapshotEligible(record.Stats) {
+	eligible := (s.trackStatChanges || reusable) && !shadowStats && characterStatSnapshotEligible(record.Stats)
+	needSnapshot := s.trackStatChanges && eligible
+	needCache := reusable && eligible && len(s.lockedReadCache) < 8
+	if needSnapshot || needCache {
 		snapshot := repository.CloneCharacter(record)
-		s.loadedSnapshot = &snapshot
-	}
-	// This store belongs to one SQL transaction. Only complete locked snapshots
-	// without shadow mirror rows are reusable; writes invalidate before SQL.
-	if reusable && !shadowStats && characterStatSnapshotEligible(record.Stats) && len(s.lockedReadCache) < 8 {
-		if s.lockedReadCache == nil {
-			s.lockedReadCache = make(map[string]repository.CharacterRecord)
+		if needSnapshot {
+			s.loadedSnapshot = &snapshot
 		}
-		s.lockedReadCache[characterID] = repository.CloneCharacter(record)
+		if needCache {
+			if s.lockedReadCache == nil {
+				s.lockedReadCache = make(map[string]repository.CharacterRecord)
+			}
+			s.lockedReadCache[characterID] = snapshot
+		}
 	}
-	// This freshly loaded record has no store-owned aliases; retained snapshots above are clones.
+	// The immutable store snapshot is shared internally, never with the caller.
 	return record, true, nil
 }
 
@@ -382,14 +385,7 @@ func (s *mysqlCharStore) CreateCharacter(ctx context.Context, record repository.
 	}
 	dirty := make(map[repository.CharacterField]struct{}, 3)
 	for key := range record.Stats {
-		known := false
-		for _, stat := range mysqlCharacterStatColumns {
-			if stat.key == key {
-				known = true
-				break
-			}
-		}
-		if !known {
+		if !isMySQLCharacterMirrorStatKey(key) {
 			dirty[repository.CharacterFieldStats] = struct{}{}
 			break
 		}
@@ -435,41 +431,22 @@ func (s *mysqlCharStore) SaveFields(ctx context.Context, record repository.Chara
 		createdAt = updatedAt
 	}
 
-	columns := []string{"character_id", "updated_at"}
-	args := []any{characterID, updatedAt}
-	updates := []string{updateValue("updated_at")}
+	args := make([]any, 0, 8+len(mysqlCharacterStatColumns))
+	args = append(args, characterID, updatedAt)
 	dirty := make(map[repository.CharacterField]struct{}, len(fields))
 	for _, field := range fields {
 		dirty[field] = struct{}{}
 	}
-
-	columns = append(columns, "account_id", "slot", "name", "job", "level", "created_at")
 	args = append(args, record.AccountID, record.Slot, record.Name, record.Job, record.Level, sqlTime(createdAt))
 	for _, stat := range mysqlCharacterStatColumns {
-		columns = append(columns, stat.column)
 		args = append(args, characterStatMirrorValue(record, stat.key, stat.fallback))
 	}
-	if _, ok := dirty[repository.CharacterFieldBase]; ok {
-		updates = append(updates,
-			updateValue("account_id"),
-			updateValue("slot"),
-			updateValue("name"),
-			updateValue("job"),
-			updateValue("level"),
-			keepCreatedAt("created_at"),
-		)
-	}
-	if _, ok := dirty[repository.CharacterFieldStats]; ok {
-		for _, stat := range mysqlCharacterStatColumns {
-			if stat.key == repository.CharacterStoryDigestLastLevelStatKey || stat.key == repository.CharacterStoryDigestMigrationVersionStatKey {
-				updates = append(updates, updateMonotonicValue(stat.column))
-				continue
-			}
-			updates = append(updates, updateValue(stat.column))
-		}
-	}
+	_, hasBase := dirty[repository.CharacterFieldBase]
+	_, hasStats := dirty[repository.CharacterFieldStats]
+	query := s.router.characterUpsertQuery(table, hasBase, hasStats)
+
 	return withMySQLWriteExecutor(ctx, s.router.db, func(database SQLDB) error {
-		if _, execErr := database.ExecContext(ctx, buildUpsert(table, columns, updates), args...); execErr != nil {
+		if _, execErr := database.ExecContext(ctx, query, args...); execErr != nil {
 			return execErr
 		}
 		var saveErr error
@@ -643,14 +620,18 @@ func (s *mysqlCharStore) swapCharacterSlots(ctx context.Context, accountID strin
 		if err != nil {
 			return errors.Join(err, tx.Rollback())
 		}
-		for rows.Next() {
+		{
 			var row slotRow
-			if err := rows.Scan(&row.id, &row.slot); err != nil {
-				_ = rows.Close()
-				return errors.Join(err, tx.Rollback())
+			dest := []any{&row.id, &row.slot}
+			for rows.Next() {
+				row = slotRow{}
+				if err := rows.Scan(dest...); err != nil {
+					_ = rows.Close()
+					return errors.Join(err, tx.Rollback())
+				}
+				row.table = table
+				found[row.slot] = row
 			}
-			row.table = table
-			found[row.slot] = row
 		}
 		if err := rows.Err(); err != nil {
 			_ = rows.Close()

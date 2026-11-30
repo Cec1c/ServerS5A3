@@ -516,7 +516,7 @@ func (o Owner) Claim(ctx context.Context, characterID string, req ExtractRequest
 		if !ok || o.repos.Character == nil {
 			return ClaimResult{}, ErrMailboxAssetsUOW
 		}
-		ch, found, e := o.repos.Character.Load(ctx, characterID)
+		ch, found, e := dnfrepo.LoadCharacterIdentity(ctx, o.repos.Character, characterID)
 		if e != nil {
 			return ClaimResult{}, e
 		}

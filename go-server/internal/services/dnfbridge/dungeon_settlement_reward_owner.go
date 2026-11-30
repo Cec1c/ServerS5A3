@@ -561,7 +561,7 @@ func (s *Service) currentBlackDiamondBonusExp(ctx context.Context, accountID str
 	if !ok || repositories.Account == nil {
 		return 0
 	}
-	account, found, err := repositories.Account.Load(ctx, strings.TrimSpace(accountID))
+	account, found, err := loadReadOnlyAccountMetadata(ctx, repositories.Account, strings.TrimSpace(accountID), premium.MetadataKey(currentDungeonBlackDiamondPremiumType))
 	if err != nil || !found {
 		return 0
 	}
