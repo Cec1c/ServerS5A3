@@ -29,7 +29,7 @@
 | **积分没有入账或商城余额不刷新** | 旧实例保留了关闭配置，或实际客户端没有 427 号余额通知接收能力 | 按[积分与 Buff 配对步骤](Docs/BUFF_GROUP_DEPLOYMENT.md#积分商城与-buff-配对)核对服务端开关和实际 EXE |
 | **双组 Buff 登记不保存、切图清空或换装不重算** | 未开启双组 Buff 同步或换装重算开关，或客户端与开关未配对 | 配套[当前累计客户端](Docs/PUBLIC_FEATURE_DEPLOYMENT_20261123.md)设 `"buff_group_sync": "on"` 与 `"buff_swap_reapply": "on"`（详见 [Buff 部署说明](Docs/BUFF_GROUP_DEPLOYMENT.md)） |
 | **史诗分解不弹无色/灵魂结果框（V210+）、城镇非队友加载慢或异常（V211+）** | 漏开与新版客户端配套的服务端显示模式 | 设 `"disjoint_epic_display": "paired-v1"` 与 `"town_display_only": "on"` |
-| **公会排行/红包/守护神/精髓无法使用，或深渊锁槽、组队进图掉线/顺序错乱** | 公会子系统默认全关，且未注入 `runtime_compatibility` 17 项协议修复 | 配套旧实例可运行 `prepare --apply-recommended` 补齐缺项，再核对显式关闭项 |
+| **公会排行/红包/守护神/精髓无法使用，或深渊锁槽、组队进图掉线/顺序错乱** | 公会子系统默认全关，且未注入 `runtime_compatibility` 23 项协议与兼容开关 | 配套旧实例可运行 `prepare --apply-recommended` 补齐缺项，再核对显式关闭项 |
 | **NPC 赠礼（好感度 op812）不刷新、黑钻 188 疲劳 / 加百利商店缺失** | 服务端提交过旧，或客户端/PVF 未同步到 2026-11-15 公开批次 | 拉取最新 `master` 重新构建，安装[累计公开配套包](Docs/PUBLIC_FEATURE_DEPLOYMENT_20261123.md)并核验全部六项组件 |
 
 完整的环境变量映射与线上运行进程只读核对脚本见 **[Docker 运行配置与脱敏参考](Docs/DOCKER_RUNTIME_REFERENCE.md)** 及参考文件 [`deploy/templates/docker-server.redacted.env`](deploy/templates/docker-server.redacted.env)。
@@ -76,6 +76,9 @@ curl http://127.0.0.1:17002/api/status
 
 旧配套实例可用 `prepare --apply-recommended` 补齐缺项。公网或 NAT 搭建另传 `--public-host <服务器公网IPv4>`，私网网卡地址仍传给 `--host-ip`。[默认预设与公网通告说明](Docs/DOCKER_RUNTIME_REFERENCE.md#推荐配置与公网通告)
 
+> [!NOTE]
+> `prepare` 生成的频道引导（`7001`）与账号 API（`17002`）默认仅绑定宿主机 `127.0.0.1`（不直接对外暴露）。局域网或公网玩家不能直连这两个端口，请通过 [PurpleMagic 玩家网关](https://github.com/Cec1c/PurpleMagic) 或 SSH 端口转发接入，详见[《玩家怎么连进来》](Docs/BUILD_AND_DEPLOY.md#玩家怎么连进来)。
+
 > [!TIP]
 > 如果在 **4 核 16 GiB** 同机混跑游戏服务与 MariaDB，可在 `runtime/docker/instance.json` 额外加入 `"performance_profile": "shared-4c-16g"`（自动配置游戏容器 `10g` / `GOMEMLIMIT=8GiB`、数据库容器 `3g` / InnoDB 缓冲池 `1g`）；百人负载还可通过管理维护命令初始化公会持久指纹触发器与升级奖励恢复索引，详见 [优化表结构维护](Docs/OPTIMIZATION_SCHEMA_MAINTENANCE.md) 与 [热点路径说明](Docs/PERFORMANCE_HOT_PATHS_20261114.md)。
 
@@ -84,11 +87,13 @@ curl http://127.0.0.1:17002/api/status
 > [!WARNING]
 > **截至目前，2365「竞技大赛（马战竞猜／赛马）」活动仍可能导致客户端闪退，必须保持关闭。** 首次部署通过上面的推荐预设包已将 `joust_event_enabled` 设为 `false`；若是**升级已有旧数据库**，数据库中保存的活动状态优先级高于环境变量，还必须通过 GM 或游戏管理接口把活动 **2365** 保存为 `enabled=false` 并重启游戏容器，详见[活动开关与赛马关闭方法](Docs/BUILD_AND_DEPLOY.md#当前活动开关与赛马关闭方法)。
 
-当前源码在未覆盖时默认开启史诗之路（350）、累计在线奖励（2347）、普通签到（331）、每周签到（2208）和每日签到（2370）；史诗之路累计通关奖励（216）在 official-24.9 下默认开启，旧数据库保存的关闭值保留；红尾乔纳森（2395）默认关闭。
+当前源码在未覆盖时默认开启史诗之路（350）、累计在线奖励（2347）、普通签到（331）、每周签到（2208）、每日签到（2370）、战令（2520）与大富翁骰子（145）；史诗之路累计通关奖励（216）在 `official-24.9` 下默认开启（已支持跨 28 天周期持续累计与旧期进度合并迁移），旧数据库保存的关闭值保留；红尾乔纳森（2395）在裸源码中默认关闭，但在应用推荐预设（`DNFBRIDGE_TOWN_NPC_EVENT_CATALOG=on`）的 Docker 新实例中默认开启。完整活动清单见[活动开关表](Docs/BUILD_AND_DEPLOY.md#当前活动开关与赛马关闭方法)。
 
 ## 下载配套 PVF 与客户端 EXE
 
-当前推荐 [2026-11-23 累计配套包](https://github.com/Cec1c/ServerS5A3/releases/tag/client-v217-public-native-cumulative-20261123)，包含 EXE、PVF、三个 DLL 与界面 NPK。按[累计搭建说明](Docs/PUBLIC_FEATURE_DEPLOYMENT_20261123.md)核验清单、安装资源并检查新旧实例配置。
+当前开箱即用的完整配套包为 [2026-11-23 累计配套包](https://github.com/Cec1c/ServerS5A3/releases/tag/client-v217-public-native-cumulative-20261123)（V217），包含 `DNF.exe`、`Script.pvf`、三个 DLL 与界面 NPK。按[累计搭建说明](Docs/PUBLIC_FEATURE_DEPLOYMENT_20261123.md)核验清单、安装资源并检查新旧实例配置。
+
+后续 [2026-11-27 选定公开批次](Docs/SELECTED_PUBLICATION_20261127.md)（武器幻化与皮肤仓库、追忆天空 14 选项与职业映射清理、组队黑屏与 D3D 恢复）目前以**服务端源码 + 资源配方 + [武器外观 5 个 NPK](https://github.com/Cec1c/ServerS5A3/releases/tag/selected-resources-20261127)** 形式公开，尚未打包成替换 V217 的新完整客户端 EXE 成品；如需开启武器幻化或客户端黑屏恢复，请先阅读 [2026-11-27 公开范围与边界](Docs/SELECTED_PUBLICATION_20261127.md) 了解前驱客户端依赖。
 
 旧 V212/V215/V216 及历次资源 Release 保留作历史和配方输入。它们不包含全部后续公开修复，不能仅凭 Releases 的 Latest 标记选作当前完整交付。[GitGud](https://gitgud.io/16ww/servers5a3/-/releases)是异步镜像，权威源码和本批下载以 GitHub 的明确版本及摘要为准。
 
@@ -143,18 +148,19 @@ sh build.sh linux amd64
 修改代码后的验证默认复用 Go 测试缓存、只跑受影响包并执行完整 Linux 服务端构建（详见 [本地按范围验证说明](Docs/LOCAL_CICD.md)）：
 
 ```sh
-# Linux 原生按范围验证
-sh scripts/ci/test_core.sh --package ./internal/modules/dnf/guild/...
-sh scripts/ci/test_core.sh --package ./internal/services/dnfbridge --run '^Test(Auction|TownPeerDelivery)'
+# 跨平台通过 Docker 只读挂载执行 Linux 按范围验证（Windows 可用 LOCAL_VERIFY.bat）
+python3 scripts/ci/local_verify.py --package ./internal/modules/dnf/guild/... --output runtime/verify-guild
+LOCAL_VERIFY.bat --package ./internal/services/dnfbridge --run "^Test(Auction|TownPeerDelivery)" --output runtime/verify-bridge
 
-# Windows 通过 Docker 只读挂载执行 Linux 按范围验证
-LOCAL_VERIFY.bat --package ./internal/modules/dnf/inventory/... --output runtime/verify-inventory
+# Linux 原生直接运行按范围 Go 测试或全量核心脚本
+(cd go-server && go test -buildvcs=false -mod=readonly ./internal/modules/dnf/guild/...)
+sh scripts/ci/test_core.sh
 
 # Docker 配置生成器与模板回归测试
 python3 -m unittest discover -s deploy/docker -p "test_*.py" -v
 ```
 
-需要无缓存全量回归时再显式传入 `--full --fresh`（或 `GO_TEST_UNCACHED=1`）。提交 PR 前请按 [变更记录规范](Docs/CHANGELOG_WORKFLOW.md) 在 `changelog.d/` 添加独立变更片段。
+需要无缓存全量回归时，Docker 入口传入 `--full --uncached`，Linux 原生脚本使用 `GO_TEST_UNCACHED=1 sh scripts/ci/test_core.sh`。提交 PR 前请按 [变更记录规范](Docs/CHANGELOG_WORKFLOW.md) 在 `changelog.d/` 添加独立变更片段。
 
 ## 文档索引
 

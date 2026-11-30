@@ -1,10 +1,11 @@
 # GM 已迁往独立仓库
 
-独立 GM 的源码、页面、鉴权、PVF 查询、福利批次和部署入口现位于：
+本仓库仅维护游戏服务端，不再内嵌 GM Web 面板。现行推荐的一体化登录器、玩家网关与独立 Web GM 位于：
 
-**https://github.com/Cec1c/DNF90GM**
+- **推荐现行工具链**：https://github.com/Cec1c/PurpleMagic （含玩家登录器、更新网关、独立 Web GM 与同代 PVF 索引部署）
+- **独立 GM 历史仓库**：https://github.com/Cec1c/DNF90GM
 
-安装与构建见新仓库 README；旧部署迁移见新仓库 `docs/MIGRATION.md`。
+安装与构建见对应仓库 README；旧部署迁移见 `DNF90GM` 的 `docs/MIGRATION.md` 或 `PurpleMagic` 的 `docs/DEPLOYMENT.zh-CN.md`。
 服务端仅保留私有 `POST /api/game/admin` v1 契约、账号/角色初始化及游戏邮件/资产事务。
 `signupbenefits` 保留原政策表、注册快照和入账回执，游戏不运行 GM 任务或福利扫描。
 

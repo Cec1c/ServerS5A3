@@ -33,7 +33,7 @@
 - Read recent `changelog.d/` entries and relevant design notes before changes; consult `changlog.md` for historical context. Follow [the change-note workflow](Docs/CHANGELOG_WORKFLOW.md).
 - 部署前先读 [外部频道表选择与验收](Docs/CHANNEL_TABLE_DEPLOYMENT.md)，按仓库120频道CSV核对公私统一的完整外部表（SHA256 `5630b099ef98e322806c35cec25be7c7aae699ebfbc8f16e60f1a70d12bfe7d7`）。新建Docker prepare默认选定该表；显式 `--channel-info` 也须匹配同一基线。已有不同运行表先备份并按文档迁移；不从PVF提取目录替代，升级PVF时保留外部表。运行 `python scripts/check_channel_table.py` 防止ETC、历史副本与CSV漂移。CSV仅供核对，运行输入必须是完整ETC，并读回实际进程路径、摘要、端口及客户端目录。
 - Keep `go-server` source-only. Runtime configuration, binaries, logs, PVF, database state, and PID files belong under `runtime`.
-- Edit `runtime/config/instance.json` or `deploy/templates/instance.example.json`; do not hand-edit generated files under `runtime/configs`.
+- For Docker deployments, edit `runtime/docker/instance.json` and regenerate via `deploy/docker/manage.sh prepare` (or `DOCKER.bat prepare`); do not hand-edit generated `compose.json` or `*.env` files. (`runtime/config/instance.json` / `deploy/templates/instance.example.json` apply only to the legacy portable Windows profile.)
 - Windows deployment entrypoints must stay BAT-only. Do not add PowerShell scripts or PowerShell calls.
 
 ## 写作与结论表达
@@ -86,7 +86,7 @@
 
 ## 独立 GM 仓库边界
 
-- GM 的页面、鉴权、物品查询、福利扫描、批量任务和部署入口迁往 https://github.com/Cec1c/DNF90GM 。不得将其实现重新放回本仓。
+- GM 的页面、鉴权、物品查询、福利扫描、批量任务和部署入口独立于本仓库维护：现行推荐一体化登录器/网关/GM 工具链为 https://github.com/Cec1c/PurpleMagic （独立历史 GM 仓库见 https://github.com/Cec1c/DNF90GM ）。不得将其实现重新放回本仓。
 - 服务端保留私有管理 API v1、邮件/资产事务与 `signupbenefits` 初始化政策。原表名、回执和注册额度快照保持兼容。
 - 现有启用 GM 的部署 profile 需先按 `Docs/GM_STANDALONE.md` 迁移；仓库清理不停止线上 GM，不删除福利数据。
 - 修改后执行 `python scripts/check_server_boundary.py`，检查已跟踪源码和游戏二进制的依赖边界。
@@ -110,15 +110,18 @@ LOCAL_VERIFY.bat --full --output runtime/verify/full-01
 
 改 Go 文件先 `gofmt`。仅文档/工具变化运行相应校验，不触发 Go 全量。Linux CI 的 `sh scripts/ci/test_core.sh` 仍执行原完整范围，默认允许测试缓存；`GO_TEST_UNCACHED=1` 可强制新执行。prepare 仍只做最新权威源码新构建，不重复贡献测试。
 
-Run deployment preflight without a database:
+Run Docker deployment generator regressions and channel-table baseline verification:
 
 ```text
-..\deploy\windows\control.bat check --skip-database
+python3 scripts/check_channel_table.py
+python3 -m unittest discover -s deploy/docker -p "test_*.py" -v
 ```
+
+*(Note: `deploy/windows/control.bat check --skip-database` applies only to legacy portable MySQL bundles containing `deploy/assets/`; it is not a general public-repo preflight.)*
 
 ## Documentation
 
-- Every contribution adds its own `changelog.d/YYYYMMDD-unique-slug.type.md` (fix/feature/change/docs, category `功能修复`). Merged fragments and historical `changlog.md` are immutable; corrections use new fragments. Private downstream content belongs only in its private `.pos5a3/changelog.d/` with category `群服内容`.
+- Every contribution adds its own `changelog.d/YYYYMMDD-unique-slug.type.md` (fix/feature/change/docs, category `功能修复`). Merged fragments and historical `changlog.md` are immutable; corrections use new fragments.
 - CI validates fragments and renders artifacts; release notes are generated for a fixed commit range, never written back on each merge. Legacy append-only conflicts may use the strict resolver described in `Docs/CHANGELOG_WORKFLOW.md`; all other conflicts require review. Do not configure a blanket union/ours merge driver.
 - Never record plaintext generated passwords in `changlog.md`, logs, screenshots, commits, or support bundles.
 - The requested runtime profile deliberately uses a plaintext `root` DSN. Keep it loopback-only and never commit generated runtime configuration.

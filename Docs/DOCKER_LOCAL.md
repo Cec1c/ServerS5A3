@@ -20,13 +20,16 @@ read-only check of the actual game process.
 ## Activity settings before startup
 
 > [!WARNING]
-> As of 2026-10-22, the horse-racing activity can cause client crashes. Keep **2365 (joust / horse-racing betting)** disabled until a fix and a separate reopening notice. The current source and Docker template still default to enabled.
+> As of 2026-10-22, the horse-racing activity can cause client crashes. Keep **2365 (joust / horse-racing betting)** disabled until a fix and a separate reopening notice. Raw Go source still defaults to enabled, while fresh Docker `prepare` with a matched client automatically applies `joust_event_enabled: false` from the recommended preset.
 
-After `prepare`, set `joust_event_enabled` to `false` in `runtime/docker/instance.json` before the first `up`. For existing databases, also save activity 2365 as disabled through the game management interface: persisted activity settings override the environment. Restart the game service, then verify `enabled=false`, `effectiveEnabled=false`, `pendingRestart=false`, and startup logs `joust_event_enabled=false` / `joust_event_catalog_includes_2365=false`.
+Verify `joust_event_enabled` is `false` in `runtime/docker/instance.json` before the first `up`. For existing databases, also save activity 2365 as disabled through the game management interface: persisted activity settings override the environment. Restart the game service, then verify `enabled=false`, `effectiveEnabled=false`, `pendingRestart=false`, and startup logs `joust_event_enabled=false` / `joust_event_catalog_includes_2365=false`.
 
-The [activity table and closing procedure](BUILD_AND_DEPLOY.md#当前活动开关与赛马关闭方法) list all eight managed activities, their source defaults, and the distinction between saved and active settings.
+The [activity table and closing procedure](BUILD_AND_DEPLOY.md#当前活动开关与赛马关闭方法) list the managed activities, their source defaults vs. recommended preset defaults, and the distinction between saved and active settings.
 
 ## Prepare and start
+
+> [!IMPORTANT]
+> `LOCAL_CLIENT.bat` and `START_LOCAL.bat` are restricted to the legacy v56 smoke-test executable (`bc613e36…`). If you are deploying the current recommended V217 cumulative bundle (`19233532…`, see [2026-11-23 deployment guide](PUBLIC_FEATURE_DEPLOYMENT_20261123.md)), use `DOCKER.bat build/prepare/up` and connect with [PurpleMagic](https://github.com/Cec1c/PurpleMagic) or a custom launcher instead of `LOCAL_CLIENT.bat` / `START_LOCAL.bat`.
 
 Fresh preparations select and persist the Buff protocol automatically: current
 V212+ clients use grouped Buff synchronization, and the known legacy v56 client
@@ -42,10 +45,11 @@ DOCKER.bat build
 DOCKER.bat prepare --pvf "D:\your-client\client\Script.pvf" --channel-info "go-server\internal\services\dnfbridge\testdata\channel_info.etc" --client-dir "D:\your-client\client" --host-ip 192.168.1.50
 ```
 
-Set `joust_event_enabled` to `false` in the generated `runtime/docker/instance.json`, then start:
+Verify `joust_event_enabled` is `false` in `runtime/docker/instance.json` (set automatically for fresh matched V212+ prepares; set manually if upgrading an older instance or running v56), then start:
 
 ```bat
 DOCKER.bat up
+REM Only for the legacy v56 client below; V217+ users connect via PurpleMagic or a custom launcher:
 LOCAL_CLIENT.bat
 ```
 
@@ -171,9 +175,12 @@ and verify its restore into a new volume before switching clients.
 This is a local/private-network profile. A remote Windows client needs a private
 network route to the advertised game/UDP address and SSH forwarding for local
 bootstrap/account endpoints, for example ports 7001 and 17002. Keep the same
-assets on the client and test host. Internet-facing account registration, TLS,
-multi-user authentication hardening, firewall policy and a public launcher are
-separate work; merely replacing the private IP with a public IP is unsupported.
+assets on the client and test host. Internet-facing account registration, TLS, multi-user authentication hardening,
+firewall policy and a public launcher are separate work. For NAT or public
+deployments, keep `--host-ip` on the host's private interface and pass
+`--public-host <public-ipv4>` so advertised game/UDP endpoints resolve externally
+while bootstrap (`7001`) and account API (`17002`) remain behind a gateway or
+SSH tunnel (see [Docker runtime reference](DOCKER_RUNTIME_REFERENCE.md#推荐配置与公网通告)).
 
 On the Windows launcher machine, keep a source checkout with Python/Tk and the
 client. Place the test host's **asset manifest only** at

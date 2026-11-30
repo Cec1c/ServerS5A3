@@ -18,6 +18,7 @@ import (
 	dnfhonor "longheng.io/server/internal/modules/dnf/honor"
 	"longheng.io/server/internal/modules/dnf/premium"
 	repo "longheng.io/server/internal/modules/dnf/repository"
+	"longheng.io/server/internal/modules/dnf/worldmap"
 )
 
 func partyMonsterExperienceFixture(t *testing.T) (*Service, *gameSession, *gameSession) {
