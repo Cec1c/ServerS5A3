@@ -494,5 +494,14 @@ func (r memoCharacterRepository) LoadCharacterMirrorStats(ctx context.Context, i
 		return record, entry.found, nil
 	}
 	r.memo.mu.Unlock()
-	return dnfrepo.LoadCharacterMirrorStats(ctx, r.inner, id, keys...)
+	if reader, ok := r.inner.(dnfrepo.CharacterMirrorStatsReader); ok {
+		return reader.LoadCharacterMirrorStats(ctx, id, keys...)
+	}
+	// When the wrapped store has no dedicated narrow reader, falling back
+	// through r.Load caches the full record we already paid for in this batch.
+	record, found, err := r.Load(ctx, id)
+	if err != nil || !found {
+		return dnfrepo.CharacterMirrorStats{}, found, err
+	}
+	return dnfrepo.SelectCharacterMirrorStats(record, keys...), true, nil
 }
