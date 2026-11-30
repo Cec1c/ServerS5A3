@@ -17,6 +17,7 @@ import (
 	"longheng.io/server/internal/modules/dnf/guild"
 	dnfhonor "longheng.io/server/internal/modules/dnf/honor"
 	"longheng.io/server/internal/modules/dnf/premium"
+	"longheng.io/server/internal/modules/dnf/progression"
 	repo "longheng.io/server/internal/modules/dnf/repository"
 	"longheng.io/server/internal/modules/dnf/worldmap"
 )
@@ -246,7 +247,11 @@ func partyExperienceKillMonsters(t testing.TB, s *Service, killer *gameSession, 
 		t.Fatalf("monsters=%d want at least %d", len(monsters), count)
 	}
 	for _, monster := range monsters[:count] {
-		request := make([]byte, dungeoncmd.DieMonsterRequestSize)
+		size := dungeoncmd.DieMonsterRequestSize
+		if s.options.currentClientVersion == "official-24.9" {
+			size = dungeoncmd.Official249DieMonsterBaseSize
+		}
+		request := make([]byte, size)
 		binary.LittleEndian.PutUint32(request, monster.ObjectKey)
 		binary.LittleEndian.PutUint16(request[4:], killer.selectedCharacterID)
 		if err := s.handleDungeonMonsterDeath(killer, request); err != nil {
@@ -364,6 +369,13 @@ func enablePartyExperienceGrowthContract(t testing.TB, s *Service) {
 
 func seedPartyExperienceBoundary(t testing.TB, s *Service, sessions ...*gameSession) {
 	t.Helper()
+	catalog, err := s.dungeonMonsterCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := catalog.source.(bridgePVFSource)
+	source[progression.ExperienceTablePath] = strings.TrimSpace(strings.Repeat("1000 ", 20) + strings.Repeat("10000 ", 70))
+	source[progression.SkillPointTablePath] = "[sp table]\n20 20\n21 10\n[/sp table]\n[tp table]\n50 1\n[/tp table]\n"
 	resources, err := s.currentDungeonExperienceCommitResources()
 	if err != nil {
 		t.Fatal(err)
@@ -551,8 +563,11 @@ func TestCurrentDungeonMonsterExperienceBonusCacheReusesEntitlements(t *testing.
 		premium.TypeBonusExp: {BonusExperiencePercent: 20},
 	}}
 	account, found, err := repositories.Account.Load(ctx, "account-1")
-	if err != nil || !found {
-		t.Fatalf("load account found=%t err=%v", found, err)
+	if err != nil {
+		t.Fatalf("load account err=%v", err)
+	}
+	if !found {
+		account = repo.AccountRecord{AccountID: "account-1"}
 	}
 	account.Metadata = map[string]string{premium.MetadataKey(premium.TypeBonusExp): "2147483647"}
 	if err := repositories.Account.Save(ctx, account); err != nil {
@@ -699,56 +714,53 @@ func benchmarkPartyMonsterExperienceEightAwards(b *testing.B, endgame bool, batc
 			transactionCallCount = func() int { return probe.callCount("100") }
 		}
 		s.repositoryProvider = func() (repo.Group, bool) { return repositories, true }
-		var cancel context.CancelFunc
-		var releaseGate chan struct{}
-		var finished chan struct{}
-		if batched {
-			var ctx context.Context
-			ctx, cancel = context.WithCancel(context.Background())
-			defer cancel()
-			if err := s.startGameSessionEvents(ctx, receiver); err != nil {
-				b.Fatal(err)
+		func() {
+			var releaseGate chan struct{}
+			if batched {
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				if err := s.startGameSessionEvents(ctx, receiver); err != nil {
+					b.Fatal(err)
+				}
+				gateStarted := make(chan struct{})
+				releaseGate = make(chan struct{})
+				if err := s.tryPostGameSessionCharacterEvent(receiver, "benchmark-party-experience-gate",
+					receiver.selectedCharacterID, receiver.characterGeneration, func() error {
+						close(gateStarted)
+						<-releaseGate
+						return nil
+					}); err != nil {
+					b.Fatal(err)
+				}
+				<-gateStarted
 			}
-			gateStarted := make(chan struct{})
-			releaseGate = make(chan struct{})
-			if err := s.tryPostGameSessionCharacterEvent(receiver, "benchmark-party-experience-gate",
-				receiver.selectedCharacterID, receiver.characterGeneration, func() error {
-					close(gateStarted)
-					<-releaseGate
-					return nil
-				}); err != nil {
-				b.Fatal(err)
+			b.StartTimer()
+			partyExperienceKillMonsters(b, s, leader, 8)
+			if batched {
+				finished := make(chan struct{})
+				if err := s.tryPostGameSessionCharacterEvent(receiver, "benchmark-party-experience-fence",
+					receiver.selectedCharacterID, receiver.characterGeneration, func() error {
+						close(finished)
+						return nil
+					}); err != nil {
+					b.Fatal(err)
+				}
+				close(releaseGate)
+				select {
+				case <-finished:
+				case <-time.After(15 * time.Second):
+					b.Fatal("party experience benchmark batch did not drain")
+				}
 			}
-			<-gateStarted
-		}
-		b.StartTimer()
-		partyExperienceKillMonsters(b, s, leader, 8)
-		if batched {
-			finished = make(chan struct{})
-			if err := s.tryPostGameSessionCharacterEvent(receiver, "benchmark-party-experience-fence",
-				receiver.selectedCharacterID, receiver.characterGeneration, func() error {
-					close(finished)
-					return nil
-				}); err != nil {
-				b.Fatal(err)
+			b.StopTimer()
+			if batched {
+				stopCtx, stopCancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer stopCancel()
+				if err := s.stopGameSessionEvents(stopCtx, receiver); err != nil {
+					b.Fatal(err)
+				}
 			}
-			close(releaseGate)
-			select {
-			case <-finished:
-			case <-time.After(15 * time.Second):
-				b.Fatal("party experience benchmark batch did not drain")
-			}
-		}
-		b.StopTimer()
-		if batched {
-			stopCtx, stopCancel := context.WithTimeout(context.Background(), 5*time.Second)
-			if err := s.stopGameSessionEvents(stopCtx, receiver); err != nil {
-				stopCancel()
-				b.Fatal(err)
-			}
-			stopCancel()
-			cancel()
-		}
+		}()
 		transactions := transactionCallCount()
 		if transactions == 0 {
 			b.Fatal("benchmark did not execute recipient progression")
