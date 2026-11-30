@@ -28,34 +28,14 @@ func mergeCharacterExtraStat(
 	return true
 }
 
-func loadCharacterSupplement(
+func loadCharacterExtraStats(
 	ctx context.Context,
 	router mysqlRouter,
+	statsTable string,
 	characterID string,
 	record *repository.CharacterRecord,
 	shadowStats ...*bool,
 ) error {
-	statsTable, err := router.readTable(mysqlCharacterStatsTable, characterID)
-	if err != nil {
-		return err
-	}
-	locationTable, err := router.readTable(mysqlCharacterLocationTable, characterID)
-	if err != nil {
-		return err
-	}
-	rosterTable, err := router.readTable(mysqlCharacterRosterTable, characterID)
-	if err != nil {
-		return err
-	}
-	equipTable, err := router.readTable(mysqlCharacterRosterEquipTable, characterID)
-	if err != nil {
-		return err
-	}
-	listTable, err := router.readTable(mysqlCharacterRosterListTable, characterID)
-	if err != nil {
-		return err
-	}
-
 	rows, err := router.db.QueryContext(
 		ctx,
 		router.selectQuery("SELECT stat_key, stat_value FROM "+statsTable+" WHERE character_id = ? ORDER BY stat_key"),
@@ -89,7 +69,38 @@ func loadCharacterSupplement(
 		rows.Close()
 		return err
 	}
-	if err := rows.Close(); err != nil {
+	return rows.Close()
+}
+
+func loadCharacterSupplement(
+	ctx context.Context,
+	router mysqlRouter,
+	characterID string,
+	record *repository.CharacterRecord,
+	shadowStats ...*bool,
+) error {
+	statsTable, err := router.readTable(mysqlCharacterStatsTable, characterID)
+	if err != nil {
+		return err
+	}
+	locationTable, err := router.readTable(mysqlCharacterLocationTable, characterID)
+	if err != nil {
+		return err
+	}
+	rosterTable, err := router.readTable(mysqlCharacterRosterTable, characterID)
+	if err != nil {
+		return err
+	}
+	equipTable, err := router.readTable(mysqlCharacterRosterEquipTable, characterID)
+	if err != nil {
+		return err
+	}
+	listTable, err := router.readTable(mysqlCharacterRosterListTable, characterID)
+	if err != nil {
+		return err
+	}
+
+	if err := loadCharacterExtraStats(ctx, router, statsTable, characterID, record, shadowStats...); err != nil {
 		return err
 	}
 

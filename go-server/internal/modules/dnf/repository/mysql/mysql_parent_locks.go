@@ -63,17 +63,3 @@ func (r *characterTradeScopedCharacterRepository) LoadCharacterExtraStats(ctx co
 	}
 	return repository.LoadCharacterExtraStats(ctx, r.ownerStore(id), id, keys...)
 }
-
-func (r *rentalScopedCharacterRepository) LoadCharacterMirrorStats(ctx context.Context, id string, keys ...string) (repository.CharacterMirrorStats, bool, error) {
-	if err := repository.TransactionKeyError(ctx, r.characterID, id); err != nil {
-		return repository.CharacterMirrorStats{}, false, err
-	}
-	return repository.LoadCharacterMirrorStats(ctx, r.base, id, keys...)
-}
-func (r *characterTradeScopedCharacterRepository) LoadCharacterMirrorStats(ctx context.Context, id string, keys ...string) (repository.CharacterMirrorStats, bool, error) {
-	id = strings.TrimSpace(id)
-	if _, ok := r.allowed[id]; !ok {
-		return repository.CharacterMirrorStats{}, false, repository.ErrCharacterTradeTransactionUnavailable
-	}
-	return repository.LoadCharacterMirrorStats(ctx, r.base, id, keys...)
-}

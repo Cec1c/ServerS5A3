@@ -99,7 +99,7 @@ func (c *phase2SettingsCacheConn) QueryContext(_ context.Context, query string, 
 				rows = append(rows, []driver.Value{repository.GuildRegistryScope, updatedAt, nil, nil})
 			}
 		}
-		return &wave2PresenceRows{cols: []string{"scope", "updated_at", "entry_key", "entry_value"}, rows: rows}, nil
+		return &pairSQLRows{columns: []string{"scope", "updated_at", "entry_key", "entry_value"}, rows: rows}, nil
 	case strings.Contains(query, "FROM `dnf_local`.`dnf_settings`"):
 		if !exists {
 			return &pairSQLRows{columns: []string{"scope", "updated_at"}}, nil
