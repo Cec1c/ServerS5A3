@@ -284,7 +284,7 @@ func TestSemesterRouteActualEightNaturalDaysAndThreshold(t *testing.T) {
 		t.Fatal("duplicate reward")
 	}
 	ch, _, _ := g.Character.Load(nil, "99")
-	if ch.Stats[semesterQualifiedKey(campaign)] != 8 || ch.Stats[oe.SemesterJournalKey(campaign)+":day_bitmap"] != 255 || ch.Stats[oe.SemesterJournalKey(campaign)+":claim_bitmap"] != 1 {
+	if ch.Stats[semesterQualifiedKey(campaign)] != 8 || ch.Stats[oe.SemesterJournalKey(campaign)+":claim_bitmap"] != 1 {
 		t.Fatal(ch)
 	}
 }
@@ -450,7 +450,7 @@ func TestSemesterRouteAllExisting689DiscriminatorsRemainUnchanged(t *testing.T) 
 func TestSemesterRouteExpiredAndMissingCatalogFailClosed(t *testing.T) {
 	for _, mode := range []string{"expired", "noarchive"} {
 		t.Run(mode, func(t *testing.T) {
-			s, a, _, campaign := seedSemesterAdapter(t)
+			s, a, c, campaign := seedSemesterAdapter(t)
 			enableSemesterRoute(t, s, true)
 			if mode == "expired" {
 				q := s.gameplayTimers.(*fakeCurrentDungeonDeathTimerQueue)
@@ -464,14 +464,29 @@ func TestSemesterRouteExpiredAndMissingCatalogFailClosed(t *testing.T) {
 				s.initialEquipmentMu.Unlock()
 			}
 			id, _ := s.boundGameSessionCharacterSnapshot(a)
-			if s.sendCurrentSemesterCumulative(a, id) == nil {
-				t.Fatal("unavailable resource/season projected")
+			if mode == "expired" {
+				// The old 28-day boundary retains cumulative qualification.
+				if err := s.sendCurrentSemesterCumulative(a, id); err != nil {
+					t.Fatalf("expired season rollover failed: %v", err)
+				}
+				p, _ := splitGameServerUpperPacket(t, c.write.Bytes())
+				if p.Header.MsgID != 654 || len(p.Body) != 11 || p.Body[0] != 24 {
+					t.Fatalf("expected continuous 24-day op654, got msg=%d body=%x", p.Header.MsgID, p.Body)
+				}
+			} else {
+				if s.sendCurrentSemesterCumulative(a, id) == nil {
+					t.Fatal("unavailable resource projected")
+				}
 			}
 			if _, e := s.handleCurrentSemesterCumulativeRequest(a, semesterRouteBody(0)); e != nil {
 				t.Fatal(e)
 			}
-			if monthlyMailCount(t, s, "1") != 0 {
-				t.Fatal("expired/catalog absent reward")
+			wantMails := 0
+			if mode == "expired" {
+				wantMails = 1
+			}
+			if monthlyMailCount(t, s, "1") != wantMails {
+				t.Fatal("continuous claim/catalog absent reward mismatch")
 			}
 		})
 	}

@@ -94,12 +94,19 @@ type EpicSnapshot struct {
 func epicStatKey(c EpicCampaign, field string) string { return c.Key() + ":" + field }
 
 func EpicCharacterStatKeys(c EpicCampaign) []string {
-	return []string{epicStatKey(c, "invitations"), epicStatKey(c, "claimed"), epicStatKey(c, "observed")}
+	keys := []string{epicStatKey(c, "invitations"), epicStatKey(c, "claimed"), epicStatKey(c, "observed")}
+	if isContinuousCampaign(c) {
+		keys = append(keys, EpicContinuityMarkerKey)
+	}
+	return keys
 }
 
 func EpicCharacterSnapshot(ch repo.CharacterRecord, c EpicCampaign, now time.Time) (EpicSnapshot, error) {
 	if c.Validate() != nil || now.IsZero() {
 		return EpicSnapshot{}, ErrOwnerUnavailable
+	}
+	if isContinuousCampaign(c) && !EpicContinuityReady(ch) {
+		return EpicSnapshot{}, fmt.Errorf("epic continuity marker missing")
 	}
 	n, m, last := ch.Stats[epicStatKey(c, "invitations")], ch.Stats[epicStatKey(c, "claimed")], ch.Stats[epicStatKey(c, "observed")]
 	if n < 0 || n > math.MaxUint32 || m < 0 || m > 7 || last < 0 || last > now.Unix() {
@@ -119,6 +126,11 @@ func EpicCharacterSnapshot(ch repo.CharacterRecord, c EpicCampaign, now time.Tim
 func AccumulateEpicInvitations(ch *repo.CharacterRecord, c EpicCampaign, now time.Time, count int64) error {
 	if ch == nil || count <= 0 {
 		return ErrOwnerUnavailable
+	}
+	if isContinuousCampaign(c) {
+		if err := EnsureEpicContinuity(ch, c, now); err != nil {
+			return err
+		}
 	}
 	state, e := EpicCharacterSnapshot(*ch, c, now)
 	if e != nil {
@@ -175,12 +187,26 @@ func ClaimEpicReward(ctx context.Context, repos repo.Group, catalog *EpicCatalog
 			return ErrOwnerUnavailable
 		}
 		ch = repo.CloneCharacter(ch)
+		continuityChanged := false
+		if isContinuousCampaign(cmd.Campaign) {
+			changed, err := ensureEpicContinuity(&ch, cmd.Campaign, cmd.Now)
+			if err != nil {
+				return err
+			}
+			continuityChanged = changed
+		}
 		state, e := EpicCharacterSnapshot(ch, cmd.Campaign, cmd.Now)
 		if e != nil {
 			return e
 		}
 		bit := uint32(1) << cmd.Index
 		if state.Claimed&bit != 0 {
+			if continuityChanged {
+				ch.UpdatedAt = cmd.Now
+				if e := repo.SaveCharacterFields(ctx, chars, ch, repo.CharacterFieldStats); e != nil {
+					return e
+				}
+			}
 			out = state
 			return nil
 		}

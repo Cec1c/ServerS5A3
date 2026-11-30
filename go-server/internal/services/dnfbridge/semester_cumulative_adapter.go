@@ -92,7 +92,11 @@ func (s *Service) claimCurrentSemesterCumulativeForIdentity(session *gameSession
 	if e != nil {
 		return oe.SemesterSnapshot{}, e
 	}
-	defer s.releaseCurrentCharacterAssets(reservation)
+	defer func() {
+		if reservation != nil {
+			s.releaseCurrentCharacterAssets(reservation)
+		}
+	}()
 	// Claim cannot create/restart a global campaign. Sampling after reservation
 	// avoids interpreting wait time as a clock rollback against a later commit.
 	campaign, found, e := oe.LoadEpicCampaign(ctx, g.Settings)
@@ -101,6 +105,21 @@ func (s *Service) claimCurrentSemesterCumulativeForIdentity(session *gameSession
 	}
 	if !found {
 		return oe.SemesterSnapshot{}, oe.ErrOwnerUnavailable
+	}
+	if campaign.Version != oe.EpicCampaignContinuousVersion {
+		s.releaseCurrentCharacterAssets(reservation)
+		reservation = nil
+		if !s.boundGameSessionCharacterCurrent(identity) {
+			return oe.SemesterSnapshot{}, oe.ErrOwnerUnavailable
+		}
+		campaign, e = s.currentEpicCampaign(session)
+		if e != nil {
+			return oe.SemesterSnapshot{}, e
+		}
+		reservation, e = s.reserveCurrentCharacterAssets(ctx, identity, rawAccount)
+		if e != nil {
+			return oe.SemesterSnapshot{}, e
+		}
 	}
 	now := s.gameplayNow()
 	validate := func() bool {
