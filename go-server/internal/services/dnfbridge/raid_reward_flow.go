@@ -49,6 +49,9 @@ type currentAntonRewardFlow struct {
 	NextAttempt        time.Time
 	OwnerNextAttempt   map[uint16]time.Time
 	TeamDisplayReady   map[uint16]bool
+	// 团队安徒恩全团同时进入普通翻牌的时刻与那一刻定格的当前普通组队快照（见 raid_reward_sync.go）。
+	PartyOpenAt       time.Time
+	PartyDisplayPeers map[uint16][]uint16
 }
 
 func (f *currentAntonRewardFlow) squadRequired() bool {
@@ -71,6 +74,12 @@ func cloneCurrentAntonRewardFlow(f *currentAntonRewardFlow) *currentAntonRewardF
 		v.PartyCardPeers = make(map[uint16][]uint16, len(f.PartyCardPeers))
 		for id, peers := range f.PartyCardPeers {
 			v.PartyCardPeers[id] = append([]uint16(nil), peers...)
+		}
+	}
+	if f.PartyDisplayPeers != nil {
+		v.PartyDisplayPeers = make(map[uint16][]uint16, len(f.PartyDisplayPeers))
+		for id, peers := range f.PartyDisplayPeers {
+			v.PartyDisplayPeers[id] = append([]uint16(nil), peers...)
 		}
 	}
 	v.Rewards.Ranks = append([]raid.AntonRankRange(nil), f.Rewards.Ranks...)
@@ -447,6 +456,14 @@ func (s *Service) advanceCurrentAntonRewardFlows(now time.Time, roll func(int64)
 			s.raidMu.Unlock()
 			continue
 		}
+		synced := currentRaidSyncedAntonFlow(f)
+		if synced && f.PartyOpenAt.IsZero() {
+			s.openCurrentAntonPartyStageLocked(s.raids[f.RaidKey], now)
+			if f.PartyOpenAt.IsZero() {
+				s.raidMu.Unlock()
+				continue
+			}
+		}
 		owners := append([]currentAntonRewardRecipient(nil), f.Recipients...)
 		movie := currentAntonMovieWindow(f)
 		s.raidMu.Unlock()
@@ -464,6 +481,64 @@ func (s *Service) advanceCurrentAntonRewardFlows(now time.Time, roll func(int64)
 		}
 		// Failures and native choice clocks belong to the recipient. A slow
 		// movie, absent connection or failed grant must not hold another page.
+		// 先完成本轮所有到点的普通牌（kind 1）与活跃度持久化，再统一推进团队牌（kind 3），
+		// 避免同步模式下最后一位普通牌提交时，排在前面的成员漏掉同一轮的团队牌落库。
+		grantPool := func(owner currentAntonRewardRecipient, kind byte) bool {
+			s.raidMu.Lock()
+			if now.Before(f.OwnerNextAttempt[owner.CharacterID]) {
+				s.raidMu.Unlock()
+				return false
+			}
+			if kind == 3 && currentRaidOwnerSquadReady(f, owner.CharacterID, now) {
+				if f.TeamDisplayReady == nil {
+					f.TeamDisplayReady = make(map[uint16]bool)
+				}
+				f.TeamDisplayReady[owner.CharacterID] = true
+			}
+			if kind == 1 && now.Before(currentRaidOwnerPartySelectAt(f, owner.CharacterID)) ||
+				kind == 3 && (!f.squadRequired() || !currentRaidTeamRewardGrantReady(f, now)) {
+				s.raidMu.Unlock()
+				return true
+			}
+			card, command, prepareErr := freezeCurrentAntonAutomaticCard(f, owner, kind, catalog, roll)
+			if prepareErr != nil {
+				deferCurrentRaidRewardOwner(f, owner.CharacterID, now)
+				s.raidMu.Unlock()
+				errors = append(errors, prepareErr)
+				return false
+			}
+			if card.Committed {
+				s.raidMu.Unlock()
+				return true
+			}
+			plan := cloneCurrentAntonRewardPlan(card.Plan)
+			s.raidMu.Unlock()
+			ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
+			granted, grantErr := grantCurrentAntonRewardPlan(ctx, repos, catalog, plan, command)
+			cancel()
+			s.raidMu.Lock()
+			if grantErr == nil {
+				markCurrentRaidCardCommitted(card, now, false)
+				card.Plan.FateGranted = granted.Plan.FateGranted
+				recordCurrentAntonRewardCardRefresh(card, granted)
+				if kind == 1 {
+					wasCommitted := !f.PartyCommittedAt.IsZero()
+					if markCurrentAntonPartyCommittedLocked(f, now) && !wasCommitted && synced {
+						s.logInfo(currentRaidSyncStageLogMessage, "kind", currentRaidSyncStageLogKind, "stage", "party_all_committed",
+							"raid_key", f.RaidKey, "instance_id", f.InstanceID, "phase", f.Phase, "after_open_ms", now.Sub(f.PartyOpenAt).Milliseconds())
+					}
+				}
+			} else {
+				deferCurrentRaidRewardOwner(f, owner.CharacterID, now)
+			}
+			s.raidMu.Unlock()
+			if grantErr != nil {
+				errors = append(errors, grantErr)
+				return false
+			}
+			s.notifyCurrentRaidRewardMailbox(owner.CharacterID, granted.MailboxChanged)
+			return true
+		}
 		for _, owner := range owners {
 			s.raidMu.Lock()
 			deferred := now.Before(f.OwnerNextAttempt[owner.CharacterID])
@@ -483,53 +558,24 @@ func (s *Service) advanceCurrentAntonRewardFlows(now time.Time, roll func(int64)
 					continue
 				}
 			}
-			for _, kind := range []byte{1, 3} {
-				s.raidMu.Lock()
-				if kind == 3 && currentRaidOwnerSquadReady(f, owner.CharacterID, now) {
-					if f.TeamDisplayReady == nil {
-						f.TeamDisplayReady = make(map[uint16]bool)
-					}
-					f.TeamDisplayReady[owner.CharacterID] = true
-				}
-				if kind == 1 && now.Before(currentRaidOwnerPartySelectAt(f, owner.CharacterID)) ||
-					kind == 3 && (!f.squadRequired() || !currentRaidTeamRewardGrantReady(f, now)) {
-					s.raidMu.Unlock()
-					continue
-				}
-				card, command, prepareErr := freezeCurrentAntonAutomaticCard(f, owner, kind, catalog, roll)
-				if prepareErr != nil {
-					deferCurrentRaidRewardOwner(f, owner.CharacterID, now)
-					s.raidMu.Unlock()
-					errors = append(errors, prepareErr)
-					break
-				}
-				if card.Committed {
-					s.raidMu.Unlock()
-					continue
-				}
-				plan := cloneCurrentAntonRewardPlan(card.Plan)
-				s.raidMu.Unlock()
-				ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
-				granted, grantErr := grantCurrentAntonRewardPlan(ctx, repos, catalog, plan, command)
-				cancel()
-				s.raidMu.Lock()
-				if grantErr == nil {
-					markCurrentRaidCardCommitted(card, now, false)
-					card.Plan.FateGranted = granted.Plan.FateGranted
-					recordCurrentAntonRewardCardRefresh(card, granted)
-				} else {
-					deferCurrentRaidRewardOwner(f, owner.CharacterID, now)
-				}
-				s.raidMu.Unlock()
-				if grantErr != nil {
-					errors = append(errors, grantErr)
-					break
-				}
-				s.notifyCurrentRaidRewardMailbox(owner.CharacterID, granted.MailboxChanged)
-			}
+			grantPool(owner, 1)
 		}
 		s.raidMu.Lock()
-		markCurrentAntonPartyCommittedLocked(f, now)
+		wasCommittedMid := !f.PartyCommittedAt.IsZero()
+		if markCurrentAntonPartyCommittedLocked(f, now) && !wasCommittedMid && synced {
+			s.logInfo(currentRaidSyncStageLogMessage, "kind", currentRaidSyncStageLogKind, "stage", "party_all_committed",
+				"raid_key", f.RaidKey, "instance_id", f.InstanceID, "phase", f.Phase, "after_open_ms", now.Sub(f.PartyOpenAt).Milliseconds())
+		}
+		s.raidMu.Unlock()
+		for _, owner := range owners {
+			grantPool(owner, 3)
+		}
+		s.raidMu.Lock()
+		wasCommitted := !f.PartyCommittedAt.IsZero()
+		if markCurrentAntonPartyCommittedLocked(f, now) && !wasCommitted && synced {
+			s.logInfo(currentRaidSyncStageLogMessage, "kind", currentRaidSyncStageLogKind, "stage", "party_all_committed",
+				"raid_key", f.RaidKey, "instance_id", f.InstanceID, "phase", f.Phase, "after_open_ms", now.Sub(f.PartyOpenAt).Milliseconds())
+		}
 		all := true
 		for _, owner := range owners {
 			p, q := f.Party[owner.CharacterID], f.Squad[owner.CharacterID]
@@ -539,14 +585,30 @@ func (s *Service) advanceCurrentAntonRewardFlows(now time.Time, roll func(int64)
 		}
 		if all && f.SquadShownAt.IsZero() {
 			f.SquadShownAt = now
+			if synced {
+				s.logInfo(currentRaidSyncStageLogMessage, "kind", currentRaidSyncStageLogKind, "stage", "team_open",
+					"raid_key", f.RaidKey, "instance_id", f.InstanceID, "phase", f.Phase, "after_clear_ms", now.Sub(f.CompletedAt).Milliseconds())
+			}
 		}
 		// Luke phase zero has no squad display. Its already-settled party
-		// rewards can enter the break immediately; other modes still retain
-		// the full squad movie window after all asset commits.
-		if all && (!f.squadRequired() || !now.Before(f.SquadShownAt.Add(movie))) {
+		// rewards can enter the break immediately; synced team Anton uses the
+		// shorter 8-second team display window; other modes retain the full
+		// squad movie window after all asset commits.
+		displayWindow := movie
+		if synced {
+			displayWindow = currentRaidTeamDisplayWindow(f)
+		}
+		if all && (!f.squadRequired() || !now.Before(f.SquadShownAt.Add(displayWindow))) {
 			f.FinishedAt = now
 			if f.Mode != 3 && !f.Single && f.Phase == 0 {
 				f.BreakUntil = now.Add(time.Duration(f.Configuration.PhaseBreakSeconds) * time.Second)
+				if synced {
+					s.logInfo(currentRaidSyncStageLogMessage, "kind", currentRaidSyncStageLogKind, "stage", "phase_break_ready",
+						"raid_key", f.RaidKey, "instance_id", f.InstanceID, "phase", f.Phase, "after_clear_ms", now.Sub(f.CompletedAt).Milliseconds())
+				}
+			} else if synced {
+				s.logInfo(currentRaidSyncStageLogMessage, "kind", currentRaidSyncStageLogKind, "stage", "final_finished",
+					"raid_key", f.RaidKey, "instance_id", f.InstanceID, "phase", f.Phase, "after_clear_ms", now.Sub(f.CompletedAt).Milliseconds())
 			}
 		}
 		if live := s.raids[f.RaidKey]; live != nil && live.Battle != nil && live.Battle.InstanceID == f.InstanceID && live.Battle.Phase == f.Phase {

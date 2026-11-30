@@ -27,6 +27,9 @@ func currentRaidOwnerPartySelectAt(f *currentAntonRewardFlow, character uint16) 
 	if shown := f.PartySelectAfter[character]; !shown.IsZero() {
 		return shown
 	}
+	if currentRaidSyncedAntonFlow(f) {
+		return currentRaidSyncPartySelectFallback(f)
+	}
 	if f.Mode == 1 && f.Phase == 0 && !f.Single {
 		// Preserve the unattended first-phase fallback, without borrowing
 		// another connection's screen delivery time.
@@ -39,6 +42,9 @@ func currentRaidOwnerSquadReady(f *currentAntonRewardFlow, character uint16, now
 	p := f.Party[character]
 	if p == nil || !p.Committed {
 		return false
+	}
+	if currentRaidSyncedAntonFlow(f) {
+		return currentRaidSyncTeamOpen(f, now)
 	}
 	if f.TeamDisplayReady[character] {
 		return true
@@ -53,6 +59,11 @@ func currentRaidOwnerSquadReady(f *currentAntonRewardFlow, character uint16, now
 // page, commit the frozen team pool for every eligible owner independently.
 // Their personal party selection and movie clocks remain untouched.
 func currentRaidTeamRewardGrantReady(f *currentAntonRewardFlow, now time.Time) bool {
+	if currentRaidSyncedAntonFlow(f) {
+		// 团队安徒恩在全团普通牌都已提交后立刻静默落库团队奖励，
+		// 3 秒停留窗口结束后全团同一时刻拿到完整的团队牌。
+		return !f.PartyCommittedAt.IsZero()
+	}
 	for _, owner := range f.Recipients {
 		if currentRaidOwnerSquadReady(f, owner.CharacterID, now) {
 			return true

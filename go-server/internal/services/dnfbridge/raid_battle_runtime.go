@@ -70,6 +70,9 @@ type runtimeRaidBattle struct {
 	RewardCards          [2]map[uint16]*currentAntonRewardCard
 	AntonFlowConfig      raid.AntonFlowConfiguration
 	RewardFlow           [2]*currentAntonRewardFlow
+	// 团队安徒恩同步跳过动画的票数与全团放行时刻（见 raid_reward_sync.go）。
+	MovieSkipVotes    [2]map[uint16]bool
+	MovieSkipReleased [2]time.Time
 
 	RewardFreezeDiagnosticAt         [2]time.Time
 	RewardFreezeDiagnosticSuppressed [2]uint32
@@ -182,6 +185,12 @@ func cloneRuntimeRaidBattle(b *runtimeRaidBattle) *runtimeRaidBattle {
 		v.RewardCardReady[phase] = make(map[uint16]bool, len(b.RewardCardReady[phase]))
 		for id, ready := range b.RewardCardReady[phase] {
 			v.RewardCardReady[phase][id] = ready
+		}
+		if b.MovieSkipVotes[phase] != nil {
+			v.MovieSkipVotes[phase] = make(map[uint16]bool, len(b.MovieSkipVotes[phase]))
+			for id, voted := range b.MovieSkipVotes[phase] {
+				v.MovieSkipVotes[phase][id] = voted
+			}
 		}
 		v.RewardCards[phase] = make(map[uint16]*currentAntonRewardCard, len(b.RewardCards[phase]))
 		for id, card := range b.RewardCards[phase] {

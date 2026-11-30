@@ -37,7 +37,7 @@ func (s *Service) sendCurrentRaidMovieSkipPrompt(session *gameSession, target cu
 	// bounded retry on later input. Only the actual completion request may
 	// release the movie stage; retries do not create reward eligibility.
 	retry := o.moviePromptSent && !now.Before(o.moviePromptAt.Add(time.Second))
-	prompt := !o.movieCompleted && (!o.moviePromptSent || retry)
+	prompt := !target.partyAlreadyOpen && !o.movieCompleted && (!o.moviePromptSent || retry)
 	if prompt {
 		packets = append(packets, currentAntonRewardPacket{opcode: 599})
 	}
@@ -63,9 +63,10 @@ func (s *Service) sendCurrentRaidMovieSkipPrompt(session *gameSession, target cu
 }
 
 type currentRaidMoviePromptTarget struct {
-	raidKey    uint32
-	instanceID string
-	phase      byte
+	raidKey          uint32
+	instanceID       string
+	phase            byte
+	partyAlreadyOpen bool
 }
 
 // latestCurrentRaidMovieLiveMode validates the captured projection against the
