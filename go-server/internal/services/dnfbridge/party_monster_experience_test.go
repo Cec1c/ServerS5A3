@@ -705,6 +705,7 @@ func benchmarkPartyMonsterExperienceEightAwards(b *testing.B, endgame bool, batc
 		if batched {
 			var ctx context.Context
 			ctx, cancel = context.WithCancel(context.Background())
+			defer cancel()
 			if err := s.startGameSessionEvents(ctx, receiver); err != nil {
 				b.Fatal(err)
 			}
