@@ -9,6 +9,10 @@ import (
 	"testing"
 )
 
+type joinedSettingsFakeDB struct{ *fakeSQLDB }
+
+func (*joinedSettingsFakeDB) SupportsSettingsJoinedRead() bool { return true }
+
 func TestWave33SettingsSingleJoin(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -22,7 +26,8 @@ func TestWave33SettingsSingleJoin(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := &fakeSQLDB{rowsets: []fakeSQLRows{{rows: tc.rows}}}
-			s := newTestMySQLGroup(t, db).Settings
+			s := newTestMySQLGroup(t, db).Settings.(*mysqlSettingsStore)
+			s.router.db = &joinedSettingsFakeDB{db}
 			got, found, err := s.Load(context.Background(), "s")
 			if err != nil || found != tc.found || len(got.Values) != tc.values || len(db.execs) != 1 {
 				t.Fatalf("got=%+v found=%v err=%v calls=%v", got, found, err, db.execs)
@@ -155,6 +160,7 @@ func BenchmarkWave33SettingsSingleJoin(b *testing.B) {
 				store := &mysqlSettingsStore{mysqlStoreBase: mysqlStoreBase{router: mysqlRouter{db: db, readDBs: []string{"dnf"}, tablePrefix: "dnf"}}}
 				if joined {
 					db.rowsets = []fakeSQLRows{{rows: []fakeSQLRow{{values: []any{"s", nil, "k", "v"}}}}}
+					store.router.db = &joinedSettingsFakeDB{db}
 					if _, _, err := store.Load(context.Background(), "s"); err != nil {
 						b.Fatal(err)
 					}
