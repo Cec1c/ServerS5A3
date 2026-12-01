@@ -273,7 +273,17 @@ func (s *Service) handleCurrentCeraShopPurchase(session *gameSession, body []byt
 			break
 		}
 	}
+	var festivalBonus []currentCeraShopBonusItem
+	var festivalBuyCount uint32
 	result, err := s.commitCurrentCeraShopPurchase(ctx, session, catalog, request)
+	if err == nil {
+		s.mu.Lock()
+		festivalBonus = session.privateFestivalBonus
+		festivalBuyCount = session.privateFestivalBuyCount
+		session.privateFestivalBonus = nil
+		session.privateFestivalBuyCount = 0
+		s.mu.Unlock()
+	}
 	if err != nil {
 		s.logGameEvent(session, "game-cera-shop-purchase-rejected",
 			"body_len", len(body), "item_count", len(request.Items),
@@ -302,10 +312,15 @@ func (s *Service) handleCurrentCeraShopPurchase(session *gameSession, body []byt
 			// 顺延档位按新商品计价；ACK仍对应客户端这次请求的商品，结束原购买状态。
 			commodityID = request.Items[index].CommodityID
 		}
+		bonuses := catalog.bonusByCommodity[product.CommodityID]
+		if index == 0 && len(festivalBonus) > 0 {
+			merged := append([]currentCeraShopBonusItem(nil), bonuses...)
+			bonuses = append(merged, festivalBonus...)
+		}
 		if err := s.sendGameUpperRawClass(
 			session,
 			uint16(dnfenum.CmdPacketBuyCerashopItem),
-			buildCurrentCeraShopPurchaseSuccessBodyWithCount(commodityID, product.Count, catalog.bonusByCommodity[product.CommodityID]...),
+			buildCurrentCeraShopPurchaseSuccessBodyWithCount(commodityID, product.Count, bonuses...),
 			dnfproto.DefaultChannelClassification,
 		); err != nil {
 			return err
@@ -418,6 +433,11 @@ func (s *Service) handleCurrentCeraShopPurchase(session *gameSession, body []byt
 	}
 	if err := s.sendCurrentMileageState(session); err != nil {
 		return err
+	}
+	if festivalBuyCount > 0 {
+		if err := s.sendPrivateFestivalBuyCount(session, festivalBuyCount); err != nil {
+			s.logGameEvent(session, "private-festival-buycount-send-failed", "count", festivalBuyCount, "error", err)
+		}
 	}
 	if request.FestivalRequestID != "" {
 		if _, _, err := s.settlePrivateFestival(ctx, session); err != nil {
@@ -1006,8 +1026,15 @@ func (s *Service) commitCurrentCeraShopPurchase(
 			if err := s.privateFestivalPreflight(session, account, request); err != nil {
 				return dnfcerashop.CheckoutChanges{}, err
 			}
-			if err := projectPrivateFestivalPurchase(catalog, account, characterID, request, purchases); err != nil {
+			awards, buyCount, err := projectPrivateFestivalPurchase(catalog, account, characterID, request, purchases)
+			if err != nil {
 				return dnfcerashop.CheckoutChanges{}, err
+			}
+			if len(awards) > 0 || buyCount > 0 {
+				s.mu.Lock()
+				session.privateFestivalBuyCount = buyCount
+				session.privateFestivalBonus = festivalAwardBonusItems(awards)
+				s.mu.Unlock()
 			}
 			return changes, nil
 		},

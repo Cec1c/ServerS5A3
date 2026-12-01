@@ -102,41 +102,50 @@ func (s *Service) privateFestivalPreflight(session *gameSession, a *repo.Account
 	}
 	return festival.CheckReceipt(st, q.FestivalRequestID, q.FestivalDigest)
 }
-func projectPrivateFestivalPurchase(c *pvfCeraShopCatalog, a *repo.AccountRecord, character string, q currentCeraShopPurchaseRequest, purchases []currentCeraShopResolvedPurchase) error {
+func projectPrivateFestivalPurchase(c *pvfCeraShopCatalog, a *repo.AccountRecord, character string, q currentCeraShopPurchaseRequest, purchases []currentCeraShopResolvedPurchase) (awards []festival.Award, count uint32, err error) {
 	units := festivalCartUnits(c, q)
 	if len(units) == 0 {
-		return nil
+		return nil, 0, nil
 	}
 	if q.FestivalRequestID == "" || len(purchases) != len(q.Items) {
-		return festival.ErrInvalid
+		return nil, 0, festival.ErrInvalid
 	}
 	// Resolved checkout products must agree with the whitelist and paid units.
 	for _, p := range purchases {
 		if c.festivals.Commodities[c.couponBaseCommodity(p.Product.CommodityID)] != 0 && (p.Product.Count != 1 || p.Product.CeraPrice == 0) {
-			return festival.ErrInvalid
+			return nil, 0, festival.ErrInvalid
 		}
 	}
 	st, e := festival.Load(a.Metadata[festival.MetadataKey])
 	if e != nil {
-		return e
+		return nil, 0, e
 	}
+	before := len(st.Pending)
 	if e = festival.Apply(c.festivals, &st, units, character, q.FestivalRequestID, q.FestivalDigest); e != nil {
-		return e
+		return nil, 0, e
+	}
+	awards = append([]festival.Award(nil), st.Pending[before:]...)
+	// 计数按本次购买的期号取（多期混买时不会串到别的期）。
+	for pid := range units {
+		if n := st.Counts[pid]; n > count {
+			count = n
+		}
 	}
 	raw, e := festival.Save(st)
 	if e != nil {
-		return e
+		return nil, 0, e
 	}
 	if a.Metadata == nil {
 		a.Metadata = map[string]string{}
 	}
 	a.Metadata[festival.MetadataKey] = raw
-	return nil
+	return awards, count, nil
 }
 
 // A failure here does not roll back an already-paid order: its durable outbox
 // remains pending. The next authenticated status request retries it. Each mail
 // and removal of its pending award commit together; no independent receipt write.
+
 func (s *Service) settlePrivateFestival(ctx context.Context, session *gameSession) (festival.State, *festival.Catalog, error) {
 	if session == nil || session.loginRevoked.Load() || session.selectedCharacterID == 0 {
 		return festival.State{}, nil, festival.ErrInvalid

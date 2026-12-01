@@ -1184,6 +1184,13 @@ func (s *Service) buildCurrentCompleteActivityInfoForDay(session *gameSession, c
 	// catalog. Compose the optional gift pages here, before either caller can
 	// publish and mark the descriptor initialized.
 	eventInfoBody, err = s.withPrivateFestivalCalendar(eventInfoBody)
+	if err == nil && s != nil && session != nil {
+		if count := s.privateFestivalAccountBuyCount(session); count > 0 {
+			if sendErr := s.sendPrivateFestivalBuyCount(session, count); sendErr != nil {
+				s.logGameEvent(session, "private-festival-buycount-send-failed", "count", count, "error", sendErr)
+			}
+		}
+	}
 	if err != nil {
 		return nil, fiendWarAvailable, fmt.Errorf("festival calendar: %w", err)
 	}
