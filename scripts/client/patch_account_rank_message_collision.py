@@ -6,9 +6,13 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 
-import patch_receivers_v128 as pe
+if __package__:
+    from . import patch_receivers_v128 as pe
+else:
+    import patch_receivers_v128 as pe
 
 
 INPUT_SHA256 = '9c32750d08d84ab0f079b3e7bf10c32e25b691c042bef9658c495d7b59d5a567'
@@ -46,6 +50,25 @@ def build(data):
                        'size': len(candidate), 'changes': changes}
 
 
+def write_candidate(target, candidate):
+    # Open exclusively before entering cleanup: an existing path belongs to its owner.
+    stream = target.open('xb')
+    created = None
+    try:
+        with stream:
+            created = os.fstat(stream.fileno())
+            stream.write(candidate)
+        if pe.sha(target.read_bytes()) != OUTPUT_SHA256:
+            raise ValueError('候选读回 SHA256 不匹配')
+    except (OSError, ValueError):
+        try:
+            if created is not None and os.path.samestat(created, target.lstat()):
+                target.unlink()
+        except FileNotFoundError:
+            pass
+        raise
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--input', required=True, type=Path, help='待核对的 DNF.exe')
@@ -53,17 +76,14 @@ def main():
     args = parser.parse_args()
     try:
         source = args.input.resolve(strict=True)
-        target = args.output.resolve() if args.output else None
-        if target is not None and (target == source or target.exists()):
+        target = args.output
+        if target is not None and os.path.lexists(target):
             raise ValueError('输出必须是独立的新文件')
         candidate, receipt = build(source.read_bytes())
         if target is not None:
             if pe.sha(source.read_bytes()) != INPUT_SHA256:
                 raise ValueError('候选生成期间输入文件发生变化')
-            with target.open('xb') as stream:
-                stream.write(candidate)
-            if pe.sha(target.read_bytes()) != OUTPUT_SHA256:
-                raise ValueError('候选读回 SHA256 不匹配')
+            write_candidate(target, candidate)
         receipt['wroteCandidate'] = target is not None
         print(json.dumps(receipt, indent=2))
     except (OSError, ValueError) as exc:
