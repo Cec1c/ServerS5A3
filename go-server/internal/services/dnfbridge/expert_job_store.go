@@ -106,6 +106,7 @@ const (
 )
 
 type currentExpertJobStore struct {
+	InstanceID       uint64
 	OwnerCharacterID uint16
 	OwnerSession     *gameSession
 	Kind             byte
@@ -380,6 +381,8 @@ func (s *Service) createCurrentExpertJobStore(session *gameSession, request curr
 		s.logCurrentExpertJobStoreCreateBlocked(session, request, "store_already_placed_for_character")
 		return nil, dnfexpertjob.ErrMachineInvalid
 	}
+	s.expertJobStoreNextID++
+	store.InstanceID = s.expertJobStoreNextID
 	s.expertJobStores[store.OwnerCharacterID] = store
 	return cloneCurrentExpertJobStore(store), nil
 }
@@ -527,6 +530,27 @@ func (s *Service) broadcastCurrentExpertJobStoreCreate(store *currentExpertJobSt
 	sent := make([]uint16, 0, len(peers))
 	for _, peer := range peers {
 		if peer.Session == nil {
+			continue
+		}
+		if peer.Session.events != nil && peer.Session.events.loop != nil {
+			peer := peer
+			peerBody := append([]byte(nil), body...)
+			ownerID := store.OwnerCharacterID
+			s.queueTownPeerDeliveryPolicy(peer, "expert_job_store_create", func() bool {
+				s.expertJobStoreMu.Lock()
+				defer s.expertJobStoreMu.Unlock()
+				return s.isCurrentExpertJobStoreActiveLocked(ownerID, store)
+			}, func() error {
+				if err := s.sendGameUpperRawClass(peer.Session, currentExpertJobStoreCreateNotification, peerBody, 0); err != nil {
+					s.logGameEvent(peer.Session, "game-expert-job-store-broadcast-failed",
+						"source", source,
+						"store_owner_char_id", ownerID,
+						"peer_char_id", peer.CharacterID,
+						"error", err)
+				}
+				return nil
+			}, true, nil)
+			sent = append(sent, peer.CharacterID)
 			continue
 		}
 		if err := s.sendGameUpperRawClass(peer.Session, currentExpertJobStoreCreateNotification, body, 0); err != nil {
@@ -748,15 +772,45 @@ func buildCurrentExpertJobStoreUpdateNotification(store *currentExpertJobStore) 
 	return w.bytes()
 }
 
+func (s *Service) isCurrentExpertJobStoreActiveLocked(ownerID uint16, store *currentExpertJobStore) bool {
+	if s == nil || store == nil {
+		return false
+	}
+	live := s.expertJobStores[ownerID]
+	if live == nil {
+		return false
+	}
+	if store.InstanceID != 0 {
+		return live.InstanceID == store.InstanceID
+	}
+	return live == store
+}
+
 func (s *Service) broadcastCurrentExpertJobStoreUpdate(store *currentExpertJobStore) {
 	if s == nil || store == nil || s.onlinePlayers == nil {
 		return
 	}
 	body := buildCurrentExpertJobStoreUpdateNotification(store)
+	ownerID := store.OwnerCharacterID
+	ownerSession := store.OwnerSession
 	for _, player := range s.onlinePlayers.GetAreaPlayers(store.TownID, store.AreaID, store.ChannelID) {
-		if player.Session != nil {
-			_ = s.sendGameUpperRawClass(player.Session, currentExpertJobStoreUpdateNotification, body, 0)
+		if player.Session == nil {
+			continue
 		}
+		if player.Session != ownerSession && player.Session.events != nil && player.Session.events.loop != nil {
+			peer := player
+			peerBody := append([]byte(nil), body...)
+			s.queueTownPeerDeliveryPolicy(peer, "expert_job_store_update", func() bool {
+				s.expertJobStoreMu.Lock()
+				defer s.expertJobStoreMu.Unlock()
+				return s.isCurrentExpertJobStoreActiveLocked(ownerID, store)
+			}, func() error {
+				_ = s.sendGameUpperRawClass(peer.Session, currentExpertJobStoreUpdateNotification, peerBody, 0)
+				return nil
+			}, true, nil)
+			continue
+		}
+		_ = s.sendGameUpperRawClass(player.Session, currentExpertJobStoreUpdateNotification, body, 0)
 	}
 }
 

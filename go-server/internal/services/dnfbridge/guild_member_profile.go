@@ -363,7 +363,9 @@ func (s *Service) sendCurrentGuildMemberProfileWithPolicyDeliveredWithWriteCtx(
 // Keep this checked wire path separate from the party/raid memory-only
 // callback. Membership is stored in the guild repository and must be reread
 // after a wire wait. No service, guild-owner or database transaction lock is
-// held across a network write; only this actor's appearance and viewer stream.
+// held across a network write; once pre-write admission succeeds under the
+// actor appearance lock and participant reservations, only the viewer stream
+// remains locked during the TCP write.
 func (s *Service) sendCurrentGuildMemberProfileFrames(ctx context.Context, a currentGuildMemberProfileAccess, revision uint64, frames []currentGuildMemberProfileFrame) error {
 	_, err := s.sendCurrentGuildMemberProfileFramesDelivered(ctx, a, revision, frames)
 	return err
@@ -452,25 +454,93 @@ func (s *Service) sendCurrentGuildMemberProfileFramesDeliveredWithValidatorAndGu
 	if err := prepCtx.Err(); err != nil {
 		return false, false, err
 	}
-	release, err := s.reserveCurrentGuildParticipants(prepCtx, []boundGameSessionCharacter{a.viewer, a.actor})
-	if err != nil {
-		// A peer may reconnect between preparation and binding reservation.
-		// Drop this inspection instead of failing the viewer's command stream.
-		if errors.Is(err, errDungeonWorldMapUnavailable) {
+	actor, viewer := a.actor.session, a.viewer.session
+	if actor == nil || viewer == nil {
+		return false, false, nil
+	}
+	// Acquire viewer.wireMu first so waiting on a busy/stalled viewer stream
+	// never holds actor.crossSceneAppearanceMu or participant character
+	// reservations. Both actor locks are acquired strictly try-only under
+	// viewer.wireMu (mirroring cross_scene_profile_wire.go) to prevent any
+	// lock-order inversion with callers that hold actor locks first.
+	var release func()
+	transportDone := viewer.gameTransportContext().Done()
+	for {
+		if err := s.lockGameWire(viewer, prepCtx); err != nil {
+			return false, false, err
+		}
+		if !actor.crossSceneAppearanceMu.TryLock() {
+			viewer.wireMu.Unlock()
+			timer := time.NewTimer(time.Millisecond)
+			select {
+			case <-prepCtx.Done():
+				timer.Stop()
+				return false, false, prepCtx.Err()
+			case <-transportDone:
+				timer.Stop()
+				return false, false, viewer.gameTransportContext().Err()
+			case <-timer.C:
+				continue
+			}
+		}
+		var busy bool
+		var err error
+		release, busy, err = s.tryReserveCurrentGuildParticipants([]boundGameSessionCharacter{a.viewer, a.actor})
+		if err != nil {
+			actor.crossSceneAppearanceMu.Unlock()
+			viewer.wireMu.Unlock()
+			// A peer may reconnect between preparation and binding reservation.
+			// Drop this inspection instead of failing the viewer's command stream.
+			if errors.Is(err, errDungeonWorldMapUnavailable) {
+				return false, false, nil
+			}
+			return false, false, err
+		}
+		if !busy {
+			break
+		}
+		actor.crossSceneAppearanceMu.Unlock()
+		viewer.wireMu.Unlock()
+		timer := time.NewTimer(time.Millisecond)
+		select {
+		case <-prepCtx.Done():
+			timer.Stop()
+			return false, false, prepCtx.Err()
+		case <-transportDone:
+			timer.Stop()
+			return false, false, viewer.gameTransportContext().Err()
+		case <-timer.C:
+		}
+	}
+	actorLocksHeld := true
+	releaseActorLocks := func() {
+		if !actorLocksHeld {
+			return
+		}
+		actorLocksHeld = false
+		actor.crossSceneAppearanceMu.Unlock()
+		release()
+	}
+	defer releaseActorLocks()
+	defer viewer.wireMu.Unlock()
+	if err := prepCtx.Err(); err != nil {
+		return false, false, err
+	}
+	if revision != actor.crossSceneAppearanceRevision {
+		return false, false, nil
+	}
+	if validateCache != nil && !validateCache() {
+		return false, false, nil
+	}
+	if err := validate(prepCtx, a); err != nil {
+		if errors.Is(err, dnfguild.ErrNotMember) || errors.Is(err, dnfguild.ErrCharacterNotFound) {
 			return false, false, nil
 		}
 		return false, false, err
 	}
-	defer release()
-	actor, viewer := a.actor.session, a.viewer.session
-	if err := lockCurrentCrossSceneProfile(prepCtx, &actor.crossSceneAppearanceMu); err != nil {
-		return false, false, err
+	if validateCache != nil && !validateCache() {
+		return false, false, nil
 	}
-	defer actor.crossSceneAppearanceMu.Unlock()
-	if err := s.lockGameWire(viewer, prepCtx); err != nil {
-		return false, false, err
-	}
-	defer viewer.wireMu.Unlock()
 	if err := prepCtx.Err(); err != nil {
 		return false, false, err
 	}
@@ -479,28 +549,14 @@ func (s *Service) sendCurrentGuildMemberProfileFramesDeliveredWithValidatorAndGu
 		return false, false, err
 	}
 	defer finishWrite()
+	// Pre-write validation has succeeded and every frame in this batch is an
+	// immutable snapshot. Release the actor appearance mutex and participant
+	// character reservations before touching the viewer's TCP socket so a
+	// stalled viewer (up to 30s write deadline) cannot freeze the actor or
+	// other guildmates, while keeping viewer.wireMu held across all frames.
+	releaseActorLocks()
 	allWritten := true
-	for i, frame := range frames {
-		if revision != actor.crossSceneAppearanceRevision {
-			return false, false, nil
-		}
-		if validateCache != nil && !validateCache() {
-			return false, false, nil
-		}
-		if err := validate(prepCtx, a); err != nil {
-			if errors.Is(err, dnfguild.ErrNotMember) || errors.Is(err, dnfguild.ErrCharacterNotFound) {
-				return false, false, nil
-			}
-			return false, false, err
-		}
-		if validateCache != nil && !validateCache() {
-			return false, false, nil
-		}
-		if i == 0 {
-			if err := prepCtx.Err(); err != nil {
-				return false, false, err
-			}
-		}
+	for _, frame := range frames {
 		outcome, err := s.sendGameUpperRawClassCodecLockedWithOutcome(viewer, frame.opcode, frame.body, frame.class, true)
 		if err != nil {
 			viewer.closeGameTransport()

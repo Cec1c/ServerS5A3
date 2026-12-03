@@ -132,6 +132,7 @@ type Service struct {
 	itemTrades                  map[uint16]*onlineItemTrade
 	expertJobStoreMu            sync.Mutex
 	expertJobStoreOpMu          sync.Mutex
+	expertJobStoreNextID        uint64
 	expertJobStores             map[uint16]*currentExpertJobStore
 	expertJobVisitors           map[*gameSession]uint16
 	raidMu                      sync.Mutex

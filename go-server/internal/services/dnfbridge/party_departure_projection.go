@@ -61,8 +61,21 @@ func (s *Service) sendRuntimePartyDeparture(receiver *gameSession, previous alig
 		}
 		guard := func() bool { return current() && s.boundGameSessionCharacterCurrent(peerIdentity) }
 		owner := currentClientSelectedChannel(peer.Session)
-		if _, err := s.sendRetiredPartyPacket(peer.Session, 9, s.buildCurrentPartyDepartureBody(identity.character, owner), nil, guard, false); err != nil {
-			return err
+		body := s.buildCurrentPartyDepartureBody(identity.character, owner)
+		if peer.Session.events != nil && peer.Session.events.loop != nil {
+			peer := peer
+			s.queueTownPeerDelivery(peer, "town_party_departure_peer_op9", guard, func() error {
+				_, err := s.sendRetiredPartyPacket(peer.Session, 9, body, nil, guard, false)
+				return err
+			})
+			continue
+		}
+		if _, err := s.sendRetiredPartyPacket(peer.Session, 9, body, nil, guard, false); err != nil {
+			s.logGameEvent(peer.Session, "game-party-departure-peer-failed",
+				"actor_char_id", identity.character,
+				"peer_char_id", peer.CharacterID,
+				"error", err)
+			continue
 		}
 	}
 	return nil

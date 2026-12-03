@@ -171,11 +171,34 @@ func (s *Service) sendCurrentWeddingPeerBody(actor boundGameSessionCharacter, bo
 	if len(body) != 14 {
 		return nil
 	}
+	payload := append([]byte(nil), body...)
 	var err error
 	for _, peer := range peers {
-		if s.boundGameSessionCharacterCurrent(peer) && s.boundGameSessionCharacterCurrent(actor) {
-			err = errors.Join(err, s.sendGameUpperRawClass(peer.session, 1013, body, 0))
+		if !s.boundGameSessionCharacterCurrent(peer) || !s.boundGameSessionCharacterCurrent(actor) {
+			continue
 		}
+		if peer.session.events != nil && peer.session.events.loop != nil {
+			peer := peer
+			if postErr := s.tryPostGameSessionCharacterEvent(peer.session, "wedding-peer-info", peer.character, peer.generation, func() error {
+				if !s.boundGameSessionCharacterCurrent(peer) || !s.boundGameSessionCharacterCurrent(actor) {
+					return nil
+				}
+				if sendErr := s.sendGameUpperRawClass(peer.session, 1013, payload, 0); sendErr != nil {
+					s.logGameEvent(peer.session, "game-wedding-peer-info-send-failed",
+						"actor_char_id", actor.character,
+						"peer_char_id", peer.character,
+						"error", sendErr)
+				}
+				return nil
+			}); postErr != nil {
+				s.logGameEvent(peer.session, "game-wedding-peer-info-deferred",
+					"actor_char_id", actor.character,
+					"peer_char_id", peer.character,
+					"error", postErr)
+			}
+			continue
+		}
+		err = errors.Join(err, s.sendGameUpperRawClass(peer.session, 1013, payload, 0))
 	}
 	return err
 }

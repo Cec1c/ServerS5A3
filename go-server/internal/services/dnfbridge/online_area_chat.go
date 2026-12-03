@@ -59,23 +59,38 @@ func (s *Service) handleCurrentAreaChat(session *gameSession, typ uint16, reques
 	}
 	// Always echo the authoritative sender name/message to its own information
 	// panel, including private rooms where the shared-area roster is empty.
-	recipients := []*gameSession{session}
-	recipients = append(recipients, s.currentAreaChatPeerSessions(session, sourceID)...)
-	for _, recipient := range recipients {
-		id := selectedCharacterID(recipient)
-		if id == 0 {
+	body := buildCurrentAreaChatNoticeBody(group, sourceID, request.Message)
+	if err := s.sendGameUpperRawClassCodec(session, currentAreaChatNotifyOpcode, body, 0, true); err != nil {
+		return err
+	}
+	peers := s.currentAreaChatPeerSessions(session, sourceID)
+	for _, recipient := range peers {
+		peerIdentity, bound := s.boundGameSessionCharacterSnapshot(recipient)
+		if !bound || peerIdentity.character == 0 {
 			continue
 		}
-		body := buildCurrentAreaChatNoticeBody(group, sourceID, request.Message)
-		if err := s.sendGameUpperRawClassCodec(recipient, currentAreaChatNotifyOpcode, body, 0, true); err != nil {
-			if recipient == session {
-				return err
+		id := peerIdentity.character
+		if recipient.events != nil && recipient.events.loop != nil {
+			peerInfo, ok := s.onlinePlayers.PlayerForCharacter(id)
+			if !ok || peerInfo.Session != recipient {
+				continue
 			}
+			peer := recipient
+			peerID := id
+			s.queueTownPeerDeliveryPolicy(peerInfo, "town_area_chat_peer", nil, func() error {
+				if err := s.sendGameUpperRawClassCodec(peer, currentAreaChatNotifyOpcode, body, 0, true); err != nil {
+					s.logWarn("dnfbridge area chat peer send failed", "source_char_id", sourceID, "target_char_id", peerID, "error", err)
+				}
+				return nil
+			}, true, nil)
+			continue
+		}
+		if err := s.sendGameUpperRawClassCodec(recipient, currentAreaChatNotifyOpcode, body, 0, true); err != nil {
 			s.logWarn("dnfbridge area chat peer send failed", "source_char_id", sourceID, "target_char_id", id, "error", err)
 		}
 	}
 	s.logGameEvent(session, "game-area-chat-forwarded", "source_char_id", sourceID,
-		"message_type", request.MessageType, "message_len", len(request.Message), "recipients", len(recipients),
+		"message_type", request.MessageType, "message_len", len(request.Message), "recipients", len(peers)+1,
 		"sender_server_group", group,
 		"body_source", "current_exe_cmd17_noti12_type_sender_server_group_two_dstr")
 	return nil

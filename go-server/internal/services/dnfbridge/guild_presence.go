@@ -12,14 +12,15 @@ import (
 )
 
 const (
-	guildPresencePersistMinIntervalEnv    = "DNFBRIDGE_GUILD_PRESENCE_PERSIST_MIN_INTERVAL_SEC"
-	maxGuildPresencePersistMinIntervalSec = 3600
+	guildPresencePersistMinIntervalEnv     = "DNFBRIDGE_GUILD_PRESENCE_PERSIST_MIN_INTERVAL_SEC"
+	defaultGuildPresencePersistMinInterval = 180 * time.Second
+	maxGuildPresencePersistMinIntervalSec  = 3600
 )
 
 func readGuildPresencePersistMinInterval() time.Duration {
 	raw := strings.TrimSpace(os.Getenv(guildPresencePersistMinIntervalEnv))
 	if raw == "" {
-		return 0
+		return defaultGuildPresencePersistMinInterval
 	}
 	lower := strings.ToLower(raw)
 	if lower == "0" || lower == "off" || lower == "false" || lower == "none" {
@@ -27,7 +28,7 @@ func readGuildPresencePersistMinInterval() time.Duration {
 	}
 	sec, err := strconv.Atoi(raw)
 	if err != nil || sec < 0 || sec > maxGuildPresencePersistMinIntervalSec {
-		return 0
+		return defaultGuildPresencePersistMinInterval
 	}
 	return time.Duration(sec) * time.Second
 }

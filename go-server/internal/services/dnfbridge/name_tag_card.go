@@ -271,6 +271,7 @@ func (s *Service) currentSendNameTagActorRefresh(ctx context.Context, session *g
 
 	peerCount := 0
 	if s.onlinePlayers != nil {
+		actorIdentity, actorBound := s.boundGameSessionCharacterSnapshot(session)
 		for _, peer := range s.onlinePlayers.PeersInSameArea(charID) {
 			if peer.Session == nil || peer.Session.conn == nil {
 				continue
@@ -291,10 +292,36 @@ func (s *Service) currentSendNameTagActorRefresh(ctx context.Context, session *g
 				hasCharacter,
 				peerOwner,
 			)
-			if peerErr == nil {
-				peerErr = s.sendGameUpperRawClass(peer.Session, uint16(dnfenum.CmdPacketSetUDPIPPort), peerBody, 0)
-			}
 			if peerErr != nil {
+				s.logWarn("dnfbridge deferred name-tag peer appearance refresh",
+					"actor_char_id", charID,
+					"peer_char_id", peer.CharacterID,
+					"error", peerErr)
+				continue
+			}
+			if peer.Session.events != nil && peer.Session.events.loop != nil {
+				peer := peer
+				queuedBody := append([]byte(nil), peerBody...)
+				var valid func() bool
+				if actorBound {
+					valid = func() bool {
+						return s.boundGameSessionCharacterCurrent(actorIdentity) &&
+							s.onlinePlayers.PeerInSameArea(charID, peer.CharacterID)
+					}
+				}
+				s.queueTownPeerDeliveryPolicy(peer, "town_name_tag_peer_mode0", valid, func() error {
+					if sendErr := s.sendGameUpperRawClass(peer.Session, uint16(dnfenum.CmdPacketSetUDPIPPort), queuedBody, 0); sendErr != nil {
+						s.logWarn("dnfbridge deferred name-tag peer appearance refresh",
+							"actor_char_id", charID,
+							"peer_char_id", peer.CharacterID,
+							"error", sendErr)
+					}
+					return nil
+				}, true, nil)
+				peerCount++
+				continue
+			}
+			if peerErr := s.sendGameUpperRawClass(peer.Session, uint16(dnfenum.CmdPacketSetUDPIPPort), peerBody, 0); peerErr != nil {
 				s.logWarn("dnfbridge deferred name-tag peer appearance refresh",
 					"actor_char_id", charID,
 					"peer_char_id", peer.CharacterID,

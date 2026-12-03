@@ -2400,7 +2400,32 @@ func (s *Service) broadcastCurrentPartyActorProjection(actor *gameSession, state
 	if s == nil || s.onlinePlayers == nil || actor == nil || actor.selectedCharacterID == 0 {
 		return nil
 	}
+	actorIdentity, actorBound := s.boundGameSessionCharacterSnapshot(actor)
+	clonedState := cloneRuntimePartyState(state)
+	var membershipCurrent func() bool
+	if actorBound {
+		membershipCurrent = s.currentPartyProjectionMembershipGuard(actorIdentity, &clonedState)
+	}
 	batch := newPartyFrameCharacterBatch(s)
+	batchPrewarmed := false
+	prewarmBatch := func() {
+		if batchPrewarmed || clonedState.PartyID <= 0 || !actorBound {
+			return
+		}
+		batchPrewarmed = true
+		ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
+		defer cancel()
+		batch.loadCharacter(ctx, actorIdentity)
+		for _, member := range runtimePartyMembers(clonedState) {
+			if member.UserID == actorIdentity.character {
+				continue
+			}
+			if memberIdentity, found := s.onlineGameSessionCharacterSnapshot(member.UserID); found {
+				batch.loadCharacter(ctx, memberIdentity)
+			}
+		}
+	}
+	peerSource := source + "_to_area_peer"
 	for _, peer := range s.onlinePlayers.PeersInSameArea(actor.selectedCharacterID) {
 		if peer.Session == nil {
 			continue
@@ -2410,22 +2435,49 @@ func (s *Service) broadcastCurrentPartyActorProjection(actor *gameSession, state
 		// town_copresence_party_state.go 的 DNFBRIDGE_TOWN_COPRESENCE_SKIP_SAME_PARTY_FRAME）。
 		// An explicit removal must not resolve the retained singleton lobby:
 		// that lookup would republish the party projection we just cleared.
-		if state.PartyID > 0 && s.shouldSkipTownCopresencePartyFrame(peer.Session, actor) {
+		if clonedState.PartyID > 0 && s.shouldSkipTownCopresencePartyFrame(peer.Session, actor) {
 			s.logPacketEvent("game-party-actor-projection-party-frame-skipped",
 				"conn_id", peer.Session.connID,
-				"source", source+"_to_area_peer",
+				"source", peerSource,
 				"receiver_char_id", peer.Session.selectedCharacterID,
 				"actor_char_id", actor.selectedCharacterID,
 				"reason", "receiver_and_actor_share_the_same_runtime_party",
 				"switch", townCopresenceSkipSamePartyFrameEnv)
 			continue
 		}
-		if _, err := s.sendCurrentPartyActorFrameProjection(peer.Session, actor, state, source+"_to_area_peer", batch); err != nil {
+		if peer.Session.events != nil && peer.Session.events.loop != nil {
+			if !actorBound {
+				continue
+			}
+			prewarmBatch()
+			peer := peer
+			peerBatch := batch.clone()
+			peerState := cloneRuntimePartyState(clonedState)
+			valid := func() bool {
+				return s.boundGameSessionCharacterCurrent(actorIdentity) && membershipCurrent()
+			}
+			s.queueTownPeerDelivery(peer, "town_party_actor_projection_peer_op9", valid, func() error {
+				if peerState.PartyID > 0 && s.shouldSkipTownCopresencePartyFrameForPeer(peer.Session, actorIdentity.character, peerState.PartyID) {
+					return nil
+				}
+				if _, err := s.sendCurrentPartyActorFrameProjection(peer.Session, actor, peerState, peerSource, peerBatch); err != nil {
+					s.logGameEvent(peer.Session, "game-party-actor-projection-peer-failed",
+						"party_id", peerState.PartyID,
+						"actor_char_id", actorIdentity.character,
+						"receiver_char_id", peer.CharacterID,
+						"source", peerSource,
+						"error", err)
+				}
+				return nil
+			})
+			continue
+		}
+		if _, err := s.sendCurrentPartyActorFrameProjection(peer.Session, actor, clonedState, peerSource, batch); err != nil {
 			s.logGameEvent(peer.Session, "game-party-actor-projection-peer-failed",
-				"party_id", state.PartyID,
+				"party_id", clonedState.PartyID,
 				"actor_char_id", actor.selectedCharacterID,
 				"receiver_char_id", peer.Session.selectedCharacterID,
-				"source", source+"_to_area_peer",
+				"source", peerSource,
 				"error", err)
 		}
 	}

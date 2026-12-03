@@ -485,6 +485,8 @@ func TestTownPartyReturnRebindHPFollowsActorProjection(t *testing.T) {
 	if ok, partyID, reason, members := service.forceManagedRuntimeParty(1001, 1002); !ok {
 		t.Fatalf("force managed return party: party=%d members=%d reason=%s", partyID, members, reason)
 	}
+	drainTownPeerTest(t, service, leader)
+	drainTownPeerTest(t, service, member)
 	service.onlinePlayers.LeaveArea(1001)
 	leaderConn.write.Reset()
 	memberConn.write.Reset()
