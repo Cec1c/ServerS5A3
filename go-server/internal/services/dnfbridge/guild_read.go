@@ -39,7 +39,18 @@ func (s *Service) archiveExpiredGuildHistory(ctx context.Context) error {
 		return nil
 	}
 	started := time.Now()
-	stats, err := guild.ArchiveExpiredHistory(ctx, archiver, s.gameplayNow())
+	var (
+		stats guild.ArchiveHistoryStats
+		err   error
+	)
+	func() {
+		endMutation := s.guildMutationGate.Begin()
+		defer endMutation()
+		stats, err = guild.ArchiveExpiredHistory(ctx, archiver, s.gameplayNow())
+		if err == nil && stats.TotalArchived() > 0 {
+			s.noteGuildStateMutated(0)
+		}
+	}()
 	if err != nil {
 		return fmt.Errorf("guild history startup archive: %w", err)
 	}

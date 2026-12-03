@@ -104,7 +104,14 @@ func (s *Service) handleCurrentCharacterRename(session *gameSession, body []byte
 		return fail(err)
 	}
 	defer s.releaseCurrentCharacterAssets(reservation)
-	err = characterdata.Rename(ctx, repos, characterdata.RenameRequest{AccountID: accountID, CharacterID: row.CharacterID, Slot: row.Slot, OldName: oldName, NewName: newName, Now: s.gameplayNow().UTC()})
+	func() {
+		endRename := s.characterRenameGate.Begin()
+		defer endRename()
+		err = characterdata.Rename(ctx, repos, characterdata.RenameRequest{AccountID: accountID, CharacterID: row.CharacterID, Slot: row.Slot, OldName: oldName, NewName: newName, Now: s.gameplayNow().UTC()})
+		if err == nil {
+			s.clientGuildRosterCache.invalidateAll()
+		}
+	}()
 	if err != nil {
 		return fail(err)
 	}

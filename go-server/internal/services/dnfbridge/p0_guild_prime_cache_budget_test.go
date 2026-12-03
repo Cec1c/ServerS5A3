@@ -92,6 +92,7 @@ func (r *p0CountingSettingsRepo) Load(ctx context.Context, scope string) (dnfrep
 func TestP0GuildMode8CacheReusesAcrossViewersInvalidatesAndEnforcesLiveValidation(t *testing.T) {
 	f, repos, viewer1Rec := setupP1WeddingGuildRosterFixture(t)
 	s := f.service
+	s.options.guildSameChannelRosterPrime = true
 	ctx := context.Background()
 
 	// Disable wedding reservation on viewer 1 so this exercises ordinary guild roster priming.
@@ -236,6 +237,7 @@ func TestP0GuildMode8CacheReusesAcrossViewersInvalidatesAndEnforcesLiveValidatio
 func TestP0GuildSameChannelPrimePaginationSkippedAndBudgetBounded(t *testing.T) {
 	f, repos, viewer := setupP1WeddingGuildRosterFixture(t)
 	s := f.service
+	s.options.guildSameChannelRosterPrime = true
 	ctx := context.Background()
 
 	viewer.Stats["wedding_v1_phase"] = 0

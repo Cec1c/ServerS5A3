@@ -581,6 +581,8 @@ type townPostTransitionState struct {
 type dungeonSessionState struct {
 	mu              sync.Mutex
 	runtime         *runtimeDungeonState
+	inDungeon       atomic.Bool
+	sceneEpoch      atomic.Uint64
 	runToken        uint64
 	partyRetirement currentDungeonPartyRetirement
 	deathTower      *deathTowerRuntime

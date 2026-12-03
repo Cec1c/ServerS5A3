@@ -145,11 +145,18 @@ func (s *Service) persistCurrentGuildPresence(observations ...currentGuildPresen
 			return nil
 		}
 		var err error
-		if presenceUOW, ok := repos.Guild.(dnfrepo.GuildPresenceUnitOfWork); ok {
-			err = presenceUOW.WithinGuildPresence(ctx, observation.owner, applyPresence)
-		} else {
-			err = repos.Guild.WithinGuild(ctx, []dnfrepo.GuildOwner{observation.owner}, applyPresence)
-		}
+		func() {
+			endMutation := s.guildMutationGate.Begin()
+			defer endMutation()
+			if presenceUOW, ok := repos.Guild.(dnfrepo.GuildPresenceUnitOfWork); ok {
+				err = presenceUOW.WithinGuildPresence(ctx, observation.owner, applyPresence)
+			} else {
+				err = repos.Guild.WithinGuild(ctx, []dnfrepo.GuildOwner{observation.owner}, applyPresence)
+			}
+			if err == nil && guildID != 0 {
+				s.noteGuildStateMutated(guildID)
+			}
+		}()
 		if err != nil {
 			s.logPacketEvent("game-guild-presence-persist-failed", "char_id", observation.owner.CharacterID, "error", err)
 		} else if guildID != 0 {

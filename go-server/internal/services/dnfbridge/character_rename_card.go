@@ -174,7 +174,15 @@ func (s *Service) handleCurrentRenameCard(session *gameSession, body []byte) err
 	if slot > math.MaxInt16 {
 		return fail(characterdata.ErrRenameUnavailable)
 	}
-	updates, err := commitCurrentRenameCard(ctx, repos, catalog, account, strconv.Itoa(int(identity.character)), int16(slot), s.gameplayNow().UTC())
+	var updates []currentItemListEntry
+	func() {
+		endRename := s.characterRenameGate.Begin()
+		defer endRename()
+		updates, err = commitCurrentRenameCard(ctx, repos, catalog, account, strconv.Itoa(int(identity.character)), int16(slot), s.gameplayNow().UTC())
+		if err == nil {
+			s.clientGuildRosterCache.invalidateAll()
+		}
+	}()
 	if err != nil {
 		return fail(err)
 	}

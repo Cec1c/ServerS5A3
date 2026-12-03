@@ -163,6 +163,11 @@ func (s *Service) commitCurrentAntonHatcheryTransferGroup(leader *gameSession, r
 		for i := len(group) - 1; i >= 0; i-- {
 			group[i].session.dungeon.mu.Unlock()
 		}
+		for _, member := range group {
+			if member != nil && member.committed {
+				synchronizeDungeonEntryTownFence(member.session)
+			}
+		}
 	}()
 	err := func() error {
 		s.raidMu.Lock()
@@ -193,7 +198,7 @@ func (s *Service) commitCurrentAntonHatcheryTransferGroup(leader *gameSession, r
 			session := member.session
 			session.dungeon.runToken = nextCurrentDungeonDeathGeneration(session.dungeon.runToken)
 			r.lifecycleToken = session.dungeon.runToken
-			session.dungeon.runtime = r
+			setSessionDungeonRuntimeLocked(session, r)
 			setCurrentAikenSupportTitleProjection(session, r)
 			member.committed = true
 		}

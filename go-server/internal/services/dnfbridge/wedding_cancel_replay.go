@@ -110,6 +110,7 @@ func (s *Service) deliverCurrentWeddingCancellationLocked(pin currentWeddingClea
 	if err != nil {
 		return err
 	}
+	s.setSessionKnownWeddingPhase(pin.transport, state.Phase)
 	var published error
 	if state.Phase == wedding.Single {
 		published = s.sendGameUpperRawClass(pin.transport.session, 1002, []byte{5}, 0)

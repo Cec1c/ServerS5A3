@@ -209,6 +209,7 @@ func TestP2GuildMode8InvalidateRetiresInflightBuildAndDropsStalePublish(t *testi
 func TestP2GuildMode8LightweightTTLAndViewerDedupeDirectoryTTL(t *testing.T) {
 	f, repos, viewer1Rec := setupP1WeddingGuildRosterFixture(t)
 	s := f.service
+	s.options.guildSameChannelRosterPrime = true
 	ctx := context.Background()
 
 	viewer1Rec.Stats["wedding_v1_phase"] = 0

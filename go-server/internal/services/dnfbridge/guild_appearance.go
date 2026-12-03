@@ -63,7 +63,15 @@ func (s *Service) handleCurrentGuildAppearance(session *gameSession, op uint16, 
 	if change.Aura {
 		change.AuraMark, change.AuraFrame = binary.LittleEndian.Uint32(body), binary.LittleEndian.Uint32(body[4:])
 	}
-	guildID, err := guild.ChangeAppearance(ctx, repos.Guild, change, appearance, s.gameplayNow())
+	var guildID uint32
+	func() {
+		endMutation := s.guildMutationGate.Begin()
+		defer endMutation()
+		guildID, err = guild.ChangeAppearance(ctx, repos.Guild, change, appearance, s.gameplayNow())
+		if err == nil {
+			s.noteGuildStateMutated(guildID)
+		}
+	}()
 	release()
 	if op == currentGuildMarkOpcode {
 		code := currentGuildTextError(err)

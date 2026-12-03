@@ -63,6 +63,7 @@ func (s *Service) sendCurrentWeddingInfoAndPartnerLocked(session *gameSession, e
 	if err != nil {
 		return err
 	}
+	s.setSessionKnownWeddingPhase(pin.transport, state.Phase)
 	var profile []byte
 	if state.Phase != wedding.Single {
 		// Use exactly the token prepared for this receiver's Info1000. Do not

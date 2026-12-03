@@ -117,14 +117,75 @@ func (s *Service) isCurrentGuildMemberListActive(session *gameSession) bool {
 	return active
 }
 
+// setSessionDungeonRuntimeLocked updates session.dungeon.runtime while the
+// caller holds session.dungeon.mu, publishing the lock-free atomic scene state
+// and advancing sceneEpoch so town-only output gates under townMu/wireMu
+// observe dungeon entry immediately without violating dungeon.mu -> townMu -> wireMu.
+func setSessionDungeonRuntimeLocked(session *gameSession, runtime *runtimeDungeonState) {
+	if session == nil {
+		return
+	}
+	session.dungeon.runtime = runtime
+	session.dungeon.inDungeon.Store(runtime != nil)
+	session.dungeon.sceneEpoch.Add(1)
+}
+
+// synchronizeDungeonEntryTownFence drains any in-flight town-only guild
+// management/buff projection or mode8 wire write started before inDungeon was
+// published, strictly after session.dungeon.mu has been released.
+func synchronizeDungeonEntryTownFence(session *gameSession) {
+	if session == nil {
+		return
+	}
+	session.townMu.Lock()
+	session.townMu.Unlock()
+	session.wireMu.Lock()
+	session.wireMu.Unlock()
+}
+
 func sessionInDungeon(session *gameSession) bool {
 	if session == nil {
 		return false
 	}
 	session.dungeon.mu.Lock()
 	inDungeon := session.dungeon.runtime != nil
+	session.dungeon.inDungeon.Store(inDungeon)
 	session.dungeon.mu.Unlock()
 	return inDungeon
+}
+
+// sessionDungeonSceneEpoch returns the monotonic dungeon runtime transition
+// counter for session without taking session.dungeon.mu.
+func sessionDungeonSceneEpoch(session *gameSession) uint64 {
+	if session == nil {
+		return 0
+	}
+	return session.dungeon.sceneEpoch.Load()
+}
+
+// sessionInDungeonNonBlocking checks whether the session is in a dungeon
+// without blocking on session.dungeon.mu, so it is safe to call while holding
+// townMu, guildBuffs.mu, or wireMu.
+//
+// When dungeon.mu is uncontended, TryLock reads the authoritative runtime
+// pointer and keeps the atomic mirror synchronized. When dungeon.mu is
+// contended (for example by an ordinary town reader such as
+// currentTownEnterSelectReady or sessionInDungeon while runtime == nil), fall
+// back to the atomic inDungeon mirror instead of falsely reporting in-dungeon:
+// real dungeon entry publishes inDungeon.Store(true) under dungeon.mu and then
+// drains townMu and wireMu via synchronizeDungeonEntryTownFence before emitting
+// dungeon-enter frames.
+func sessionInDungeonNonBlocking(session *gameSession) bool {
+	if session == nil {
+		return false
+	}
+	if session.dungeon.mu.TryLock() {
+		inDungeon := session.dungeon.runtime != nil
+		session.dungeon.inDungeon.Store(inDungeon)
+		session.dungeon.mu.Unlock()
+		return inDungeon
+	}
+	return session.dungeon.inDungeon.Load()
 }
 
 func readGuildPresenceCoalesceWindow() time.Duration {
@@ -207,6 +268,10 @@ func resetCurrentGuildPresenceRefresh(session *gameSession, closed bool) {
 	session.guild.sameChannelPrimeIncomplete = false
 	session.guild.weddingPrimeIncomplete = false
 	session.guild.sameChannelPrimeRetryAfter = nil
+	session.guild.weddingPhaseKnown = false
+	session.guild.weddingPhaseChar = 0
+	session.guild.weddingPhaseGen = 0
+	session.guild.weddingPhase = 0
 	session.guild.mu.Unlock()
 }
 

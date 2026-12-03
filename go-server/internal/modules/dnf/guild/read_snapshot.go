@@ -18,6 +18,8 @@ const guildReadSnapshotMaxBytes = 32 << 20
 type guildReadSnapshot struct {
 	registry Registry
 	owners   map[string]uint32
+	revision string
+	cached   bool
 }
 type guildReadSnapshotEntry struct {
 	revision string
@@ -74,11 +76,38 @@ func newGuildReadSnapshot(reg Registry) (*guildReadSnapshot, error) {
 func loadGuildReadSnapshot(ctx context.Context, settings r.SettingsRepository) (*guildReadSnapshot, error) {
 	reader, ok := settings.(r.GuildSnapshotRevisionReader)
 	if !ok || reader.GuildSnapshotNamespace() == nil {
-		reg, err := Load(ctx, settings)
+		if settings == nil {
+			return nil, ErrRepositoryUnavailable
+		}
+		record, found, err := settings.Load(ctx, RegistryScope)
 		if err != nil {
 			return nil, err
 		}
-		return newGuildReadSnapshot(reg)
+		raw := record.Values[registryStateKey]
+		if !found || strings.TrimSpace(raw) == "" {
+			snapshot, err := newGuildReadSnapshot(NewRegistry())
+			if err != nil {
+				return nil, err
+			}
+			snapshot.revision = "empty"
+			return snapshot, nil
+		}
+		rawBytes := []byte(raw)
+		var reg Registry
+		if err := json.Unmarshal(rawBytes, &reg); err != nil {
+			return nil, err
+		}
+		if err := validateRegistry(reg); err != nil {
+			return nil, err
+		}
+		normalizeRegistry(&reg)
+		snapshot, err := newGuildReadSnapshot(reg)
+		if err != nil {
+			return nil, err
+		}
+		digest := sha256.Sum256(rawBytes)
+		snapshot.revision = hex.EncodeToString(digest[:])
+		return snapshot, nil
 	}
 	cache := guildSnapshotCacheFor(reader.GuildSnapshotNamespace())
 	revision, found, err := reader.LoadGuildSnapshotRevision(ctx)
@@ -86,7 +115,12 @@ func loadGuildReadSnapshot(ctx context.Context, settings r.SettingsRepository) (
 		return nil, err
 	}
 	if !found {
-		return newGuildReadSnapshot(NewRegistry())
+		snapshot, err := newGuildReadSnapshot(NewRegistry())
+		if err != nil {
+			return nil, err
+		}
+		snapshot.revision = "empty"
+		return snapshot, nil
 	}
 	if snapshot := cache.lookup(revision); snapshot != nil {
 		return snapshot, nil
@@ -103,7 +137,12 @@ func loadGuildReadSnapshot(ctx context.Context, settings r.SettingsRepository) (
 			return nil, err
 		}
 		if !found {
-			return newGuildReadSnapshot(NewRegistry())
+			snapshot, err := newGuildReadSnapshot(NewRegistry())
+			if err != nil {
+				return nil, err
+			}
+			snapshot.revision = "empty"
+			return snapshot, nil
 		}
 		if snapshot := cache.lookup(revision); snapshot != nil {
 			return snapshot, nil
@@ -141,7 +180,13 @@ func loadGuildReadSnapshot(ctx context.Context, settings r.SettingsRepository) (
 		if err != nil {
 			return nil, err
 		}
+		if revision != "" {
+			snapshot.revision = revision
+		} else {
+			snapshot.revision = string(hexBuf[:])
+		}
 		if len(raw) <= guildReadSnapshotMaxBytes {
+			snapshot.cached = true
 			cache.Lock()
 			cache.entries = append([]guildReadSnapshotEntry{{revision: revision, snapshot: snapshot}}, cache.entries...)
 			if len(cache.entries) > guildReadSnapshotVersions {
@@ -260,13 +305,32 @@ func (snapshot *guildReadSnapshot) entitlement(owner r.GuildOwner) (GuildEntitle
 	return result, true
 }
 
+// GuildID returns the guild ID owned by owner without cloning the member map.
+func (membership *GuildReadMembership) GuildID(owner r.GuildOwner) (uint32, bool) {
+	if membership == nil || membership.snapshot == nil || membership.characterID != owner.CharacterID {
+		return 0, false
+	}
+	g := membership.snapshot.owned(owner)
+	if g == nil {
+		return 0, false
+	}
+	return g.ID, true
+}
+
 // GuildReadVersion identifies immutable registry contents in this process.
-// It has no mutable fields and is meaningful only within a bounded read fanout.
-type GuildReadVersion struct{ snapshot *guildReadSnapshot }
+// It has no mutable fields and is meaningful only within a bounded read fanout
+// or process-local read cache.
+type GuildReadVersion struct {
+	snapshot *guildReadSnapshot
+	revision string
+}
 
 func (m *GuildReadMembership) Version() GuildReadVersion {
-	if m == nil {
+	if m == nil || m.snapshot == nil {
 		return GuildReadVersion{}
 	}
-	return GuildReadVersion{snapshot: m.snapshot}
+	if m.snapshot.cached {
+		return GuildReadVersion{snapshot: m.snapshot}
+	}
+	return GuildReadVersion{revision: m.snapshot.revision}
 }

@@ -2,13 +2,34 @@ package dnfbridge
 
 import (
 	"context"
+	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"longheng.io/server/internal/modules/dnf/dnfenum"
 	dnfguild "longheng.io/server/internal/modules/dnf/guild"
 	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 )
+
+const guildSameChannelRosterPrimeEnv = "DNFBRIDGE_GUILD_SAME_CHANNEL_PRIME"
+
+// readGuildSameChannelRosterPrime controls optional post-roster bulk mode8
+// priming of same-channel guildmates. On official-24.9, the native guild-row
+// click hook (.gprof) materializes a category-4 auxiliary actor directly from
+// the op140 row metadata, View Info / Adventure resolve on demand, and
+// cross-area party invite primes the invitee at invite time via
+// primeCurrentCrossAreaPartyInviteActor. Bulk priming is therefore disabled by
+// default to avoid client CUser bursts and server lock storms on crowded
+// channels, and remains opt-in via DNFBRIDGE_GUILD_SAME_CHANNEL_PRIME=on.
+func readGuildSameChannelRosterPrime() bool {
+	raw := strings.ToLower(strings.TrimSpace(os.Getenv(guildSameChannelRosterPrimeEnv)))
+	return raw == "1" || raw == "on" || raw == "true" || raw == "yes"
+}
+
+func (s *Service) guildSameChannelRosterPrimeEnabled() bool {
+	return s != nil && s.options.guildSameChannelRosterPrime
+}
 
 var (
 	guildSameChannelPrimeMaxDuration        = 1500 * time.Millisecond
@@ -94,6 +115,38 @@ func guildSameChannelPerPeerContext(primeCtx context.Context, perPeerMax time.Du
 	return context.WithDeadline(primeCtx, peerDeadline)
 }
 
+func (s *Service) hasIncompleteWeddingGuildRosterPrime(bound boundGameSessionCharacter, g *dnfguild.Guild) bool {
+	if s == nil || g == nil || bound.session == nil || s.options.currentClientVersion != "official-24.9" {
+		return false
+	}
+	session := bound.session
+	session.guild.mu.Lock()
+	defer session.guild.mu.Unlock()
+	if session.guild.presenceRefreshClosed {
+		return false
+	}
+	sameScope := session.guild.sameChannelPrimeGuildID == g.ID &&
+		session.guild.sameChannelPrimeViewerChar == bound.character &&
+		session.guild.sameChannelPrimeViewerGen == bound.generation
+	return sameScope && session.guild.weddingPrimeIncomplete
+}
+
+func (s *Service) hasIncompleteSameChannelGuildRosterPrime(bound boundGameSessionCharacter, g *dnfguild.Guild) bool {
+	if s == nil || g == nil || bound.session == nil || s.options.currentClientVersion != "official-24.9" || !s.guildSameChannelRosterPrimeEnabled() {
+		return false
+	}
+	session := bound.session
+	session.guild.mu.Lock()
+	defer session.guild.mu.Unlock()
+	if session.guild.presenceRefreshClosed {
+		return false
+	}
+	sameScope := session.guild.sameChannelPrimeGuildID == g.ID &&
+		session.guild.sameChannelPrimeViewerChar == bound.character &&
+		session.guild.sameChannelPrimeViewerGen == bound.generation
+	return sameScope && session.guild.sameChannelPrimeIncomplete
+}
+
 func (s *Service) hasIncompleteGuildRosterPrime(bound boundGameSessionCharacter, g *dnfguild.Guild) bool {
 	if s == nil || g == nil || bound.session == nil || s.options.currentClientVersion != "official-24.9" {
 		return false
@@ -107,7 +160,7 @@ func (s *Service) hasIncompleteGuildRosterPrime(bound boundGameSessionCharacter,
 	sameScope := session.guild.sameChannelPrimeGuildID == g.ID &&
 		session.guild.sameChannelPrimeViewerChar == bound.character &&
 		session.guild.sameChannelPrimeViewerGen == bound.generation
-	return sameScope && (session.guild.sameChannelPrimeIncomplete || session.guild.weddingPrimeIncomplete)
+	return sameScope && (session.guild.weddingPrimeIncomplete || (s.guildSameChannelRosterPrimeEnabled() && session.guild.sameChannelPrimeIncomplete))
 }
 
 func (s *Service) setWeddingGuildRosterPrimeIncomplete(bound boundGameSessionCharacter, g *dnfguild.Guild, incomplete bool) {
@@ -213,16 +266,16 @@ func (s *Service) primeCurrentSameChannelGuildPartyPeers(
 	bound boundGameSessionCharacter,
 	g *dnfguild.Guild,
 ) {
+	if bound.session == nil || sessionInDungeon(bound.session) {
+		return
+	}
 	primeCtx, primeCancel, allowed := newGuildRosterPrimeContext(ctx, time.Now(), guildSameChannelPrimeMaxDuration, guildSameChannelPrimeMinCtxHeadway)
 	defer primeCancel()
 	if !allowed {
 		s.markSameChannelGuildPrimeIncomplete(bound, g)
 		return
 	}
-	writeCtx := ctx
-	if bound.session != nil {
-		writeCtx = bound.session.gameTransportContext()
-	}
+	writeCtx := bound.session.gameTransportContext()
 	s.primeCurrentSameChannelGuildPartyPeersWithBudget(primeCtx, writeCtx, bound, g)
 }
 
@@ -237,7 +290,7 @@ func (s *Service) primeCurrentSameChannelGuildPartyPeersWithBudget(
 		return
 	}
 	session := bound.session
-	if session == nil {
+	if session == nil || sessionInDungeon(session) {
 		return
 	}
 	if primeCtx != nil && primeCtx.Err() != nil {
@@ -297,7 +350,6 @@ func (s *Service) primeCurrentSameChannelGuildPartyPeersWithBudget(
 		firstDeferredCursor string
 		failedPeers         map[uint16]time.Time
 		clearedPeers        []uint16
-		viewerValidated     bool
 	)
 	recordFailure := func(peerCharID uint16, memberCharID string) {
 		sawDeferred = true
@@ -312,14 +364,18 @@ func (s *Service) primeCurrentSameChannelGuildPartyPeersWithBudget(
 		}
 	}
 
+	// Collect unprimed, non-backed-off same-channel online candidates purely in
+	// memory first so we can validate all of them + the viewer in ONE batched
+	// WithinGuildRead snapshot instead of 2*N per-peer DB queries under locks.
+	type indexedCandidate struct {
+		idx  int
+		cand guildRosterPrimeBatchCandidate
+	}
+	candidates := make([]indexedCandidate, 0, 16)
+	primeCheckNow := s.guildMode8Now()
 	for offset := 0; offset < len(members); offset++ {
 		idx := (startIdx + offset) % len(members)
 		member := members[idx]
-		if primeCtx != nil && primeCtx.Err() != nil {
-			incomplete = true
-			resumeCursor = member.CharacterID
-			break
-		}
 		if member.CharacterID == viewerIDStr {
 			continue
 		}
@@ -347,105 +403,148 @@ func (s *Service) primeCurrentSameChannelGuildPartyPeersWithBudget(
 			guildID:       g.ID,
 			appearanceRev: currentCrossSceneAppearanceRevision(peer.session),
 		}
-		primeCheckNow := s.guildMode8Now()
 		session.guild.mu.Lock()
 		alreadyPrimed := session.guild.weddingPrimedPeers[peerCharID].matches(expectedPrime, primeCheckNow)
 		session.guild.mu.Unlock()
 		if alreadyPrimed {
 			continue
 		}
-		if retryUntil, deferred := retrySnapshot[peerCharID]; deferred && time.Now().Before(retryUntil) {
+		if retryUntil, deferred := retrySnapshot[peerCharID]; deferred && now.Before(retryUntil) {
 			sawDeferred = true
 			if firstDeferredCursor == "" {
 				firstDeferredCursor = member.CharacterID
 			}
 			continue
 		}
-		if primeCtx != nil && primeCtx.Err() != nil {
-			incomplete = true
-			resumeCursor = member.CharacterID
-			break
-		}
-		// Validate the viewer once per roster sweep (only when there is at least
-		// one unprimed peer to send) rather than repeating 2x viewer queries per peer.
-		if !viewerValidated {
-			repos, ok := s.repositoryGroupFor(primeCtx)
-			if !ok || repos.Character == nil {
-				return
-			}
-			vc, found, verr := dnfrepo.LoadCharacterMirrorStats(primeCtx, repos.Character, viewerIDStr, "delete_flag")
-			if verr != nil {
-				if primeCtx != nil && primeCtx.Err() != nil {
-					incomplete = true
-					resumeCursor = member.CharacterID
-					break
-				}
-				return
-			}
-			if !found || vc.CharacterID != viewerIDStr || vc.AccountID != viewerAccount || vc.Stats["delete_flag"] != 0 {
-				return
-			}
-			viewerValidated = true
-		}
-		access := currentGuildMemberProfileAccess{
-			viewer:        bound,
-			actor:         peer,
-			viewerAccount: viewerAccount,
-			actorAccount:  member.AccountID,
-			viewerChannel: viewerChannel,
-			request: currentGuildMemberProfileRequest{
-				channel:   byte(peerChannel),
-				character: peerCharID,
-				directory: route,
+		candidates = append(candidates, indexedCandidate{
+			idx: idx,
+			cand: guildRosterPrimeBatchCandidate{
+				charID:      peerCharID,
+				charIDStr:   member.CharacterID,
+				accountID:   member.AccountID,
+				joinedAt:    member.JoinedAt,
+				peer:        peer,
+				peerChannel: peerChannel,
 			},
-			guildID:      g.ID,
-			viewerJoined: viewerMember.JoinedAt,
-			actorJoined:  member.JoinedAt,
+		})
+	}
+
+	if len(candidates) > 0 {
+		batchCandidates := make([]guildRosterPrimeBatchCandidate, len(candidates))
+		for i, item := range candidates {
+			batchCandidates[i] = item.cand
 		}
-		if !s.currentGuildMemberProfileIdentities(access) {
-			continue
-		}
-		peerCtx, peerCancel := guildSameChannelPerPeerContext(primeCtx, guildSameChannelPrimePerPeerMaxDuration)
-		delivered, writtenRev, transportErr, sendErr := s.sendCurrentGuildRosterPrimeMode8DeliveredWithWriteCtx(peerCtx, writeCtx, access, g)
-		peerCancel()
-		if !s.boundGameSessionCharacterCurrent(bound) {
-			return
-		}
-		if transportErr {
-			incomplete = true
-			resumeCursor = member.CharacterID
-			break
-		}
-		if sendErr != nil || !delivered {
-			recordFailure(peerCharID, member.CharacterID)
+		batch, batchErr := s.validateCurrentGuildRosterPrimeBatch(primeCtx, bound, viewerAccount, g.ID, viewerMember.JoinedAt, batchCandidates)
+		if batchErr != nil {
 			if primeCtx != nil && primeCtx.Err() != nil {
 				incomplete = true
-				nextIdx := (idx + 1) % len(members)
-				resumeCursor = members[nextIdx].CharacterID
-				break
+				resumeCursor = candidates[0].cand.charIDStr
+			} else {
+				return
 			}
-			continue
-		}
-		clearedPeers = append(clearedPeers, peerCharID)
-		recorded := weddingPrimedPeer{
-			viewerChar:    bound.character,
-			viewerGen:     bound.generation,
-			actorSession:  access.actor.session,
-			actorGen:      access.actor.generation,
-			actorChannel:  int(access.request.channel),
-			directory:     access.request.directory,
-			guildID:       access.guildID,
-			appearanceRev: writtenRev,
-			expiresAt:     guildPrimedPeerExpiry(s.guildMode8Now(), time.Time{}),
-		}
-		session.guild.mu.Lock()
-		if !session.guild.presenceRefreshClosed {
-			if session.guild.weddingPrimedPeers == nil || len(session.guild.weddingPrimedPeers) >= 1024 {
-				session.guild.weddingPrimedPeers = make(map[uint16]weddingPrimedPeer, 32)
+		} else if !batch.viewerValid {
+			return
+		} else {
+			if !batch.usedBatch {
+				// Fallback when GuildReadUnitOfWork is unavailable: validate viewer once.
+				repos, ok := s.repositoryGroupFor(primeCtx)
+				if !ok || repos.Character == nil {
+					return
+				}
+				vc, found, verr := dnfrepo.LoadCharacterMirrorStats(primeCtx, repos.Character, viewerIDStr, "delete_flag")
+				if verr != nil {
+					if primeCtx != nil && primeCtx.Err() != nil {
+						incomplete = true
+						resumeCursor = candidates[0].cand.charIDStr
+					} else {
+						return
+					}
+				} else if !found || vc.CharacterID != viewerIDStr || vc.AccountID != viewerAccount || vc.Stats["delete_flag"] != 0 {
+					return
+				}
 			}
-			session.guild.weddingPrimedPeers[peerCharID] = recorded
+			for _, item := range candidates {
+				if incomplete {
+					break
+				}
+				if sessionInDungeon(session) {
+					return
+				}
+				cand := item.cand
+				if primeCtx != nil && primeCtx.Err() != nil {
+					incomplete = true
+					resumeCursor = cand.charIDStr
+					break
+				}
+				if batch.usedBatch {
+					if _, valid := batch.validPeers[cand.charID]; !valid {
+						continue
+					}
+				}
+				access := currentGuildMemberProfileAccess{
+					viewer:        bound,
+					actor:         cand.peer,
+					viewerAccount: viewerAccount,
+					actorAccount:  cand.accountID,
+					viewerChannel: viewerChannel,
+					request: currentGuildMemberProfileRequest{
+						channel:   byte(cand.peerChannel),
+						character: cand.charID,
+						directory: route,
+					},
+					guildID:      g.ID,
+					viewerJoined: viewerMember.JoinedAt,
+					actorJoined:  cand.joinedAt,
+				}
+				if !s.currentGuildMemberProfileIdentities(access) {
+					continue
+				}
+				peerCtx, peerCancel := guildSameChannelPerPeerContext(primeCtx, guildSameChannelPrimePerPeerMaxDuration)
+				delivered, writtenRev, transportErr, sendErr := s.sendCurrentGuildRosterPrimeMode8DeliveredWithBatch(peerCtx, writeCtx, access, g, batch)
+				peerCancel()
+				if !s.boundGameSessionCharacterCurrent(bound) {
+					return
+				}
+				if transportErr {
+					incomplete = true
+					resumeCursor = cand.charIDStr
+					break
+				}
+				if sendErr != nil || !delivered {
+					if sessionInDungeon(session) {
+						return
+					}
+					recordFailure(cand.charID, cand.charIDStr)
+					if primeCtx != nil && primeCtx.Err() != nil {
+						incomplete = true
+						nextIdx := (item.idx + 1) % len(members)
+						resumeCursor = members[nextIdx].CharacterID
+						break
+					}
+					continue
+				}
+				clearedPeers = append(clearedPeers, cand.charID)
+				recorded := weddingPrimedPeer{
+					viewerChar:    bound.character,
+					viewerGen:     bound.generation,
+					actorSession:  access.actor.session,
+					actorGen:      access.actor.generation,
+					actorChannel:  int(access.request.channel),
+					directory:     access.request.directory,
+					guildID:       access.guildID,
+					appearanceRev: writtenRev,
+					expiresAt:     guildPrimedPeerExpiry(s.guildMode8Now(), time.Time{}),
+				}
+				session.guild.mu.Lock()
+				if !session.guild.presenceRefreshClosed {
+					if session.guild.weddingPrimedPeers == nil || len(session.guild.weddingPrimedPeers) >= 1024 {
+						session.guild.weddingPrimedPeers = make(map[uint16]weddingPrimedPeer, 32)
+					}
+					session.guild.weddingPrimedPeers[cand.charID] = recorded
+				}
+				session.guild.mu.Unlock()
+			}
 		}
-		session.guild.mu.Unlock()
 	}
 
 	saveNow := time.Now()
@@ -498,9 +597,10 @@ func (s *Service) primeCurrentSameChannelGuildPartyPeersWithBudget(
 // without spawning a ghost character in the invitee's local town scene.
 func (s *Service) primeCurrentCrossAreaPartyInviteActor(receiver, inviter *gameSession, inviterID uint16) {
 	if s == nil || receiver == nil || inviter == nil || inviterID == 0 ||
-		s.options.currentClientVersion != "official-24.9" {
+		s.options.currentClientVersion != "official-24.9" || sessionInDungeon(receiver) {
 		return
 	}
+	receiverSceneEpoch := sessionDungeonSceneEpoch(receiver)
 	owner := currentConnectionTownActorOwnerContext(receiver)
 	if owner == 0 {
 		return
@@ -532,9 +632,19 @@ func (s *Service) primeCurrentCrossAreaPartyInviteActor(receiver, inviter *gameS
 			"inviter_char_id", inviterID, "stage", "mode8", "error", err)
 		return
 	}
-	if err := s.sendGameUpperRawClassCodec(receiver, uint16(dnfenum.CmdPacketSetUDPIPPort), priming, 0, true); err != nil {
+	var skippedInDungeon bool
+	if err := s.withGameWire(receiver, func() error {
+		if sessionInDungeonNonBlocking(receiver) || sessionDungeonSceneEpoch(receiver) != receiverSceneEpoch {
+			skippedInDungeon = true
+			return nil
+		}
+		return s.sendGameUpperRawClassCodecLocked(receiver, uint16(dnfenum.CmdPacketSetUDPIPPort), priming, 0, true)
+	}); err != nil {
 		s.logGameEvent(receiver, "game-party-cross-area-invite-actor-prime-failed",
 			"inviter_char_id", inviterID, "stage", "send", "error", err)
+		return
+	}
+	if skippedInDungeon {
 		return
 	}
 	s.logGameEvent(receiver, "game-party-cross-area-invite-actor-primed",

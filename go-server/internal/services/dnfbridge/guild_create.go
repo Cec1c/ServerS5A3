@@ -111,6 +111,10 @@ type guildSessionState struct {
 	sameChannelPrimeIncomplete bool
 	weddingPrimeIncomplete     bool
 	sameChannelPrimeRetryAfter map[uint16]time.Time
+	weddingPhaseKnown          bool
+	weddingPhaseChar           uint16
+	weddingPhaseGen            uint64
+	weddingPhase               byte
 	cargoLoadedGuild           uint32
 	cargoLoadedGeneration      uint64
 	cargoPending               uint32
@@ -177,10 +181,18 @@ func (s *Service) handleCurrentGuildCreate(session *gameSession, body []byte) er
 		if s.options.guildSoloCreate {
 			create = dnfguild.CreateSolo
 		}
+		endMutation := s.guildMutationGate.Begin()
+		defer endMutation()
 		created, err := create(ctx, repos.Guild, req, s.gameplayNow())
 		if err != nil {
 			return dnfguild.CreateResult{}, err
 		}
+		if created.Guild != nil {
+			s.noteGuildStateMutated(created.Guild.ID)
+		} else {
+			s.noteGuildStateMutated(0)
+		}
+		endMutation()
 		session.guild.lastCreate = &req
 		session.guild.createCommitted = true
 		if invite := session.guild.createInvitation; invite != nil {

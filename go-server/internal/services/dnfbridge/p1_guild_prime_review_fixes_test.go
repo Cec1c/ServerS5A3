@@ -117,6 +117,7 @@ func addP1GuildOnlinePeer(t *testing.T, s *Service, repos dnfrepo.Group, templat
 func TestP1GuildMemberMemoRefreshDoesNotSelfWaitOnReservation(t *testing.T) {
 	f, repos, viewer := setupP1WeddingGuildRosterFixture(t)
 	s := f.service
+	s.options.guildSameChannelRosterPrime = true
 	ctx := context.Background()
 
 	viewer.Stats["wedding_v1_phase"] = 0
@@ -162,6 +163,7 @@ func TestP1GuildPrimeBudgetBoundsBlockingRepoAndHeldReservation(t *testing.T) {
 	t.Run("blocking_repo", func(t *testing.T) {
 		f, repos, viewer := setupP1WeddingGuildRosterFixture(t)
 		s := f.service
+		s.options.guildSameChannelRosterPrime = true
 		ctx := context.Background()
 
 		viewer.Stats["wedding_v1_phase"] = 0
@@ -229,6 +231,7 @@ func TestP1GuildPrimeBudgetBoundsBlockingRepoAndHeldReservation(t *testing.T) {
 	t.Run("held_reservation", func(t *testing.T) {
 		f, repos, viewer := setupP1WeddingGuildRosterFixture(t)
 		s := f.service
+		s.options.guildSameChannelRosterPrime = true
 		ctx := context.Background()
 
 		viewer.Stats["wedding_v1_phase"] = 0
@@ -287,6 +290,7 @@ func TestP1GuildPrimeTruncatedContinuationResumesOnPaginationAndDefersFailingPee
 	t.Run("truncated_full_resumes_on_next_and_enables_cross_area_invite", func(t *testing.T) {
 		f, repos, viewer := setupP1WeddingGuildRosterFixture(t)
 		s := f.service
+		s.options.guildSameChannelRosterPrime = true
 		ctx := context.Background()
 
 		viewer.Stats["wedding_v1_phase"] = 0
@@ -382,6 +386,7 @@ func TestP1GuildPrimeTruncatedContinuationResumesOnPaginationAndDefersFailingPee
 	t.Run("persistently_failing_front_peer_defers_and_primes_later_peer", func(t *testing.T) {
 		f, repos, viewer := setupP1WeddingGuildRosterFixture(t)
 		s := f.service
+		s.options.guildSameChannelRosterPrime = true
 		ctx := context.Background()
 
 		viewer.Stats["wedding_v1_phase"] = 0

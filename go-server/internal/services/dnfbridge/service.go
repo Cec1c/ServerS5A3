@@ -58,6 +58,10 @@ type Service struct {
 	accountEditAdmissions        map[*gameSession]map[string]bool
 	characterEditAdmissions      map[*gameSession]map[uint16]string
 	guildCreateMu                sync.Mutex
+	clientGuildRosterCache       clientGuildRosterCache
+	guildMutationGate            mutationStabilityGate
+	characterDeleteGate          mutationStabilityGate
+	characterRenameGate          mutationStabilityGate
 	activityRankService          *activityrank.Service
 	playerStatsQueries           gamePlayerStatsQueries
 	partyNativeAdmission         partyNativeConnectionAdmission

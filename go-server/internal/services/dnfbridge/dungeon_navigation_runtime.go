@@ -1482,7 +1482,7 @@ func (s *Service) rollbackRuntimePartyPreparedFollowers(prepared []*runtimeParty
 		member.session.dungeon.mu.Lock()
 		petClockRolledBack := false
 		if member.session.dungeon.runtime == member.runtime {
-			member.session.dungeon.runtime = nil
+			setSessionDungeonRuntimeLocked(member.session, nil)
 			setCurrentAikenSupportTitleProjection(member.session, nil)
 			s.releasePartyDungeonInstance(member.runtime, member.session.selectedCharacterID, "party_entry_rollback")
 			if dungeonRuntimeOwnsCharacter(member.runtime, member.session.selectedCharacterID) {

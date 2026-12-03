@@ -400,6 +400,11 @@ func (s *Service) sendCurrentWeddingInfoRecord(session *gameSession, c dnfrepo.C
 	if err != nil {
 		return err
 	}
+	if state, readErr := wedding.Read(c); readErr == nil {
+		if bound, ok := s.boundGameSessionCharacterSnapshot(session); ok && strconv.Itoa(int(bound.character)) == c.CharacterID {
+			s.setSessionKnownWeddingPhase(bound, state.Phase)
+		}
+	}
 	return s.sendGameUpperRawClass(session, currentWeddingInfoNotice, body, 0)
 }
 
@@ -526,6 +531,9 @@ func (s *Service) sendCurrentInitialWeddingState(session *gameSession) error {
 		return err
 	}
 	state, err = wedding.Read(c)
+	if err == nil {
+		s.setSessionKnownWeddingPhase(identity, state.Phase)
+	}
 	if err != nil || state.Phase != wedding.Married {
 		if err != nil {
 			return err
