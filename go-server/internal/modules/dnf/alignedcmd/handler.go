@@ -901,8 +901,9 @@ type Result struct {
 	AccountCargoMove       *AccountCargoMoveProjection
 	EquipmentUpgradeNotice *EquipmentUpgradeNotice
 
-	ItemUsageChanged      bool // committed with source consumption; bridge refreshes after ACK/slots
-	ExperienceBuffChanged bool // persisted potion effect; native icon follows ACK/slots
+	ItemUsageChanged      bool   // committed with source consumption; bridge refreshes after ACK/slots
+	UpgradePotionItemID   uint32 // the native use ACK may have displayed this source
+	ExperienceBuffChanged bool   // persisted potion effect; native icon follows ACK/slots
 	EquipmentMoveFact     *EquipmentMoveFact
 	Decision              Decision
 	Handled               bool

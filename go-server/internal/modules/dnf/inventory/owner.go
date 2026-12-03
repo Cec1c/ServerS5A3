@@ -2523,7 +2523,7 @@ func (o *Owner) UseStackable(ctx context.Context, cmd Command, premiumResolver a
 		// 经验 / 成功率 buff 药水要同时改"背包（扣药水）"与"角色（记 buff）"，
 		// 所以这一族走角色资产事务：药水被扣掉与 buff 被记上要么一起成立、
 		// 要么一起不成立。其它消耗品保持既有事务口径（逐字节不变）。
-		if cmd.UseItemUsage != nil || cmd.UseExperienceBuff != nil || (cmd.UseUpgradeBuff != nil && o.assets != nil) {
+		if cmd.UseItemUsage != nil || cmd.UseExperienceBuff != nil || cmd.UseUpgradeBuff != nil {
 			wrap = o.withinCharacterAssetTransaction
 		}
 		err := wrap(ctx, characterID, func(txOwner *Owner) error {
@@ -2631,7 +2631,11 @@ func (o *Owner) UseStackable(ctx context.Context, cmd Command, premiumResolver a
 			return UseStackableResult{}, fmt.Errorf("%w: character=%s", ErrWalletTxnRequired, characterID)
 		}
 		character = dnfrepo.CloneCharacter(character)
-		until, bonus, recorded := recordUpgradeRateBuff(&character, *cmd.UseUpgradeBuff, stack.ItemID, time.Now().UTC())
+		now := cmd.ItemUsageNow
+		if now.IsZero() {
+			now = time.Now()
+		}
+		until, bonus, recorded := recordUpgradeRateBuff(&character, *cmd.UseUpgradeBuff, stack.ItemID, now)
 		if recorded {
 			character.UpdatedAt = time.Now()
 			if err := dnfrepo.SaveCharacterFields(ctx, o.characters, character, dnfrepo.CharacterFieldStats); err != nil {

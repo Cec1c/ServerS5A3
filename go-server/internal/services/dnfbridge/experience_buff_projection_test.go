@@ -99,7 +99,7 @@ func newExperiencePotionProjectionTestFixture(
 func (f *experiencePotionProjectionTestFixture) send(t *testing.T) {
 	t.Helper()
 	f.conn.write.Reset()
-	if err := f.service.sendCurrentExperiencePotionEffects(f.session); err != nil {
+	if err := f.service.sendCurrentPotionEffects(f.session, 0); err != nil {
 		t.Fatal(err)
 	}
 }

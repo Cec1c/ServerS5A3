@@ -1069,8 +1069,8 @@ func (s *Service) sendAlignedUpperResponses(session *gameSession, result aligned
 			return err
 		}
 	}
-	if result.ExperienceBuffChanged {
-		if err := s.sendCurrentExperiencePotionEffects(session); err != nil {
+	if result.ExperienceBuffChanged || result.UpgradePotionItemID != 0 {
+		if err := s.sendCurrentPotionEffects(session, result.UpgradePotionItemID); err != nil {
 			return err
 		}
 	}
