@@ -28,10 +28,11 @@ func Load(ctx context.Context, index *dnfpvf.Index, options Options) (*Table, er
 	}
 
 	table := &Table{
-		skills: make([]Skill, 0),
-		byKey:  make(map[Key]int),
-		byPath: make(map[jobPathKey]int),
-		byJob:  make(map[byte][]int),
+		swordGhostEnabled: index.HasCharacterBranch(0, 5),
+		skills:            make([]Skill, 0),
+		byKey:             make(map[Key]int),
+		byPath:            make(map[jobPathKey]int),
+		byJob:             make(map[byte][]int),
 	}
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {
@@ -80,7 +81,7 @@ func loadJob(ctx context.Context, table *Table, index *dnfpvf.Index, job byte, e
 		if !ok {
 			return fmt.Errorf("%w: job=%d skill=%d path=%s", ErrDocMissing, job, id, entry.Path)
 		}
-		definition, err := parseSkill(job, id, entry.Path, doc)
+		definition, err := parseSkill(job, id, entry.Path, doc, table.SwordGhostEnabled())
 		if err != nil {
 			return fmt.Errorf("job=%d skill=%d path=%s: %w", job, id, entry.Path, err)
 		}

@@ -1,5 +1,7 @@
 package dnfbridge
 
+import dnfrepo "longheng.io/server/internal/modules/dnf/repository"
+
 const currentItemListEntryWireSize = 0x77
 const currentAvatarItemListOptionalBlobCount = 2
 const currentEquipmentUpdateEntryWireSize = 0x54
@@ -8,7 +10,7 @@ const currentItemListExpireTimeOffset = 0x38
 const legacyWrongCurrentItemListExpireTimeOffset = 0x2B
 const currentEquipmentUpdateExpireTimeOffset = 0x2B
 
-const currentPetInventoryListType byte = 7
+const currentPetInventoryListType byte = dnfrepo.PetInventoryListType
 const currentGuildMedalInventoryListType byte = 38
 
 // Explicit runtime refreshes rebuild these character-owned containers. Initial

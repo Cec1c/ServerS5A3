@@ -51,8 +51,8 @@ type Skill struct {
 	// (12 slots = growType*2 + (awakening stage - 1)); 0 falls back to the
 	// first table.
 	SecondGrowtypeMaximumLevels []int `json:"second_growtype_maximum_levels,omitempty"`
-	// LevelInterval is `[level interval]`: level N additionally requires
-	// required level + (N-1)*interval.
+	// LevelInterval优先读取显式[level interval]；PVF声明剑影分支且281—317缺段时，
+	// 采用来源[required level range]的单个正值。第N级要求required+(N-1)*interval。
 	LevelInterval       int                `json:"level_interval,omitempty"`
 	FixedLevelSkill     bool               `json:"fixed_level_skill,omitempty"`
 	FixedLevelBase      int                `json:"fixed_level_base,omitempty"`
@@ -217,10 +217,16 @@ type jobPathKey struct {
 }
 
 type Table struct {
-	skills []Skill
-	byKey  map[Key]int
-	byPath map[jobPathKey]int
-	byJob  map[byte][]int
+	swordGhostEnabled bool
+	skills            []Skill
+	byKey             map[Key]int
+	byPath            map[jobPathKey]int
+	byJob             map[byte][]int
+}
+
+// SwordGhostEnabled reports branch 5 from the same PVF as the skill definitions.
+func (t *Table) SwordGhostEnabled() bool {
+	return t != nil && t.swordGhostEnabled
 }
 
 type Snapshot struct {

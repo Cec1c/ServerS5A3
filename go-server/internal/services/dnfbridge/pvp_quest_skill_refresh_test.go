@@ -19,6 +19,8 @@ func TestPVPTrainingFinishKeepsDojoPageAndAddsTPWithoutReplacingLayouts(t *testi
 			g.townPositionSnapshot = currentTownPositionSnapshot{CharacterID: 19, TownID: 10, AreaID: 4, PositionValid: true}
 			g.townSceneReadyCharacterID = 19
 			result.QuestID, result.TPDelta = 2674, 2
+			result.PostCommitCharacter.Job = "0"
+			result.PostCommitCharacter.Stats["grow_type"] = 37
 			result.PostCommitCharacter.Stats[pvp.DojoSkillModeKey] = int64(mode)
 			result.PostCommitCharacter.Stats["bonus_tp"] = 2
 			if err := r.Character.Save(ctx, result.PostCommitCharacter); err != nil {
@@ -85,6 +87,53 @@ func TestPVPTrainingFinishKeepsDojoPageAndAddsTPWithoutReplacingLayouts(t *testi
 			after, _, _ := r.Skill.Load(ctx, "19")
 			if !reflect.DeepEqual(before, after) {
 				t.Fatal("在线投影修改了刷图技能")
+			}
+		})
+	}
+}
+
+func TestPVPTrainingSwordGhostHonorOnlyTurnInDoesNotRebuildDojoSkills(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		questID int64
+		growth  int64
+		enabled bool
+		want    []uint16
+	}{
+		{"风云儿", 2676, 37, true, []uint16{37}},
+		{"风云崛起", 2672, 21, true, []uint16{37}},
+		{"其他转职", 2676, 36, true, []uint16{37, 1229, 1230, 19}},
+		{"其他任务", 3145, 37, true, []uint16{37, 1229, 1230, 19}},
+		{"无剑影PVF", 2676, 37, false, []uint16{37, 1229, 1230, 19}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, g, r, result := skillTreeQuestRefreshFixture(t)
+			g.townPositionSnapshot = currentTownPositionSnapshot{CharacterID: 19, TownID: 10, AreaID: 4, PositionValid: true}
+			g.townSceneReadyCharacterID = 19
+			result.QuestID, result.HonorExpertGain = tc.questID, 835947
+			s.questCatalog = swordGhostBridgeCatalogs(t, tc.enabled).questCatalog
+			result.PostCommitCharacter.Job = "0"
+			result.PostCommitCharacter.Stats["grow_type"] = tc.growth
+			s.initialSPTable, s.initialTPTable = map[int]int{20: 200}, map[int]int{20: 10}
+			if err := r.Character.Save(context.Background(), result.PostCommitCharacter); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.sendCurrentFinishQuestPostCommitSnapshots(g, result); err != nil {
+				t.Fatal(err)
+			}
+			packets := splitAllFinishBridgePackets(t, g.conn.(*bufferConn).write.Bytes())
+			var ids []uint16
+			var active bool
+			for _, p := range packets {
+				switch p.Header.MsgID {
+				case 37, 1229, 1230, 19:
+					ids = append(ids, p.Header.MsgID)
+				case 574:
+					active = true
+				}
+			}
+			if !reflect.DeepEqual(ids, tc.want) || !active {
+				t.Fatalf("道场角色与任务刷新不符：%v，活动任务快照 %t", ids, active)
 			}
 		})
 	}

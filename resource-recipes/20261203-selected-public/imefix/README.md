@@ -12,7 +12,8 @@
 
 - RX 代码腔：`.fix101` 节内 `0x072E8000..0x072F0000`（上限 `0x8000` 字节，由 `build_imefix_exe.py` 编译并重定位）。
 - RW 状态块：`.fxstate` 节内 `0x072FCE00..0x072FCF00`（`0x100` 字节，必要时将 `.fxstate` 的 `VirtualSize` 扩展至 `0xF00`）。
-- WndProc 入口链：`0x023E1850` 需为既有的 `jmp 0x072E5880`（`e9 2b 40 f0 04`），`imefix_carrier.cpp` 通过 `kOrigWndProcChain = 0x072E5880` 续链。
+- WndProc 入口链：从输入 EXE 的 `0x023E1850` 解码并校验现有 `E9 rel32`。公开 V217 的原目标为 `0x06E83910`，既有 `0x072E5880` 链也可沿用。构建脚本通过 `IMEFIX_ORIG_WNDPROC` 编译宏将实际目标注入 carrier，并在回执中记录 `original_wndproc` 与入口原字节；验证脚本按同一回执执行续链仿真。
+- 输入须为 x86 PE32，入口和原目标须有可执行节内的文件字节；非 E9、未映射/非执行目标以及指向本次补丁区的重复挂接均拒绝。其余挂点原字节、代码腔和状态块检查保持不变；自动解码一处跳转不代表任意 EXE 都兼容此配方。
 
 ## 构建与校验
 
@@ -24,3 +25,5 @@ python verify_imefix_exe.py --candidate out/DNF.imefix.exe --receipt out/build_r
 ```
 
 如需显式指定工具链路径，可附加 `--msvc-dir` 与 `--ucrt-include`。
+
+可加 `--orig-wndproc 0x06E83910` 断言输入链身份；该参数必须与解码结果一致，不用于覆盖原目标。已有回执若包含 `WndProc_entry` 原始 E9 字节，也可由验证脚本还原续链目标。这里只生成独立候选，保留原 EXE；双包客户端联验和正式资源发布单独进行。

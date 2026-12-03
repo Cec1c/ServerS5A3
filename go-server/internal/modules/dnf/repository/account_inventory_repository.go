@@ -10,6 +10,7 @@ import (
 
 const (
 	MainInventoryListType     byte  = 0
+	PetInventoryListType      byte  = 7
 	CrystalWarehouseFirstSlot int16 = 354
 	CrystalWarehouseLastSlot  int16 = 359
 	SoulWarehouseFirstSlot    int16 = 360

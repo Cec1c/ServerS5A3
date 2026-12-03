@@ -185,6 +185,10 @@ func (s *Service) handleCurrentGiveUpQuest(session *gameSession, body []byte) er
 	}
 	session.clearCurrentAcceptQuestReplay(newCurrentAcceptQuestReplayKey(session.selectedCharacterID, request))
 	session.suppressCurrentGiveUpQuestReplay(replayKey)
+	if catalog.SwordGhostEnabled() && dnfquest.IsSwordmanLegacyFirstAwakeningQuest(int64(result.QuestID)) {
+		// 放弃已落库，旧任务可以让出新版入口。ACK后重发任务手册可接列表。
+		return s.sendCurrentAcceptableQuestListOnlyForSession(session, "swordman_legacy_awakening_give_up")
+	}
 	return nil
 }
 

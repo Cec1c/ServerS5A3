@@ -67,7 +67,7 @@ func (s *Service) loadQuestCatalog(ctx context.Context) (*dnfquest.Catalog, erro
 		}
 		return nil, err
 	}
-	index, err := dnfpvf.Build(ctx, archive, dnfpvf.BuildOptions{Lists: []string{dnfquest.DefaultList}})
+	index, err := dnfpvf.Build(ctx, archive, dnfpvf.BuildOptions{Lists: []string{dnfquest.DefaultList, dnfpvf.CharacterList}})
 	if err == nil {
 		s.questCatalog, err = dnfquest.Load(ctx, index)
 	}

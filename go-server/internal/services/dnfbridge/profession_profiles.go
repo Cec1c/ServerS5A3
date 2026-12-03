@@ -16,6 +16,7 @@ func (s *Service) preloadProfessionProfiles(ctx context.Context) error {
 	}
 	snapshot := profiles.Snapshot()
 	s.logPacketEvent("dnf-profession-profiles-loaded",
+		"sword_ghost_enabled", profiles.SwordGhostEnabled(),
 		"jobs", snapshot.Jobs,
 		"initial_grants", snapshot.InitialGrants,
 		"class_grants", snapshot.ClassGrants,

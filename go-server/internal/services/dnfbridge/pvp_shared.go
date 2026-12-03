@@ -524,34 +524,47 @@ func (s *Service) handleSetPVPSeatState(session *gameSession, body []byte, trans
 		return nil
 	}
 	s.pvpMu.Lock()
-	defer s.pvpMu.Unlock()
+	practice, err := s.setPVPSeatStateLocked(session, body, transport)
+	s.pvpMu.Unlock()
+	if err != nil || practice == nil {
+		return err
+	}
+	return s.completeSwordGhostPVPPractice(practice)
+}
+
+func (s *Service) setPVPSeatStateLocked(session *gameSession, body []byte, transport string) (*currentPVPMember, error) {
 	room := session.pvpRoom
 	if room == nil || (!isPVPChannel(session.channel) && !room.isPractice()) {
-		return nil
+		return nil, nil
 	}
 	seat := room.seatFor(session)
 	if seat < 0 || (body[1] != 0xfe && int(body[0]) != seat) {
-		return nil
+		return nil, nil
 	}
 	if body[1] == 0xfe {
 		if room.matchingToken != 0 {
 			s.closeCurrentPVPMatchingLocked(room, nil)
-			return nil
+			return nil, nil
 		}
-		if err := s.returnCurrentPVPMemberToTown(room.members[seat]); err != nil {
-			return err
+		member := room.members[seat]
+		if err := s.returnCurrentPVPMemberToTown(member); err != nil {
+			return nil, err
 		}
 		s.removeCurrentPVPMemberLocked(session, true)
 		s.logGameEvent(session, "game-pvp-leave-room-complete", "room_id", room.id, "transport", transport)
-		return nil
+		if room.battleMode == 6 && seat == 0 && member.job == 0 && member.grow == 5 &&
+			member.position.TownID == 10 && member.position.AreaID == 4 {
+			return member, nil
+		}
+		return nil, nil
 	}
 	if room.started || room.matchingToken != 0 || room.isPractice() {
-		return nil
+		return nil, nil
 	}
 	room.seatState[seat] = room.seatStateForMode(seat, body[1])
 	s.broadcastCurrentPVPPacketLocked(room, nil, currentPVPSeatStateMsgID, buildCurrentPVPSeatStateBody(room.id, room.battleMode, byte(seat), room.seatState[seat], room.members[seat].characterID))
 	s.resetCurrentPVPReadyLocked(room, seat)
-	return nil
+	return nil, nil
 }
 
 func (s *Service) handleSetPVPTeamMode(session *gameSession, body []byte, transport string) error {

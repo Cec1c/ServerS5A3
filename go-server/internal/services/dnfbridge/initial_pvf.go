@@ -217,7 +217,11 @@ func (s *Service) loadSkillCatalog(ctx context.Context, source initialEquipmentT
 	if s.skillCatalog != nil {
 		return s.skillCatalog, nil
 	}
-	catalog, err := buildSkillCatalogFromSource(ctx, source)
+	index, err := dnfpvf.Build(ctx, source, dnfpvf.BuildOptions{Lists: []string{dnfskill.DefaultList, dnfpvf.CharacterList}})
+	if err != nil {
+		return nil, err
+	}
+	catalog, err := dnfskill.Load(ctx, index, dnfskill.Options{})
 	if err != nil {
 		return nil, err
 	}

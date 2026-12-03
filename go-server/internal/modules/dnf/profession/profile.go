@@ -17,7 +17,7 @@ import (
 	"longheng.io/server/internal/modules/dnf/skillcmd"
 )
 
-const DefaultCharacterList = "character/character.lst"
+const DefaultCharacterList = dnfpvf.CharacterList
 
 var (
 	ErrSourceRequired = errors.New("dnf profession PVF source is required")
@@ -42,13 +42,14 @@ type Grant struct {
 }
 
 type jobProfile struct {
-	initial            []Grant
-	grow               map[byte][]Grant
-	growSupported      map[byte]bool
-	awakening          map[byte]map[byte][]Grant
-	awakeningSupported map[byte]map[byte]bool
-	displayNames       map[byte]string
-	awakeningNames     map[byte]map[byte]string
+	fifthBranchDeclared bool
+	initial             []Grant
+	grow                map[byte][]Grant
+	growSupported       map[byte]bool
+	awakening           map[byte]map[byte][]Grant
+	awakeningSupported  map[byte]map[byte]bool
+	displayNames        map[byte]string
+	awakeningNames      map[byte]map[byte]string
 }
 
 type Profiles struct {
@@ -127,6 +128,12 @@ func (p *Profiles) Snapshot() Snapshot {
 		}
 	}
 	return out
+}
+
+// SwordGhostEnabled uses CHR section presence, including an empty grant list.
+func (p *Profiles) SwordGhostEnabled() bool {
+	profile, ok := p.profile(0)
+	return ok && profile.fifthBranchDeclared
 }
 
 func (p *Profiles) Initial(job byte) ([]Grant, bool) {
@@ -322,6 +329,7 @@ func parseJobProfile(text string) (jobProfile, error) {
 	if err != nil {
 		return jobProfile{}, err
 	}
+	_, profile.fifthBranchDeclared = doc.Section("growtype 6")
 	for index, name := range doc.Texts("growtype name") {
 		if index > math.MaxUint8 {
 			break

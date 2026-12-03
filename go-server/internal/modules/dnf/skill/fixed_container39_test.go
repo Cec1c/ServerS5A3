@@ -12,7 +12,7 @@ func TestFixedLevelContainerFromQA39(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	definition, err := parseSkill(0, 86, doc.Path, doc)
+	definition, err := parseSkill(0, 86, doc.Path, doc, false)
 	if err != nil {
 		t.Fatal(err)
 	}

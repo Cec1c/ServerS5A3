@@ -6,6 +6,8 @@ import json
 import pathlib
 import struct
 
+from build_imefix_exe import executable_offset, receipt_original_wndproc
+
 import pefile
 from capstone import Cs, CS_ARCH_X86, CS_MODE_32
 from unicorn import Uc, UC_ARCH_X86, UC_MODE_32, UC_HOOK_CODE
@@ -27,6 +29,7 @@ def verify_static(exe_path: pathlib.Path, receipt: dict) -> None:
     pe = pefile.PE(data=raw, fast_load=True)
     assert pe.verify_checksum(), "PE CheckSum mismatch!"
     ib = pe.OPTIONAL_HEADER.ImageBase
+    executable_offset(raw, pe, receipt_original_wndproc(receipt))
 
     md = Cs(CS_ARCH_X86, CS_MODE_32)
     checks = [
@@ -52,6 +55,7 @@ def run_unicorn_tests(exe_path: pathlib.Path, receipt: dict) -> None:
     carrier_size = int(receipt["carrier_size"])
     carrier_off = pe.get_offset_from_rva(cave_va - ib)
     carrier_bytes = raw[carrier_off : carrier_off + carrier_size]
+    original_wndproc = receipt_original_wndproc(receipt)
 
     syms = {k: int(v, 16) for k, v in receipt["symbols"].items()}
     wndproc_va = syms["_ImeFixWndProc@16"]
@@ -68,12 +72,14 @@ def run_unicorn_tests(exe_path: pathlib.Path, receipt: dict) -> None:
         (0x0657E000, 0x2000),  # ImeCompositionBuffer / ImeResultBuffer
         (0x06590000, 0x2000),  # Ime flags / cursor / candidate count
         (0x06E84000, 0x4000),  # IAT slots
-        (0x072E5000, 0x10000), # .fix101 (OrigWndProcChain 0x072E5880 + carrier 0x072E8000)
+        (0x072E5000, 0x10000), # .fix101 carrier and compatible original chain
         (0x072FC000, 0x2000),  # .fxstate
         (0x08000000, 0x4000),  # Fake API stubs + return sentinel
         (0x09000000, 0x4000),  # Fake heap objects (editor, custom ui)
         (0x0A000000, 0x10000), # Stack
     ]
+    if not any(base <= original_wndproc < base + size for base, size in regions):
+        regions.append((original_wndproc & ~0xFFF, 0x1000))
     for base, sz in regions:
         mu.mem_map(base, sz)
 
@@ -81,7 +87,7 @@ def run_unicorn_tests(exe_path: pathlib.Path, receipt: dict) -> None:
 
     SENTINEL_RET = 0x08000F00
     STUBS = {
-        "OrigWndProc":       0x072E5880,
+        "OrigWndProc":       original_wndproc,
         "ImeDispatch":       0x03860EE0,
         "ImeHideCandidate":  0x0385F970,
         "SetImeCapture":     0x0385FB10,

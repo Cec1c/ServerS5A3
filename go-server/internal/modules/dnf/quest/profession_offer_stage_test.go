@@ -52,8 +52,8 @@ func TestRealPVFRenewalTransferDoesNotOfferOldTransferTerminals(t *testing.T) {
 		if _, err := c.PlanAccept(character, record, id); !errors.Is(err, ErrQuestNotAcceptable) {
 			t.Fatalf("old terminal accept id=%d err=%v", id, err)
 		}
-		if _, err := c.PlanAccept(CharacterEligibility{Level: 15, Job: 0}, record, id); err != nil {
-			t.Fatalf("base class terminal %d rejected: %v", id, err)
+		if _, err := c.PlanAccept(CharacterEligibility{Level: 15, Job: 0}, record, id); !errors.Is(err, ErrQuestNotAcceptable) {
+			t.Fatalf("duplicate old base-class terminal %d offered: %v", id, err)
 		}
 	}
 	if !containsProfessionOffer(c.QuestList(character, record).IDs, 981) {

@@ -40,6 +40,10 @@ func (s *Service) handleCurrentPVPTrainingReward(session *gameSession, body []by
 	if err != nil {
 		return err
 	}
+	return s.sendCurrentPVPTrainingBook(session, result)
+}
+
+func (s *Service) sendCurrentPVPTrainingBook(session *gameSession, result dnfquest.PVPTrainingRewardResult) error {
 	// 发送背包中实际的当前数量；重复请求只补通知，不能重放旧数量或重复加物品。
 	var slots []int
 	for key, stack := range result.Inventory.Slots {

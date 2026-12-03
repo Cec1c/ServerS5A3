@@ -19,7 +19,7 @@ var (
 )
 
 const (
-	petListType         byte  = 7
+	petListType               = dnfrepo.PetInventoryListType
 	petInventorySlotMax int16 = 139
 	petEquipmentSlot    int16 = 26
 	fullSatietyMicros         = int64(100_000_000)
