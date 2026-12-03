@@ -168,10 +168,14 @@ func (s *RuntimeState) AddMaximumLevelExperience(config RuntimeConfig, value uin
 }
 
 func (s *RuntimeState) ConsumeCapsule(config RuntimeConfig) bool {
-	if s == nil || config.Capsule.MinimumExperience == 0 || s.GrowthExperience < config.Capsule.MinimumExperience {
+	if s == nil {
 		return false
 	}
-	s.GrowthExperience -= config.Capsule.MinimumExperience
+	consumed, granted := capsuleClaim(config.Capsule, s.GrowthExperience)
+	if granted == 0 {
+		return false
+	}
+	s.GrowthExperience -= consumed
 	return true
 }
 

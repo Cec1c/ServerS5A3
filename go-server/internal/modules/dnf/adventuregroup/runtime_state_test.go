@@ -56,7 +56,7 @@ func TestRuntimeStateMonthlyResetAccrualPurchaseAndCapsule(t *testing.T) {
 	if state.ShopPoints[ShopPointBrave] != 8 || state.PurchaseCount(ShopPointBrave, 10) != 1 {
 		t.Fatalf("purchase state=%+v", state)
 	}
-	if !state.ConsumeCapsule(config) || state.GrowthExperience != 990 {
+	if !state.ConsumeCapsule(config) || state.GrowthExperience != 900 {
 		t.Fatalf("capsule state=%+v", state)
 	}
 }

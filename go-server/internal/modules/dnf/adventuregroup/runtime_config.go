@@ -54,12 +54,22 @@ func CapsuleTotalCapacity(config CapsuleConfig) uint64 {
 	return config.MaximumExperience * count
 }
 
-// 胶囊领取命令每次消耗一个MinimumExperience档；页面须预告实际发放点数。
+// 一次最多领取一颗；不足一颗时领取全部完整档位，保留不足一档的余数。
+// 预览与扣除使用同一个计划，奖励无法以协议 u32 表示时不消耗库存。
 func CapsuleClaimExperience(config CapsuleConfig, accumulated uint64) uint32 {
-	if config.MinimumExperience == 0 || config.MaximumExperience < config.MinimumExperience || accumulated < config.MinimumExperience {
-		return 0
+	_, granted := capsuleClaim(config, accumulated)
+	return granted
+}
+
+func capsuleClaim(config CapsuleConfig, accumulated uint64) (uint64, uint32) {
+	if config.MinimumExperience == 0 || config.MaximumExperience < config.MinimumExperience || config.GrantedExperience == 0 {
+		return 0, 0
 	}
-	return config.GrantedExperience
+	steps := min(accumulated, config.MaximumExperience) / config.MinimumExperience
+	if steps == 0 || steps > math.MaxUint32/uint64(config.GrantedExperience) {
+		return 0, 0
+	}
+	return steps * config.MinimumExperience, uint32(steps * uint64(config.GrantedExperience))
 }
 
 type ExpeditionArea struct {
