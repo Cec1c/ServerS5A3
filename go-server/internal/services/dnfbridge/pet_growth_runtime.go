@@ -304,24 +304,8 @@ func (s *Service) awardCurrentPetRoomClearLocked(
 	// rooms reuse the same durable clear token; no-fatigue maps do not grant the
 	// fatigue-based growth award. A client death report alone is insufficient.
 	timing := newCurrentDungeonSlowWorkTiming()
-	defer timing.finish(s, session, "宠物清房分段耗时", [4]string{"饱食度结算毫秒", "成长准备毫秒", "成长事务毫秒", "成长通知毫秒"})
+	defer timing.finish(s, session, "宠物清房分段耗时", [4]string{"饱食度准备毫秒", "成长准备毫秒", "合并成长事务毫秒", "成长通知毫秒"})
 	now := s.gameplayNow()
-	if err := s.settleCurrentPetGrowthClock(session, now, source+"_before_experience"); err != nil {
-		s.logGameEvent(session, "game-pet-room-clear-growth-deferred",
-			"char_id", session.selectedCharacterID,
-			"dungeon_id", runtime.Dungeon.ID,
-			"room", scene.Coordinate.String(),
-			"source", source,
-			"reason", "satiety_settlement_failed",
-			"error", err)
-		return
-	}
-	timing.next()
-	owner, _, _, err := s.currentPetGrowthOwner()
-	if err != nil {
-		s.logGameEvent(session, "game-pet-room-clear-growth-deferred", "source", source, "reason", "growth_owner_unavailable", "error", err)
-		return
-	}
 	clearToken := fmt.Sprintf(
 		"pet-room:%s:%d:%d:%d:%d:%s",
 		session.connID,
@@ -331,18 +315,74 @@ func (s *Service) awardCurrentPetRoomClearLocked(
 		runtime.MazeIndex,
 		scene.Coordinate.String(),
 	)
+
+	session.petGrowth.mu.Lock()
+	if err := s.applyCurrentPetGrowthTransitionsLocked(session); err != nil {
+		session.petGrowth.mu.Unlock()
+		s.logGameEvent(session, "game-pet-room-clear-growth-deferred",
+			"char_id", session.selectedCharacterID,
+			"dungeon_id", runtime.Dungeon.ID,
+			"room", scene.Coordinate.String(),
+			"source", source,
+			"reason", "satiety_settlement_failed",
+			"error", err)
+		return
+	}
+	var elapsed time.Duration
+	settleMerged := false
+	clockMode := session.petGrowth.mode
+	if clockMode != currentPetGrowthClockStopped && session.petGrowth.characterID != 0 && !session.petGrowth.anchor.IsZero() {
+		elapsed = now.Sub(session.petGrowth.anchor)
+		if elapsed < 0 {
+			session.petGrowth.mu.Unlock()
+			s.logGameEvent(session, "game-pet-room-clear-growth-deferred",
+				"char_id", session.selectedCharacterID,
+				"dungeon_id", runtime.Dungeon.ID,
+				"room", scene.Coordinate.String(),
+				"source", source,
+				"reason", "satiety_settlement_failed",
+				"error", fmt.Errorf("pet growth clock moved backwards: %s", elapsed))
+			return
+		}
+		if elapsed > 0 {
+			if session.petGrowth.characterID == session.selectedCharacterID {
+				settleMerged = true
+			} else if err := s.applyCurrentPetGrowthElapsedLocked(session, now, source+"_before_experience"); err != nil {
+				session.petGrowth.mu.Unlock()
+				s.logGameEvent(session, "game-pet-room-clear-growth-deferred",
+					"char_id", session.selectedCharacterID,
+					"dungeon_id", runtime.Dungeon.ID,
+					"room", scene.Coordinate.String(),
+					"source", source,
+					"reason", "satiety_settlement_failed",
+					"error", err)
+				return
+			}
+		}
+	}
+	timing.next()
+	owner, catalog, _, err := s.currentPetGrowthOwner()
+	if err != nil {
+		session.petGrowth.mu.Unlock()
+		s.logGameEvent(session, "game-pet-room-clear-growth-deferred", "source", source, "reason", "growth_owner_unavailable", "error", err)
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
 	defer cancel()
 	timing.next()
 	ctx, txTiming := dnfrepo.WithTransactionTiming(ctx)
-	result, err := owner.ApplyDungeonClear(ctx, dnfpet.DungeonClearGrowthCommand{
+	combined, err := owner.ApplyDungeonRoomClearWithCatalog(ctx, dnfpet.DungeonRoomClearCommand{
 		SelectedCharacterID: session.selectedCharacterID,
 		ClearToken:          clearToken,
 		ConsumedFatigue:     1,
 		ApplyEvolution:      false,
-	})
+		SettleElapsed:       settleMerged,
+		Elapsed:             elapsed,
+		DungeonMode:         clockMode == currentPetGrowthClockDungeon,
+	}, catalog)
 	s.logCurrentDungeonTransactionTiming(session, "宠物成长事务内部耗时", txTiming, err)
 	if err != nil {
+		session.petGrowth.mu.Unlock()
 		s.logGameEvent(session, "game-pet-room-clear-growth-deferred",
 			"char_id", session.selectedCharacterID,
 			"dungeon_id", runtime.Dungeon.ID,
@@ -352,6 +392,33 @@ func (s *Service) awardCurrentPetRoomClearLocked(
 			"error", err)
 		return
 	}
+	if combined.SatietySettled {
+		session.petGrowth.anchor = now
+		s.logGameEvent(session, "game-pet-satiety-settled",
+			"char_id", session.petGrowth.characterID,
+			"mode", clockMode.String(),
+			"source", source+"_before_experience",
+			"elapsed_ms", elapsed.Milliseconds(),
+			"equipped", combined.Satiety.Equipped,
+			"changed", combined.Satiety.Changed,
+			"pet_key", combined.Satiety.PetKey,
+			"before", combined.Satiety.Before.Satiety,
+			"after", combined.Satiety.After.Satiety,
+			"before_micros", combined.Satiety.Before.SatietyMicros,
+			"after_micros", combined.Satiety.After.SatietyMicros,
+			"visible_delta", combined.Satiety.SatietyDelta,
+			"formula_source", "current_exe_60s_decay_360s_recovery_runtime_constants")
+	}
+	if armErr := s.armCurrentPetGrowthTickLocked(session); armErr != nil {
+		s.logGameEvent(session, "game-pet-growth-timequeue-rearm-deferred",
+			"char_id", session.petGrowth.characterID,
+			"mode", session.petGrowth.mode.String(),
+			"source", source,
+			"error", armErr)
+	}
+	session.petGrowth.mu.Unlock()
+
+	result := combined.Clear
 	timing.next()
 	if result.Replayed || result.ExperienceGained == 0 {
 		s.logGameEvent(session, "game-pet-room-clear-growth-committed",

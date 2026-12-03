@@ -268,7 +268,7 @@ func loadEquipmentEntriesFiltered(ctx context.Context, router mysqlRouter, entri
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
-	if !router.lockReads && len(entries) == 0 {
+	if len(entries) == 0 && (!router.lockReads || subset) {
 		return nil, nil
 	}
 	extraSuffix := ""

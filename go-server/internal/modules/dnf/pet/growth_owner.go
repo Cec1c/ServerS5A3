@@ -41,6 +41,28 @@ type DungeonClearGrowthCommand struct {
 	ApplyEvolution bool
 }
 
+// DungeonRoomClearCommand atomically settles elapsed pet satiety (when
+// SettleElapsed is true and Elapsed > 0) and applies the room-clear experience
+// award in a single WithinCharacterPets transaction.
+type DungeonRoomClearCommand struct {
+	SelectedCharacterID uint16
+	ClearToken          string
+	ConsumedFatigue     int
+	ApplyEvolution      bool
+	SettleElapsed       bool
+	Elapsed             time.Duration
+	DungeonMode         bool
+	Modifiers           PetSatietyModifiers
+}
+
+// DungeonRoomClearPersistenceResult reports both the optional satiety
+// settlement and the room-clear experience result committed by one transaction.
+type DungeonRoomClearPersistenceResult struct {
+	SatietySettled bool
+	Satiety        PetGrowthPersistenceResult
+	Clear          PetGrowthPersistenceResult
+}
+
 // PetElapsedCommand applies elapsed wall-clock state to the currently worn
 // creature. Modifiers can only be populated by this package's typed PVF
 // catalog (the field itself is private); the zero value means no artifacts.
@@ -99,58 +121,178 @@ func (o *GrowthOwner) ApplyDungeonClear(ctx context.Context, cmd DungeonClearGro
 	if cmd.ConsumedFatigue < 0 {
 		return PetGrowthPersistenceResult{}, ErrPetGrowthStateInvalid
 	}
-	return o.withEquipped(ctx, characterID, nil, func(
+	return o.withEquipped(ctx, characterID, !cmd.ApplyEvolution, nil, func(
 		petRecord *dnfrepo.PetRecord,
 		petKey string,
 		entry *dnfrepo.PetEntry,
 		equipment *dnfrepo.EquipmentRecord,
 		worn *dnfrepo.EquipmentEntry,
 	) (PetGrowthPersistenceResult, error) {
-		for _, candidate := range petRecord.Entries {
-			if candidate.AppliedClearTokens[token] {
-				state, stateErr := petGrowthState(*entry)
-				if stateErr != nil {
-					return PetGrowthPersistenceResult{}, stateErr
-				}
-				return PetGrowthPersistenceResult{
-					CharacterID: characterID,
-					PetKey:      petKey,
-					Equipped:    true,
-					Replayed:    true,
-					Before:      state,
-					After:       state,
-				}, nil
-			}
-		}
-		before, err := petGrowthState(*entry)
-		if err != nil {
-			return PetGrowthPersistenceResult{}, err
-		}
-		update, err := o.engine.applyDungeonClear(before, cmd.ConsumedFatigue, cmd.ApplyEvolution)
-		if err != nil {
-			return PetGrowthPersistenceResult{}, err
-		}
-		entry.Exp = update.After.Experience
-		entry.Level = int64(update.After.Level)
-		rememberGrowthClearToken(entry, token)
-		if update.Evolution.Changed {
-			if err := applyWornPetEvolution(entry, worn, update.Before.ItemID, update.After.ItemID); err != nil {
-				return PetGrowthPersistenceResult{}, err
-			}
-			equipment.Entries[strconv.Itoa(int(equippedCreatureSlot))] = *worn
-		}
-		petRecord.Entries[petKey] = *entry
-		return PetGrowthPersistenceResult{
-			CharacterID:      characterID,
-			PetKey:           petKey,
-			Equipped:         true,
-			Changed:          true,
-			Before:           before,
-			After:            update.After,
-			ExperienceGained: update.ExperienceGained,
-			Evolution:        update.Evolution,
-		}, nil
+		return o.applyDungeonClearLocked(characterID, token, cmd.ConsumedFatigue, cmd.ApplyEvolution, petRecord, petKey, entry, equipment, worn)
 	})
+}
+
+// ApplyDungeonRoomClearWithCatalog merges elapsed satiety settlement and
+// room-clear experience grant into a single WithinCharacterPets transaction so
+// dungeon room clear pays only one locked read + one commit/fsync instead of two.
+func (o *GrowthOwner) ApplyDungeonRoomClearWithCatalog(
+	ctx context.Context,
+	cmd DungeonRoomClearCommand,
+	catalog *PVFCatalog,
+) (DungeonRoomClearPersistenceResult, error) {
+	characterID, err := growthCharacterID(cmd.SelectedCharacterID)
+	if err != nil {
+		return DungeonRoomClearPersistenceResult{}, err
+	}
+	token := strings.TrimSpace(cmd.ClearToken)
+	if token == "" || token != cmd.ClearToken || len(token) > maxGrowthClearTokenBytes {
+		return DungeonRoomClearPersistenceResult{}, ErrPetGrowthTokenRequired
+	}
+	if cmd.ConsumedFatigue < 0 || cmd.Elapsed < 0 {
+		return DungeonRoomClearPersistenceResult{}, ErrPetGrowthStateInvalid
+	}
+	settle := cmd.SettleElapsed && cmd.Elapsed > 0
+	if settle && cmd.DungeonMode && catalog == nil {
+		return DungeonRoomClearPersistenceResult{}, ErrPetGrowthOwnerUnavailable
+	}
+	var prepare func(dnfrepo.PetRecord) error
+	if settle && cmd.DungeonMode && catalog != nil {
+		prepare = func(record dnfrepo.PetRecord) error {
+			itemIDs := make([]int64, 0, 3)
+			for _, kind := range []string{"red", "blue", "green"} {
+				artifact, ok := record.Artifacts[kind]
+				if ok && artifact.ItemID > 0 && artifact.Count > 0 {
+					itemIDs = append(itemIDs, artifact.ItemID)
+				}
+			}
+			var resolveErr error
+			cmd.Modifiers, resolveErr = catalog.ResolveSatietyModifiers(itemIDs)
+			return resolveErr
+		}
+	}
+	var combined DungeonRoomClearPersistenceResult
+	res, err := o.withEquipped(ctx, characterID, !cmd.ApplyEvolution, prepare, func(
+		petRecord *dnfrepo.PetRecord,
+		petKey string,
+		entry *dnfrepo.PetEntry,
+		equipment *dnfrepo.EquipmentRecord,
+		worn *dnfrepo.EquipmentEntry,
+	) (PetGrowthPersistenceResult, error) {
+		anyChanged := false
+		if settle {
+			beforeSatiety, stateErr := petGrowthState(*entry)
+			if stateErr != nil {
+				return PetGrowthPersistenceResult{}, stateErr
+			}
+			var satietyUpdate PetSatietyUpdate
+			var satietyErr error
+			if cmd.DungeonMode {
+				satietyUpdate, satietyErr = o.engine.ApplyDungeonElapsed(beforeSatiety, cmd.Elapsed, cmd.Modifiers)
+			} else {
+				satietyUpdate, satietyErr = o.engine.ApplyTownElapsed(beforeSatiety, cmd.Elapsed)
+			}
+			if satietyErr != nil {
+				return PetGrowthPersistenceResult{}, satietyErr
+			}
+			if satietyUpdate.Changed {
+				entry.Satiety = byte(satietyUpdate.After.Satiety)
+				entry.SatietyMicros = satietyUpdate.After.SatietyMicros
+				petRecord.Entries[petKey] = *entry
+				anyChanged = true
+			}
+			combined.SatietySettled = true
+			combined.Satiety = PetGrowthPersistenceResult{
+				CharacterID:  characterID,
+				PetKey:       petKey,
+				Equipped:     true,
+				Changed:      satietyUpdate.Changed,
+				Before:       beforeSatiety,
+				After:        satietyUpdate.After,
+				SatietyDelta: satietyUpdate.SatietyDelta,
+			}
+		}
+		clearResult, clearErr := o.applyDungeonClearLocked(characterID, token, cmd.ConsumedFatigue, cmd.ApplyEvolution, petRecord, petKey, entry, equipment, worn)
+		if clearErr != nil {
+			return PetGrowthPersistenceResult{}, clearErr
+		}
+		combined.Clear = clearResult
+		if clearResult.Changed {
+			anyChanged = true
+		}
+		txResult := clearResult
+		txResult.Changed = anyChanged
+		return txResult, nil
+	})
+	if err != nil {
+		return DungeonRoomClearPersistenceResult{}, err
+	}
+	if !res.Equipped {
+		combined.Clear = res
+		if settle {
+			combined.SatietySettled = true
+			combined.Satiety = PetGrowthPersistenceResult{CharacterID: characterID}
+		}
+		return combined, nil
+	}
+	combined.Clear.Entry = res.Entry
+	return combined, nil
+}
+
+func (o *GrowthOwner) applyDungeonClearLocked(
+	characterID string,
+	token string,
+	consumedFatigue int,
+	applyEvolution bool,
+	petRecord *dnfrepo.PetRecord,
+	petKey string,
+	entry *dnfrepo.PetEntry,
+	equipment *dnfrepo.EquipmentRecord,
+	worn *dnfrepo.EquipmentEntry,
+) (PetGrowthPersistenceResult, error) {
+	for _, candidate := range petRecord.Entries {
+		if candidate.AppliedClearTokens[token] {
+			state, stateErr := petGrowthState(*entry)
+			if stateErr != nil {
+				return PetGrowthPersistenceResult{}, stateErr
+			}
+			return PetGrowthPersistenceResult{
+				CharacterID: characterID,
+				PetKey:      petKey,
+				Equipped:    true,
+				Replayed:    true,
+				Before:      state,
+				After:       state,
+			}, nil
+		}
+	}
+	before, err := petGrowthState(*entry)
+	if err != nil {
+		return PetGrowthPersistenceResult{}, err
+	}
+	update, err := o.engine.applyDungeonClear(before, consumedFatigue, applyEvolution)
+	if err != nil {
+		return PetGrowthPersistenceResult{}, err
+	}
+	entry.Exp = update.After.Experience
+	entry.Level = int64(update.After.Level)
+	rememberGrowthClearToken(entry, token)
+	if update.Evolution.Changed {
+		if err := applyWornPetEvolution(entry, worn, update.Before.ItemID, update.After.ItemID); err != nil {
+			return PetGrowthPersistenceResult{}, err
+		}
+		equipment.Entries[strconv.Itoa(int(equippedCreatureSlot))] = *worn
+	}
+	petRecord.Entries[petKey] = *entry
+	return PetGrowthPersistenceResult{
+		CharacterID:      characterID,
+		PetKey:           petKey,
+		Equipped:         true,
+		Changed:          true,
+		Before:           before,
+		After:            update.After,
+		ExperienceGained: update.ExperienceGained,
+		Evolution:        update.Evolution,
+	}, nil
 }
 
 // rememberGrowthClearToken keeps a bounded, ordered idempotency window. Older
@@ -232,7 +374,7 @@ func (o *GrowthOwner) applySatiety(ctx context.Context, cmd PetElapsedCommand, d
 			return err
 		}
 	}
-	return o.withEquipped(ctx, characterID, prepare, func(
+	return o.withEquipped(ctx, characterID, true, prepare, func(
 		petRecord *dnfrepo.PetRecord,
 		petKey string,
 		entry *dnfrepo.PetEntry,
@@ -277,7 +419,7 @@ type equippedGrowthMutation func(
 	*dnfrepo.EquipmentEntry,
 ) (PetGrowthPersistenceResult, error)
 
-func (o *GrowthOwner) withEquipped(ctx context.Context, characterID string, prepare func(dnfrepo.PetRecord) error, mutate equippedGrowthMutation) (PetGrowthPersistenceResult, error) {
+func (o *GrowthOwner) withEquipped(ctx context.Context, characterID string, narrowEquipment bool, prepare func(dnfrepo.PetRecord) error, mutate equippedGrowthMutation) (PetGrowthPersistenceResult, error) {
 	if o == nil || o.engine == nil {
 		return PetGrowthPersistenceResult{}, ErrPetGrowthOwnerUnavailable
 	}
@@ -299,7 +441,13 @@ func (o *GrowthOwner) withEquipped(ctx context.Context, characterID string, prep
 				return err
 			}
 		}
-		equipment, equipmentFound, err := equipmentRepo.Load(ctx, characterID)
+		var equipment dnfrepo.EquipmentRecord
+		var equipmentFound bool
+		if narrowEquipment {
+			equipment, equipmentFound, err = dnfrepo.LoadEquipmentSlot(ctx, equipmentRepo, characterID, int(equippedCreatureSlot))
+		} else {
+			equipment, equipmentFound, err = equipmentRepo.Load(ctx, characterID)
+		}
 		if err != nil {
 			return err
 		}
