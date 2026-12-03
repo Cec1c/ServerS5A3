@@ -162,6 +162,9 @@ type Definition struct {
 	Difficulty             string
 	IgnoreQuestLevel4Exp   bool
 	NoExperience           bool
+	// SlotExpansionAttribute 来自 PVF `[attribute] slot expansion`：这条任务属于
+	// 左右槽/耳环链（真档耳环链 2635/2636/2711 只有 2636 带 `[reward type] [slot expansion]`）。
+	SlotExpansionAttribute bool
 	RewardType             string
 	RewardIntData          []int64
 	HasGoldReward          bool
@@ -824,9 +827,16 @@ func parseDefinition(entry dnfpvf.ListEntry, doc *dnfpvf.Document) Definition {
 		}
 	}
 	for _, attribute := range doc.Texts("attribute") {
+		// `[attribute] slot expansion` 标记「这条任务属于左右槽/耳环链」。真档里
+		// 耳环链的三条任务（2635 穿戴耳环 1/2、2636 2/2、2711 收尾）只有 2636 带
+		// `[reward type] [slot expansion]`，另外两条靠这个 attribute 关联；只看奖励
+		// 类型会把 2711 漏在「进行中」里。
+		if normalizeQuestTag(attribute) == "slot expansion" {
+			definition.SlotExpansionAttribute = true
+			continue
+		}
 		if normalizeQuestTag(attribute) == "not give exp quest" {
 			definition.NoExperience = true
-			break
 		}
 	}
 	if normalizeQuestTag(definition.RewardType) == "item" {

@@ -12,6 +12,7 @@ import (
 	"longheng.io/server/internal/modules/dnf/inventory"
 	"longheng.io/server/internal/modules/dnf/progression"
 	dnfpvf "longheng.io/server/internal/modules/dnf/pvf"
+	dnfquest "longheng.io/server/internal/modules/dnf/quest"
 )
 
 func levelUpTicketGameplayModule() gameplayModuleDefinition {
@@ -270,7 +271,7 @@ func (s *Service) handleCurrentLevelUpTicket(p *gameSession, body []byte) error 
 	if err != nil {
 		return reject(err)
 	}
-	s.logGameEvent(p, "升级券使用已提交", "character_id", identity.character, "item_id", r.ItemID, "previous_level", r.Progression.Experience.PreviousLevel, "new_level", r.Character.Level, "gain", r.Progression.Experience.Gain, "sp_gain", r.Progression.SkillPoints.SPGain, "tp_gain", r.Progression.SkillPoints.TPGain, "remaining", r.Remaining, "cleared_quests", len(r.QuestPlan.ChangedQuestIDs), "blocked_question_ids", int64ListText(r.QuestPlan.BlockedQuestionIDs), "damaged_question_ids", int64ListText(r.QuestPlan.DamagedQuestionIDs))
+	s.logGameEvent(p, "升级券使用已提交", "character_id", identity.character, "item_id", r.ItemID, "previous_level", r.Progression.Experience.PreviousLevel, "new_level", r.Character.Level, "gain", r.Progression.Experience.Gain, "sp_gain", r.Progression.SkillPoints.SPGain, "tp_gain", r.Progression.SkillPoints.TPGain, "remaining", r.Remaining, "cleared_quests", len(r.QuestPlan.ChangedQuestIDs), "family_quests", len(r.FamilyQuestIDs), "slots_expanded", r.SlotsExpanded, "ex_equip_slot_stat", r.Character.Stats["ex_equip_slot_stat"], "blocked_question_ids", int64ListText(r.QuestPlan.BlockedQuestionIDs), "damaged_question_ids", int64ListText(r.QuestPlan.DamagedQuestionIDs))
 	if err := s.sendGameUpperRawClass(p, op, buildCurrentLevelUpTicketSuccess(slot, list, r), 1); err != nil {
 		return err
 	}
@@ -291,6 +292,23 @@ func (s *Service) handleCurrentLevelUpTicket(p *gameSession, body []byte) error 
 	if err := s.sendCommittedDarkKnightSkillRefresh(p, r.Character, r.Skill, "level_up_ticket_after_state"); err != nil {
 		return err
 	}
-	return s.sendCommittedStorySweepSnapshots(p, r.Character, r.QuestPlan.Record,
-		append(append([]int64(nil), r.QuestPlan.ChangedQuestIDs...), r.QuestPlan.ChangedLinkedSubIDs...), "level_up_ticket")
+	// 私有绝对目标券会顺手开左右槽/耳环：那是角色特殊装备槽位状态，任务归档后必须
+	// 单独发一次槽位快照，否则玩家要重登才看到新槽位。
+	if r.SlotsExpanded {
+		if err := s.sendCurrentFinishQuestSlotExpansionMode1Snapshot(p, dnfquest.FinishCommitResult{
+			AtomicCommitted: true, HasSlotExpansion: true,
+			CharacterID: strconv.Itoa(int(identity.character)), PostCommitCharacter: r.Character,
+		}); err != nil {
+			return err
+		}
+	}
+	// 任务快照用「真正落库的那份账」，并带上任务族补齐的任务 id。
+	changedIDs := append([]int64(nil), r.QuestPlan.ChangedQuestIDs...)
+	changedIDs = append(changedIDs, r.QuestPlan.ChangedLinkedSubIDs...)
+	changedIDs = append(changedIDs, r.FamilyQuestIDs...)
+	sweepRecord := r.Quest
+	if sweepRecord.CharacterID == "" {
+		sweepRecord = r.QuestPlan.Record
+	}
+	return s.sendCommittedStorySweepSnapshots(p, r.Character, sweepRecord, changedIDs, "level_up_ticket")
 }
