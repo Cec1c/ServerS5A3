@@ -48,6 +48,7 @@ func (s *Service) sendCurrentAntonRewardFlowProjection(session *gameSession, cap
 	lukeFinal := b.Mode == 2 && b.Phase == 1 && !f.Single
 	antonFinal := b.Mode == 1 && b.Phase == 1 && !f.Single
 	fiendWar := b.Mode == 3
+	synced := currentRaidSyncedAntonFlow(f)
 	if currentRaidOwnerRewardsCommitted(f, session.selectedCharacterID) && f.squadRequired() && currentRaidOwnerSquadReady(f, session.selectedCharacterID, time.Now()) {
 		var cards []raid.RewardDisplayCard
 		for _, recipient := range f.Recipients {
@@ -70,47 +71,61 @@ func (s *Service) sendCurrentAntonRewardFlowProjection(session *gameSession, cap
 			// Native kind3 populates category2 only; it cannot reveal the
 			// committed party items in category0. Restore both displays from
 			// their committed plans, without repeating either asset grant.
-			visible := s.currentRaidPartyRewardDisplayMembers(session, state)
 			var partyCards []raid.RewardDisplayCard
-			for _, recipient := range f.Recipients {
-				if !visible[recipient.CharacterID] {
-					continue
+			if synced {
+				partyCards = s.currentAntonSyncedVisibleCommittedPartyCards(session, state)
+			} else {
+				visible := s.currentRaidPartyRewardDisplayMembers(session, state)
+				for _, recipient := range f.Recipients {
+					if !visible[recipient.CharacterID] {
+						continue
+					}
+					card := f.Party[recipient.CharacterID]
+					display := raid.RewardDisplayCard{CharacterID: recipient.CharacterID, CardType: byte(len(partyCards) + 1)}
+					if card != nil && card.Committed {
+						display.CardType, display.Items = card.Card, currentAntonPartyDisplayItems(card.Plan)
+					}
+					partyCards = append(partyCards, display)
 				}
-				card := f.Party[recipient.CharacterID]
-				display := raid.RewardDisplayCard{CharacterID: recipient.CharacterID, CardType: byte(len(partyCards) + 1)}
-				if card != nil && card.Committed {
-					display.CardType, display.Items = card.Card, currentAntonPartyDisplayItems(card.Plan)
+			}
+			if !synced || len(partyCards) > 0 {
+				partyBody, err := raid.BuildRewardListBody(1, partyCards)
+				if err != nil {
+					return err
 				}
-				partyCards = append(partyCards, display)
+				packets = append(packets, currentAntonRewardPacket{opcode: 600, body: partyBody})
 			}
-			partyBody, err := raid.BuildRewardListBody(1, partyCards)
-			if err != nil {
-				return err
-			}
-			packets = append(packets, currentAntonRewardPacket{opcode: 600, body: partyBody})
 		}
 		packets = append(packets, currentAntonRewardPacket{opcode: 600, body: body})
-	} else if !time.Now().Before(f.AutoSelectAt) || owner != nil && b.RewardCardReady[b.Phase][owner.CharacterID] {
+	} else if synced && !f.PartyOpenAt.IsZero() || !synced && (!time.Now().Before(f.AutoSelectAt) || owner != nil && b.RewardCardReady[b.Phase][owner.CharacterID]) {
 		packets = append(packets, currentAntonRewardPacket{opcode: 587, body: []byte{4, 0}})
 		if owner != nil {
 			var cards []raid.RewardDisplayCard
-			visible := s.currentRaidPartyRewardDisplayMembers(session, state)
-			for _, recipient := range f.Recipients {
-				if !visible[recipient.CharacterID] {
-					continue
+			var visible map[uint16]bool
+			if synced {
+				// 已翻牌门禁，仅当接收者本人普通牌已提交后才下发同队已翻开的 NOTI600 kind=1。
+				cards = s.currentAntonSyncedVisibleCommittedPartyCards(session, state)
+			} else {
+				visible = s.currentRaidPartyRewardDisplayMembers(session, state)
+				for _, recipient := range f.Recipients {
+					if !visible[recipient.CharacterID] {
+						continue
+					}
+					card := raid.RewardDisplayCard{CharacterID: recipient.CharacterID, CardType: byte(len(cards) + 1)}
+					if selected := f.Party[recipient.CharacterID]; selected != nil && selected.Committed {
+						card.CardType = selected.Card
+						card.Items = currentAntonPartyDisplayItems(selected.Plan)
+					}
+					cards = append(cards, card)
 				}
-				card := raid.RewardDisplayCard{CharacterID: recipient.CharacterID, CardType: byte(len(cards) + 1)}
-				if selected := f.Party[recipient.CharacterID]; selected != nil && selected.Committed {
-					card.CardType = selected.Card
-					card.Items = currentAntonPartyDisplayItems(selected.Plan)
+			}
+			if !synced || len(cards) > 0 {
+				body, err := raid.BuildRewardListBody(1, cards)
+				if err != nil {
+					return err
 				}
-				cards = append(cards, card)
+				packets = append(packets, currentAntonRewardPacket{opcode: 600, body: body})
 			}
-			body, err := raid.BuildRewardListBody(1, cards)
-			if err != nil {
-				return err
-			}
-			packets = append(packets, currentAntonRewardPacket{opcode: 600, body: body})
 			if lukePartyOnly && currentLukeLocalPartyDisplayCommitted(f, owner.CharacterID, visible) {
 				// The native no-team decision belongs to this displayed party.
 				// Another raid group choosing its own cards must not hold this
@@ -251,7 +266,8 @@ func (s *Service) sendCurrentAntonRewardFlowProjection(session *gameSession, cap
 		s.logCurrentRaidRewardWire(session, packet, b.InstanceID, b.Mode, b.Phase, true, "")
 	}
 	for _, packet := range packets {
-		if packet.opcode == 600 && len(packet.body) > 0 && packet.body[0] == 1 {
+		if packet.opcode == 600 && len(packet.body) > 0 && packet.body[0] == 1 ||
+			synced && packet.opcode == 587 && len(packet.body) == 2 && packet.body[0] == 4 && packet.body[1] == 0 {
 			s.raidMu.Lock()
 			s.markCurrentAntonPartyShownLocked(b.InstanceID, b.Phase, time.Now())
 			if owner != nil && !currentRaidOwnerRewardsCommitted(f, session.selectedCharacterID) {

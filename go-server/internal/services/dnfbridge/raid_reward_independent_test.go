@@ -189,7 +189,8 @@ func TestRealPVFIndependentCardsReturnBeforePeerFinishes(t *testing.T) {
 
 func TestIndependentRewardClockAndOwnerBoundaries(t *testing.T) {
 	at := time.Unix(100, 0)
-	f := &currentAntonRewardFlow{Mode: 1, AutoSelectAt: at.Add(time.Minute), Recipients: []currentAntonRewardRecipient{{CharacterID: 1}, {CharacterID: 2}},
+	// Mode 2 (Luke) 保留独立翻牌窗口规则；Mode 1 团队安徒恩已切换为全流程同步（见 raid_reward_sync_test.go）。
+	f := &currentAntonRewardFlow{Mode: 2, Phase: 1, AutoSelectAt: at.Add(time.Minute), Recipients: []currentAntonRewardRecipient{{CharacterID: 1}, {CharacterID: 2}},
 		Party: map[uint16]*currentAntonRewardCard{}, Squad: map[uint16]*currentAntonRewardCard{}, PartySelectAfter: map[uint16]time.Time{1: at.Add(15 * time.Second), 2: at.Add(55 * time.Second)}}
 	f.Party[1] = &currentAntonRewardCard{}
 	markCurrentRaidCardCommitted(f.Party[1], at, true)
@@ -198,8 +199,8 @@ func TestIndependentRewardClockAndOwnerBoundaries(t *testing.T) {
 	}
 	f.Party[2] = &currentAntonRewardCard{}
 	markCurrentRaidCardCommitted(f.Party[2], at, false)
-	if currentRaidOwnerSquadReady(f, 2, at.Add(14*time.Second)) || !currentRaidOwnerSquadReady(f, 2, at.Add(15*time.Second)) {
-		t.Fatal("unattended owner's native hold changed")
+	if !currentRaidOwnerSquadReady(f, 2, at) {
+		t.Fatal("Luke final automatic owner readiness changed")
 	}
 	if currentRaidOwnerPartySelectAt(f, 1) != at.Add(15*time.Second) || currentRaidOwnerPartySelectAt(f, 2) != at.Add(55*time.Second) {
 		t.Fatal("screen clocks leaked across owners")

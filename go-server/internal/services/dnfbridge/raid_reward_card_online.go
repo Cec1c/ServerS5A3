@@ -47,8 +47,11 @@ func (s *Service) sendCurrentAntonRewardPackets(session *gameSession, state runt
 		return err
 	}
 	identity := currentRaidProjectionIdentity{InstanceID: latest.Battle.InstanceID, Phase: latest.Battle.Phase, CharID: session.selectedCharacterID, Generation: session.characterGeneration}
+	squadShown := o.rewardSquadDisplayIdentity == identity && !o.rewardSquadDisplayShownAt.IsZero()
 	if f := latest.Battle.RewardFlow[latest.Battle.Phase]; currentRaidOwnerRewardsCommitted(f, session.selectedCharacterID) &&
-		(f.squadRequired() || o.rewardSquadDisplayIdentity == identity && !o.rewardSquadDisplayShownAt.IsZero()) {
+		// 同步模式只在这台客户端确实已收到团队牌后才拦截迟到的普通牌包，
+		// 否则自己刚翻开的牌会被当成迟到包丢掉。
+		(currentRaidSyncedAntonFlow(f) && squadShown || !currentRaidSyncedAntonFlow(f) && (f.squadRequired() || squadShown)) {
 		// A delayed click/movie packet must not reopen party masks over the
 		// already committed squad/break screen. A final Anton kind0 reply is
 		// different: it completes the already-owned party card with no gold
@@ -80,7 +83,11 @@ func (s *Service) sendCurrentAntonRewardPackets(session *gameSession, state runt
 		markScreen = false
 	}
 	if markScreen && o.rewardScreenSent && o.rewardScreenIdentity == identity {
-		packets = packets[:1]
+		if len(packets) > 0 && packets[0].class == 1 {
+			packets = packets[:1]
+		} else {
+			packets = nil
+		}
 	}
 	for _, packet := range packets {
 		if err := s.sendGameUpperRawClassCodec(session, packet.opcode, packet.body, packet.class, true); err != nil {
@@ -93,34 +100,45 @@ func (s *Service) sendCurrentAntonRewardPackets(session *gameSession, state runt
 		}
 		s.logCurrentRaidRewardWire(session, packet, latest.Battle.InstanceID, latest.Battle.Mode, latest.Battle.Phase, true, "")
 	}
+	synced := currentRaidSyncedAntonBattle(latest.Battle)
+	partyAnchor := false
 	for _, packet := range packets {
 		if packet.class == 0 && packet.opcode == 600 && len(packet.body) > 0 && packet.body[0] == 1 {
-			s.raidMu.Lock()
-			s.markCurrentAntonPartyShownLocked(latest.Battle.InstanceID, latest.Battle.Phase, time.Now())
-			s.raidMu.Unlock()
+			partyAnchor = true
+			break
+		}
+		// 同步安徒恩打开普通牌面时不发未翻开的假卡，以 587 state4 下发作为 15 秒选牌锚点。
+		if synced && markScreen && packet.class == 0 && packet.opcode == 587 && len(packet.body) == 2 && packet.body[0] == 4 && packet.body[1] == 0 {
+			partyAnchor = true
 			break
 		}
 	}
+	if partyAnchor {
+		now := time.Now()
+		s.raidMu.Lock()
+		s.markCurrentAntonPartyShownLocked(latest.Battle.InstanceID, latest.Battle.Phase, now)
+		if markScreen {
+			s.markCurrentRaidPartySelectionShownLocked(identity.InstanceID, identity.Phase, identity.CharID, now)
+		}
+		s.raidMu.Unlock()
+	}
 	if markScreen {
 		o.rewardScreenIdentity, o.rewardScreenSent = identity, true
-		// Only this connection's successfully opened party screen anchors its
-		// choice window; another member's partial card reveal does not.
-		for _, packet := range packets {
-			if packet.class == 0 && packet.opcode == 600 && len(packet.body) > 0 && packet.body[0] == 1 {
-				s.raidMu.Lock()
-				s.markCurrentRaidPartySelectionShownLocked(identity.InstanceID, identity.Phase, identity.CharID, time.Now())
-				s.raidMu.Unlock()
-				break
-			}
-		}
 	}
 	if latest.Battle.Mode == 1 || latest.Battle.Mode == 3 || latest.Battle.Mode == 2 && !latest.Battle.Single {
 		// Share successful manual party displays with the flow projection.
 		// Gold masks must not replace the party display signature.
 		for _, packet := range packets {
 			if packet.class == 0 && packet.opcode == 600 && len(packet.body) > 0 && packet.body[0] == 1 {
+				sum := sha256.Sum256(packet.body)
 				o.rewardDisplayIdentity = identity
-				o.rewardDisplaySignature = sha256.Sum256(packet.body)
+				o.rewardDisplaySignature = sum
+				if synced {
+					if o.rewardListIdentity != identity {
+						o.rewardListIdentity, o.rewardListSignatures = identity, [4][32]byte{}
+					}
+					o.rewardListSignatures[1] = sum
+				}
 			}
 		}
 	}
@@ -163,9 +181,10 @@ func (s *Service) currentAntonMoviePromptTarget(session *gameSession) (currentRa
 	b := live.Battle
 	committed := (!b.Single && b.Phase == 0) || s.currentAntonFinalWeeklyCommittedLocked(*live)
 	target := currentRaidMoviePromptTarget{
-		raidKey:    live.RaidKey,
-		instanceID: b.InstanceID,
-		phase:      b.Phase,
+		raidKey:          live.RaidKey,
+		instanceID:       b.InstanceID,
+		phase:            b.Phase,
+		partyAlreadyOpen: currentRaidSyncedAntonBattle(b) && b.RewardFlow[b.Phase] != nil && !b.RewardFlow[b.Phase].PartyOpenAt.IsZero(),
 	}
 	if !committed {
 		s.raidMu.Unlock()
@@ -232,14 +251,31 @@ func (s *Service) handleCurrentAntonMovieCompletion(session *gameSession, op uin
 	if err != nil {
 		return s.sendRaidCommandFailure(session, op)
 	}
+	synced := currentRaidSyncedAntonBattle(state.Battle)
 	s.raidMu.Lock()
 	live := s.runtimeRaidByMemberLocked(session.selectedCharacterID)
 	valid := live != nil && live.Battle != nil && live.Battle.InstanceID == state.Battle.InstanceID && live.Battle.Phase == state.Battle.Phase
+	partyOpen, partyOpened := false, false
+	justReleased, votes, threshold := false, 0, 0
+	var openedSnapshot runtimeRaidState
 	if valid {
 		if live.Battle.RewardCardReady[state.Battle.Phase] == nil {
 			live.Battle.RewardCardReady[state.Battle.Phase] = map[uint16]bool{}
 		}
 		live.Battle.RewardCardReady[state.Battle.Phase][session.selectedCharacterID] = true
+		if synced {
+			now := time.Now()
+			_, justReleased, votes, threshold = s.registerCurrentAntonMovieSkipVoteLocked(live, session.selectedCharacterID, now)
+			partyOpened = s.openCurrentAntonPartyStageLocked(live, now)
+			f := live.Battle.RewardFlow[state.Battle.Phase]
+			partyOpen = f != nil && !f.PartyOpenAt.IsZero()
+			if partyOpened {
+				openedSnapshot = cloneRuntimeRaidState(*live)
+			}
+			if partyOpen {
+				state = cloneRuntimeRaidState(*live)
+			}
+		}
 	}
 	s.raidMu.Unlock()
 	if !valid {
@@ -251,15 +287,49 @@ func (s *Service) handleCurrentAntonMovieCompletion(session *gameSession, op uin
 	o.movieCompleted = true
 	o.mu.Unlock()
 	s.logInfo("dnfbridge raid movie stage", "kind", "game-raid-movie-stage", "char_id", session.selectedCharacterID, "instance_id", state.Battle.InstanceID, "mode", state.Battle.Mode, "phase", state.Battle.Phase, "stage", 1)
+	if synced && justReleased {
+		s.logInfo(currentRaidSyncStageLogMessage, "kind", currentRaidSyncStageLogKind, "stage", "movie_skip_released",
+			"char_id", session.selectedCharacterID, "instance_id", state.Battle.InstanceID, "phase", state.Battle.Phase, "votes", votes, "threshold", threshold)
+	}
+	if partyOpened {
+		// 跳过票数达标（或最后一人结束动画）：全团所有其他在线成员在各自事件循环里同步收到 587 {4, 0}，
+		// 客户端 0x032B9570(0) 一键关闭视频窗口与确认框并同步进入普通翻牌。
+		s.queueCurrentRaidDungeonProgress(openedSnapshot)
+	}
 	if flow := state.Battle.RewardFlow[state.Battle.Phase]; currentRaidOwnerRewardsCommitted(flow, session.selectedCharacterID) && flow.squadRequired() {
 		if err := s.sendCurrentAntonRewardPackets(session, state, []currentAntonRewardPacket{{opcode: op, class: 1, body: []byte{1}}}, false); err != nil {
 			return err
 		}
 		return s.sendCurrentAntonRewardFlowProjection(session, state)
 	}
+	if synced {
+		if !partyOpen {
+			// 票数未达标（如 2 人团仅第 1 人点确定），只回 659 ACK，不发 587 {4, 0}；
+			// 客户端关闭确认框后留在动画界面继续等待队友，绝不提前进入普通翻牌。
+			s.logInfo(currentRaidSyncStageLogMessage, "kind", currentRaidSyncStageLogKind, "stage", "movie_skip_held",
+				"char_id", session.selectedCharacterID, "instance_id", state.Battle.InstanceID, "phase", state.Battle.Phase, "votes", votes, "threshold", threshold)
+			return s.sendCurrentAntonRewardPackets(session, state, []currentAntonRewardPacket{{opcode: op, class: 1, body: []byte{1}}}, false)
+		}
+	}
+	return s.sendCurrentAntonPartyScreen(session, state, op)
+}
+
+// 下发普通翻牌界面（state4 + kind1 牌面 + kind0 金币牌面）。ackOp 非 0 时先回该请求的 ACK；
+// 为 0 时是服务端主动下发（全团同步开放），不伪造 ACK，也不回失败包。
+func (s *Service) sendCurrentAntonPartyScreen(session *gameSession, state runtimeRaidState, ackOp uint16) error {
+	fail := func() error {
+		if ackOp == currentRaidSyncPartyScreenAckNone {
+			return nil
+		}
+		return s.sendRaidCommandFailure(session, ackOp)
+	}
 	// Successful reward state4 has stateArgument0 in either phase. Argument1
 	// is reserved for failure and must not be derived from the phase index.
-	packets := []currentAntonRewardPacket{{opcode: op, class: 1, body: []byte{1}}, {opcode: 587, class: 0, body: []byte{4, 0}}}
+	var packets []currentAntonRewardPacket
+	if ackOp != currentRaidSyncPartyScreenAckNone {
+		packets = append(packets, currentAntonRewardPacket{opcode: ackOp, class: 1, body: []byte{1}})
+	}
+	packets = append(packets, currentAntonRewardPacket{opcode: 587, class: 0, body: []byte{4, 0}})
 	if currentAntonPhaseClearCount(state.Battle, session.selectedCharacterID) < state.Battle.AntonRewards.Phases[state.Battle.Phase].MinimumClears {
 		return s.sendCurrentAntonRewardPackets(session, state, packets, true)
 	}
@@ -275,20 +345,48 @@ func (s *Service) handleCurrentAntonMovieCompletion(session *gameSession, op uin
 			peers = append(peers, runtimeRaidMemberState{CharID: owner.CharacterID, GroupIndex: owner.Group})
 		}
 		if !found {
-			return s.sendRaidCommandFailure(session, op)
+			return fail()
 		}
 	}
-	var cards []raid.RewardDisplayCard
-	visible := s.currentRaidPartyRewardDisplayMembers(session, state)
+	synced := currentRaidSyncedAntonBattle(state.Battle)
+	var visible map[uint16]bool
+	if synced {
+		visible = s.currentAntonPartyDisplayVisible(session, state)
+	} else {
+		visible = s.currentRaidPartyRewardDisplayMembers(session, state)
+	}
+	var shown []uint16
 	for _, peer := range peers {
 		if visible[peer.CharID] && currentAntonPhaseClearCount(state.Battle, peer.CharID) >= state.Battle.AntonRewards.Phases[state.Battle.Phase].MinimumClears {
-			card := raid.RewardDisplayCard{CharacterID: peer.CharID, CardType: byte(len(cards) + 1)}
-			if selected := state.Battle.RewardCards[state.Battle.Phase][peer.CharID]; selected != nil && selected.Committed {
-				card.CardType = selected.Card
-				card.Items = currentAntonPartyDisplayItems(selected.Plan)
-			}
-			cards = append(cards, card)
+			shown = append(shown, peer.CharID)
 		}
+	}
+	if synced {
+		if len(shown) == 0 || len(shown) > 4 {
+			return fmt.Errorf("Anton reward party exceeds native four-card layout")
+		}
+		// 客户端收到 587 {4,0} 即自行创建 4 张未翻开背面牌（owner=-1）。
+		// 仅当接收者本人普通牌已提交后才附带本队已翻开的 NOTI600 kind=1（绝不在 stage=1 提前写入队友 owner）。
+		if self := state.Battle.RewardCards[state.Battle.Phase][session.selectedCharacterID]; self != nil && self.Committed {
+			committedCards := currentAntonSyncedCommittedPartyCards(shown, state.Battle.RewardCards[state.Battle.Phase])
+			if len(committedCards) > 0 {
+				body, err := raid.BuildRewardListBody(1, committedCards)
+				if err != nil {
+					return err
+				}
+				packets = append(packets, currentAntonRewardPacket{opcode: 600, body: body})
+			}
+		}
+		return s.sendCurrentAntonRewardPackets(session, state, packets, true)
+	}
+	var cards []raid.RewardDisplayCard
+	for _, id := range shown {
+		card := raid.RewardDisplayCard{CharacterID: id, CardType: byte(len(cards) + 1)}
+		if selected := state.Battle.RewardCards[state.Battle.Phase][id]; selected != nil && selected.Committed {
+			card.CardType = selected.Card
+			card.Items = currentAntonPartyDisplayItems(selected.Plan)
+		}
+		cards = append(cards, card)
 	}
 	if len(cards) == 0 || len(cards) > 4 {
 		return fmt.Errorf("Anton reward party exceeds native four-card layout")
@@ -341,7 +439,9 @@ func (s *Service) freezeCurrentAntonPartyCard(session *gameSession, captured run
 		return currentAntonRewardCard{}, raid.RewardCommand{}, raid.ErrRewardOwnership
 	}
 	b := live.Battle
-	if b.Phase > 1 || !b.RewardCardReady[b.Phase][session.selectedCharacterID] || requested > 3 {
+	readyForCard := b.Phase <= 1 && (b.RewardCardReady[b.Phase][session.selectedCharacterID] ||
+		currentRaidSyncedAntonFlow(b.RewardFlow[b.Phase]) && !b.RewardFlow[b.Phase].PartyOpenAt.IsZero())
+	if b.Phase > 1 || !readyForCard || requested > 3 {
 		return currentAntonRewardCard{}, raid.RewardCommand{}, raid.ErrRewardIneligible
 	}
 	result, err := prepareCurrentAntonResultProjection(*live, 0)
@@ -350,6 +450,9 @@ func (s *Service) freezeCurrentAntonPartyCard(session *gameSession, captured run
 	}
 	member := live.Members[runtimeRaidMemberIndex(*live, session.selectedCharacterID)]
 	if flow := b.RewardFlow[b.Phase]; flow != nil {
+		if currentRaidSyncedAntonFlow(flow) && flow.PartyOpenAt.IsZero() {
+			return currentAntonRewardCard{}, raid.RewardCommand{}, raid.ErrRewardIneligible
+		}
 		found := false
 		for _, owner := range flow.Recipients {
 			if owner.CharacterID == member.CharID {
@@ -468,15 +571,26 @@ func (s *Service) handleCurrentAntonRewardCard(session *gameSession, op uint16, 
 	}
 	s.raidMu.Lock()
 	live := s.runtimeRaidByMemberLocked(session.selectedCharacterID)
+	var syncedSnapshot runtimeRaidState
+	haveSyncedSnapshot := false
 	if live != nil && live.Battle != nil && live.Battle.InstanceID == command.InstanceID && live.Battle.Phase == command.Phase {
 		selected := live.Battle.RewardCards[command.Phase][session.selectedCharacterID]
 		if selected != nil && selected.Plan.Fingerprint == command.Fingerprint && selected.Card == command.Card {
-			markCurrentRaidCardCommitted(selected, time.Now(), true)
+			now := time.Now()
+			markCurrentRaidCardCommitted(selected, now, true)
 			selected.Plan.FateGranted = result.Plan.FateGranted
 			recordCurrentAntonRewardCardRefresh(selected, result)
 			if flow := live.Battle.RewardFlow[command.Phase]; flow != nil {
 				flow.PartyManual = true
-				markCurrentAntonPartyCommittedLocked(flow, time.Now())
+				wasCommitted := !flow.PartyCommittedAt.IsZero()
+				if markCurrentAntonPartyCommittedLocked(flow, now) && !wasCommitted && currentRaidSyncedAntonFlow(flow) {
+					s.logInfo(currentRaidSyncStageLogMessage, "kind", currentRaidSyncStageLogKind, "stage", "party_all_committed",
+						"raid_key", live.RaidKey, "instance_id", flow.InstanceID, "phase", flow.Phase, "after_open_ms", now.Sub(flow.PartyOpenAt).Milliseconds())
+				}
+			}
+			if currentRaidSyncedAntonBattle(live.Battle) {
+				syncedSnapshot = cloneRuntimeRaidState(*live)
+				haveSyncedSnapshot = true
 			}
 		}
 	}
@@ -485,7 +599,15 @@ func (s *Service) handleCurrentAntonRewardCard(session *gameSession, op uint16, 
 	markCurrentRaidCardCommitted(&card, time.Now(), true)
 	recordCurrentAntonRewardCardRefresh(&card, result)
 	items := currentAntonPartyDisplayItems(card.Plan)
-	display, err := raid.BuildRewardListBody(1, []raid.RewardDisplayCard{{CharacterID: session.selectedCharacterID, CardType: card.Card, Items: items}})
+	displayCards := []raid.RewardDisplayCard{{CharacterID: session.selectedCharacterID, CardType: card.Card, Items: items}}
+	if haveSyncedSnapshot {
+		// 已翻牌门禁放行瞬间，一次性下发本队当前全部已翻开的牌（早翻队友 + 自己刚翻的牌），
+		// 此时本人客户端 100% 已在 stage=2（已过 0x01F1E870），所有牌面一次翻开且绝不被重置锁死。
+		if syncedCards := s.currentAntonSyncedVisibleCommittedPartyCards(session, syncedSnapshot); len(syncedCards) > 0 {
+			displayCards = syncedCards
+		}
+	}
+	display, err := raid.BuildRewardListBody(1, displayCards)
 	if err != nil {
 		return err
 	}
@@ -502,5 +624,12 @@ func (s *Service) handleCurrentAntonRewardCard(session *gameSession, op uint16, 
 	// The periodic flow projects current-squad reveals to viewers whose movie
 	// is finished. Their completion predicate remains tied to their own row.
 	s.logGameEvent(session, "game-raid-party-card-committed", "raid_key", state.RaidKey, "phase", command.Phase, "card", card.Card, "replayed", result.Replayed, "at", time.Now().Unix())
+	if currentRaidSyncedAntonBattle(state.Battle) {
+		// 立刻给同队队友推送这张已翻开的牌（不等下一秒时钟），并推进团队奖励落库。
+		if haveSyncedSnapshot {
+			s.queueCurrentRaidDungeonProgress(syncedSnapshot)
+		}
+		s.queueCurrentAntonRewardFlows()
+	}
 	return s.sendCurrentLukeLocalPartyCompletion(session, state)
 }
