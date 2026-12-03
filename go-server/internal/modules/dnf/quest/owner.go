@@ -732,13 +732,14 @@ func seekingMissingMask(ctx context.Context, inventory dnfrepo.InventoryReposito
 	if err != nil || !ok {
 		return 0
 	}
+	now := time.Now().UTC()
 	var mask int64
 	for index, itemID := range itemIDs {
 		required := int64(1)
 		if index < len(counts) && counts[index] > 0 {
 			required = counts[index]
 		}
-		if countItemInMain(record, itemID) < required && index < 63 {
+		if countItemInMainAt(record, itemID, now) < required && index < 63 {
 			mask |= 1 << index
 		}
 	}
@@ -746,9 +747,16 @@ func seekingMissingMask(ctx context.Context, inventory dnfrepo.InventoryReposito
 }
 
 func countItemInMain(record dnfrepo.InventoryRecord, itemID int64) int64 {
+	return countItemInMainAt(record, itemID, time.Now().UTC())
+}
+
+func countItemInMainAt(record dnfrepo.InventoryRecord, itemID int64, now time.Time) int64 {
 	var total int64
 	for key, stack := range record.Slots {
 		if !strings.HasPrefix(key, "0:") || stack.ItemID != itemID {
+			continue
+		}
+		if !now.IsZero() && !stack.ExpireAt.IsZero() && !now.Before(stack.ExpireAt.UTC()) {
 			continue
 		}
 		if stack.Count <= 0 {

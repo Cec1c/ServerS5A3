@@ -122,6 +122,8 @@ func (s *Service) sendUpperCSharpSelectInit(session *gameSession, request []byte
 				s.logGameEvent(session, "game-upper-select-character-quest-load-failed",
 					"char_id", charID,
 					"error", err)
+			} else if hasSelectedQuests {
+				selectedQuests, _ = s.reconcileStaleSeekingActiveQuestTriggers(ctx, session, repos, selectedQuests, "select_character_ack")
 			}
 		}
 	}

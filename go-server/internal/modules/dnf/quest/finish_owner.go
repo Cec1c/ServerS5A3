@@ -529,12 +529,13 @@ func (o *Owner) ApplyFinishSettlement(
 			input.AllocateItem,
 			completionKey,
 			input.Progression,
+			now,
 		)
 		if err != nil {
 			return err
 		}
 		requiredItems := finishRequiredItemRules(catalog, costDefinition, eligibility)
-		consumedItems, err := consumeFinishRequiredItems(&inventory, &accountInventory, requiredItems)
+		consumedItems, err := consumeFinishRequiredItemsAt(&inventory, &accountInventory, requiredItems, now)
 		if err != nil {
 			return err
 		}
@@ -838,6 +839,7 @@ func settleFinishTerminalChildren(
 	allocator FinishItemAllocator,
 	parentCompletionKey string,
 	tables *progression.Tables,
+	now time.Time,
 ) ([]FinishTerminalChildSettlement, []FinishCommittedItem, []FinishConsumedItem, []FinishCommittedCurrency, error) {
 	if len(children) == 0 {
 		return nil, nil, nil, nil, nil
@@ -858,10 +860,11 @@ func settleFinishTerminalChildren(
 				child.questID,
 			)
 		}
-		childConsumed, err := consumeFinishRequiredItems(
+		childConsumed, err := consumeFinishRequiredItemsAt(
 			inventory,
 			accountInventory,
 			finishRequiredItemRules(catalog, child.definition, eligibility),
+			now,
 		)
 		if err != nil {
 			return nil, nil, nil, nil, err
@@ -1349,6 +1352,15 @@ func consumeFinishRequiredItems(
 	account *dnfrepo.AccountInventoryRecord,
 	rules []RewardItemRule,
 ) ([]FinishConsumedItem, error) {
+	return consumeFinishRequiredItemsAt(record, account, rules, time.Time{})
+}
+
+func consumeFinishRequiredItemsAt(
+	record *dnfrepo.InventoryRecord,
+	account *dnfrepo.AccountInventoryRecord,
+	rules []RewardItemRule,
+	now time.Time,
+) ([]FinishConsumedItem, error) {
 	if len(rules) == 0 {
 		return nil, nil
 	}
@@ -1408,7 +1420,7 @@ func consumeFinishRequiredItems(
 	for itemID, count := range required {
 		held := int64(0)
 		for _, candidate := range candidatesByItem[itemID] {
-			held += finishRequiredItemAvailableCount(candidate.stack, candidate.accountShared)
+			held += finishRequiredItemAvailableCountAt(candidate.stack, candidate.accountShared, now)
 			if held >= count {
 				break
 			}
@@ -1438,7 +1450,7 @@ func consumeFinishRequiredItems(
 			if !exists || stack.ItemID != itemID {
 				return nil, ErrFinishRequiredItemsMissing
 			}
-			available := finishRequiredItemAvailableCount(stack, candidate.accountShared)
+			available := finishRequiredItemAvailableCountAt(stack, candidate.accountShared, now)
 			if available <= 0 {
 				continue
 			}
@@ -1504,7 +1516,18 @@ func finishStackAvailableCount(stack dnfrepo.ItemStack) int64 {
 	return 1
 }
 
+func finishStackExpiredAt(stack dnfrepo.ItemStack, now time.Time) bool {
+	return !now.IsZero() && !stack.ExpireAt.IsZero() && !now.Before(stack.ExpireAt.UTC())
+}
+
 func finishRequiredItemAvailableCount(stack dnfrepo.ItemStack, accountShared bool) int64 {
+	return finishRequiredItemAvailableCountAt(stack, accountShared, time.Time{})
+}
+
+func finishRequiredItemAvailableCountAt(stack dnfrepo.ItemStack, accountShared bool, now time.Time) int64 {
+	if finishStackExpiredAt(stack, now) {
+		return 0
+	}
 	if accountShared && stack.Count <= 0 {
 		return 0
 	}
