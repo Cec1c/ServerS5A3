@@ -70,7 +70,7 @@ func TestRealPVFExpertJobExperienceAfterCommit(t *testing.T) {
 				}
 				config.Extractors[extractorID] = extractor
 				t.Cleanup(func() { config.Extractors[extractorID] = originalExtractor })
-				repos := expertSharedRecipeFixture(t, dnfexpertjob.Recipe{RecipeItemID: recipe.RecipeItemID, Materials: recipe.Materials})
+				repos := expertSharedRecipeFixture(t, dnfexpertjob.Recipe{RecipeItemID: recipe.RecipeItemID, Materials: recipe.BeadCraftMaterials()})
 				inv, _, _ := repos.Inventory.Load(ctx, "19")
 				inv.Slots["0:75"] = dnfrepo.ItemStack{ItemID: 3619, Count: 1}
 				inv.Slots["0:76"] = dnfrepo.ItemStack{ItemID: extractorID, Count: 1}

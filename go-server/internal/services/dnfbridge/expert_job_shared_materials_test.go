@@ -117,7 +117,8 @@ func TestRealPVFExpertCompoundUsesAccountWarehouse(t *testing.T) {
 		ctx := context.Background()
 		enchanter, _ := jobs.Enchanter()
 		recipe := enchanter.CardRecipes[10015129]
-		repos := expertSharedRecipeFixture(t, dnfexpertjob.Recipe{RecipeItemID: recipe.RecipeItemID, Materials: recipe.Materials})
+		beadMaterials := recipe.BeadCraftMaterials()
+		repos := expertSharedRecipeFixture(t, dnfexpertjob.Recipe{RecipeItemID: recipe.RecipeItemID, Materials: beadMaterials})
 		inv, _, _ := repos.Inventory.Load(ctx, "19")
 		inv.Slots["0:75"] = dnfrepo.ItemStack{ItemID: 3619, Count: 2, Extra: map[string]string{"enchant_upgrade_count": "2"}}
 		if err := repos.Inventory.Save(ctx, inv); err != nil {
@@ -141,7 +142,7 @@ func TestRealPVFExpertCompoundUsesAccountWarehouse(t *testing.T) {
 		}
 		afterAccount, _, _ := repos.AccountInventory.Load(ctx, "account-1")
 		shared := false
-		for _, material := range recipe.Materials {
+		for _, material := range beadMaterials {
 			if fixed, ok := dnfrepo.AccountWarehouseSlotForItem(material.ItemID); ok {
 				shared = true
 				if afterAccount.Slots[dnfrepo.AccountSharedInventorySlotKey(fixed)].Count != material.Count*2 {

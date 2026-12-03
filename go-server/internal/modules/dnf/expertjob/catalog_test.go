@@ -2,6 +2,7 @@ package expertjob
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 )
 
@@ -77,8 +78,15 @@ func TestPlanEnchanterBeadAndStoreUseCardQualificationAndEndurance(t *testing.T)
 	recipes := &Config{JobType: EnchanterType, ExperienceThresholds: []int64{10, 20}, Recipes: map[int64]Recipe{}}
 	enchanter := &EnchanterConfig{
 		Recipes: recipes, InitialEndurance: 300, EnduranceReduction: 3, EnduranceMinimumLevel: 1,
-		CardRecipes: map[int64]EnchanterCardRecipe{100: {Qualification: 1, RecipeItemID: 100, RequiredLevel: 1, Materials: []RecipeEntry{{ItemID: 300, Count: 2}}}},
-		Cards:       map[int64]EnchanterCard{200: {Qualification: 1}}, BeadByCard: map[int64]int64{200: 400},
+		CardRecipes: map[int64]EnchanterCardRecipe{100: {
+			Qualification: 1,
+			RecipeItemID:  100,
+			RequiredLevel: 1,
+			Materials:     []RecipeEntry{{ItemID: 300, Count: 2}},
+			BeadMaterials: []RecipeEntry{{ItemID: 2610041, Count: 3}},
+		}},
+		Cards:                 map[int64]EnchanterCard{200: {Qualification: 1}},
+		BeadByCard:            map[int64]int64{200: 400},
 		CardExperienceByLevel: map[int]EnchanterCardExperienceRule{1: {Level: 1, SuccessRates: [5]int{100, 70, 60, 50, 0}, MinimumExperienceGain: 3, MaximumExperienceGain: 6}},
 	}
 	catalog := &Catalog{configs: map[byte]*Config{EnchanterType: recipes}, enchanter: enchanter}
@@ -91,9 +99,15 @@ func TestPlanEnchanterBeadAndStoreUseCardQualificationAndEndurance(t *testing.T)
 	if err != nil || !bead.Success || bead.BeadItemID != 400 || bead.ExperienceGain != 6 || bead.FinalExperience != 6 {
 		t.Fatalf("bead plan=%+v error=%v", bead, err)
 	}
+	if want := []RecipeEntry{{ItemID: 300, Count: 2}, {ItemID: 2610041, Count: 3}}; !reflect.DeepEqual(bead.Recipe.BeadCraftMaterials(), want) {
+		t.Fatalf("bead craft materials=%+v want=%+v", bead.Recipe.BeadCraftMaterials(), want)
+	}
 	store, err := catalog.PlanEnchanterStore(0, 100, 200, 3, func(int) int { return 99 })
 	if err != nil || store.Success || store.EnduranceReduction != 3 || store.ExperienceGain != 0 || store.FinalExperience != 0 {
 		t.Fatalf("store plan=%+v error=%v", store, err)
+	}
+	if want := []RecipeEntry{{ItemID: 300, Count: 2}}; !reflect.DeepEqual(store.Recipe.Materials, want) {
+		t.Fatalf("store materials=%+v want=%+v (must not charge bead soul essences)", store.Recipe.Materials, want)
 	}
 	if _, err := catalog.PlanEnchanterStore(0, 100, 200, 2, nil); err != ErrMachineEndurance {
 		t.Fatalf("low-endurance error=%v", err)

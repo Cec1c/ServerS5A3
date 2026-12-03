@@ -44,7 +44,8 @@ func TestRealPVFLegendaryEnchanterBeadBatch(t *testing.T) {
 		t.Fatal("no enchanter")
 	}
 	recipe := cfg.CardRecipes[10159564]
-	if recipe.RecipeItemID != 10159564 || len(recipe.Materials) == 0 || cfg.BeadByCard[10159184] != 10159230 {
+	beadMaterials := recipe.BeadCraftMaterials()
+	if recipe.RecipeItemID != 10159564 || len(beadMaterials) == 0 || cfg.BeadByCard[10159184] != 10159230 {
 		t.Fatal("real recipe changed")
 	}
 	for _, level := range []int{9, 10, 11} {
@@ -88,7 +89,7 @@ func TestRealPVFLegendaryEnchanterBeadBatch(t *testing.T) {
 			ctx := context.Background()
 			// Reuse the shared-material fixture's ordinary-card exemption; the
 			// actual learned recipe and level are set below from the real PVF.
-			repos := expertSharedRecipeFixture(t, dnfexpertjob.Recipe{RecipeItemID: 10015129, Materials: recipe.Materials})
+			repos := expertSharedRecipeFixture(t, dnfexpertjob.Recipe{RecipeItemID: 10015129, Materials: beadMaterials})
 			character, _, _ := repos.Character.Load(ctx, "19")
 			character.Name = "r134"
 			character.Stats["expert_job_exp"] = cfg.Recipes.ExperienceThresholds[9]
@@ -122,7 +123,7 @@ func TestRealPVFLegendaryEnchanterBeadBatch(t *testing.T) {
 				x.Extra["equipment_lock_state"] = "1"
 				inv.Slots["0:75"] = x
 			case "short-material":
-				m := recipe.Materials[0]
+				m := beadMaterials[0]
 				if fixed, shared := dnfrepo.AccountWarehouseSlotForItem(m.ItemID); shared {
 					a, _, _ := repos.AccountInventory.Load(ctx, "account-1")
 					key := dnfrepo.AccountSharedInventorySlotKey(fixed)
@@ -204,7 +205,7 @@ func TestRealPVFLegendaryEnchanterBeadBatch(t *testing.T) {
 					}
 				}
 				account, _, _ := repos.AccountInventory.Load(ctx, "account-1")
-				for _, m := range recipe.Materials {
+				for _, m := range beadMaterials {
 					var got int64
 					if fixed, shared := dnfrepo.AccountWarehouseSlotForItem(m.ItemID); shared {
 						got = account.Slots[dnfrepo.AccountSharedInventorySlotKey(fixed)].Count
