@@ -213,7 +213,7 @@ func TestSwordmanForestDedupeStillSettlesAndReplaysOldActive(t *testing.T) {
 	}
 	profileSource := finishProgressionSource{
 		dnfprofession.DefaultCharacterList: "0 `Swordman/Swordman.chr`\n",
-		"character/Swordman/Swordman.chr":  "[initial value]\n[skill]\n1 1\n[/skill]\n[growtype 6]\n[skill]\n281 1\n[/skill]\n",
+		"character/Swordman/Swordman.chr":  "[initial value]\n[skill]\n1 1\n[/skill]\n[growtype 6]\n[skill]\n305 1 281 1 282 1 283 1\n[/skill]\n",
 		dnfskill.DefaultList:               "0 `SwordmanSkill.lst`\n",
 		"skill/SwordmanSkill.lst":          "1 `Swordman/a.skl` 281 `Swordman/b.skl`\n",
 		"skill/Swordman/a.skl":             "[name]\n`a`\n[type]\n`[active]`\n",

@@ -28,7 +28,7 @@ func loadRealScriptPVFCatalogForClientList(t *testing.T) (*Catalog, *dnfpvf.Inde
 	if err != nil {
 		t.Fatal(err)
 	}
-	index, err := dnfpvf.Build(context.Background(), archive, dnfpvf.BuildOptions{Lists: []string{DefaultList}})
+	index, err := dnfpvf.Build(context.Background(), archive, dnfpvf.BuildOptions{Lists: []string{DefaultList, dnfpvf.CharacterList}})
 	if err != nil {
 		t.Fatal(err)
 	}

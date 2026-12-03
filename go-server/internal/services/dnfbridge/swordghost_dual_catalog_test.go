@@ -24,15 +24,17 @@ func swordGhostBridgeCatalogs(t *testing.T, enabled bool) *Service {
 	source := initialEquipmentMemSource{
 		dnfpvf.CharacterList: "0 `male.chr`\n",
 		"character/male.chr": "[initial value]\n[skill]\n1 1\n[/skill]\n[growtype 1]\n[growtype 2]\n[growtype 3]\n[growtype 4]\n[growtype 5]\n",
-		skill.DefaultList:    "1 `base.skl`\n281 `grant.skl`\n282 `awake.skl`\n",
+		skill.DefaultList:    "1 `base.skl`\n281 `grant.skl`\n282 `awake.skl`\n283 `move.skl`\n305 `mastery.skl`\n",
 		"skill/base.skl":     "[name]\n`base`\n[maximum level]\n20\n",
 		"skill/grant.skl":    "[name]\n`grant`\n[maximum level]\n20\n[required level range]\n2\n",
 		"skill/awake.skl":    "[name]\n`awake`\n[maximum level]\n20\n",
+		"skill/move.skl":     "[name]\n`move`\n[maximum level]\n20\n",
+		"skill/mastery.skl":  "[name]\n`mastery`\n[maximum level]\n20\n",
 		quest.DefaultList:    "3145 `story.qst`\n",
 		"n_quest/story.qst":  "[grade]\n`[epic]`\n[type]\n`[meet npc]`\n[level]\n1 99\n[job]\n`[all]`\n",
 	}
 	if enabled {
-		source["character/male.chr"] += "[growtype 6]\n[skill]\n281 1\n[/skill]\n[awakening 1]\n[awakening skill]\n282 1\n[/awakening skill]\n"
+		source["character/male.chr"] += "[growtype 6]\n[skill]\n305 1 281 1 282 1 283 1\n[/skill]\n[awakening 1]\n[awakening skill]\n282 1\n[/awakening skill]\n"
 	}
 	s := &Service{}
 	catalog, err := s.loadSkillCatalog(context.Background(), source)

@@ -14,7 +14,7 @@ func TestSwordGhostDualProfilesKeepExistingBranchesAndGrantAwakenings(t *testing
 	for _, enabled := range []bool{false, true} {
 		t.Run(fmt.Sprint(enabled), func(t *testing.T) {
 			source := profileSource{
-				skill.DefaultList: "1 `base.skl`\n2 `first.skl`\n3 `awake.skl`\n",
+				skill.DefaultList: "1 `base.skl`\n2 `first.skl`\n3 `awake.skl`\n281 `base.skl`\n282 `base.skl`\n283 `base.skl`\n305 `base.skl`\n",
 				"skill/base.skl":  "[name]\n`base`\n",
 				"skill/first.skl": "[name]\n`first`\n",
 				"skill/awake.skl": "[name]\n`awake`\n",
@@ -27,7 +27,7 @@ func TestSwordGhostDualProfilesKeepExistingBranchesAndGrantAwakenings(t *testing
 					text += fmt.Sprintf("[growtype %d]\n", section)
 				}
 				if job == 0 && enabled {
-					text += "[growtype 6]\n[skill]\n2 1\n[/skill]\n[awakening 1]\n[awakening skill]\n3 1\n[/awakening skill]\n"
+					text += "[growtype 6]\n[skill]\n2 1 305 1 281 1 282 1 283 1\n[/skill]\n[awakening 1]\n[awakening skill]\n3 1\n[/awakening skill]\n"
 				}
 				source["character/"+name] = text
 			}
@@ -82,7 +82,12 @@ func TestSwordGhostDualProfilesKeepExistingBranchesAndGrantAwakenings(t *testing
 }
 
 func TestSwordGhostProfileCapabilityIgnoresCommentSections(t *testing.T) {
-	for _, suffix := range []string{"// [growtype 6]\n", "// optional fifth branch: [growtype 6]\n"} {
+	for _, suffix := range []string{
+		"// [growtype 6]\n",
+		"// optional fifth branch: [growtype 6]\n",
+		// Exact base grants of the legacy Asura section retained in Pack A.
+		"[growtype 6]\n[skill]\n8 1 25 1 65 1 20 1 94 1 27 1 33 1 37 1 56 1 187 1\n[/skill]\n[awakening 1]\n",
+	} {
 		source := profileSource{
 			skill.DefaultList:    "1 `base.skl`\n",
 			"skill/base.skl":     "[name]\n`base`\n",
@@ -103,6 +108,12 @@ func TestSwordGhostProfileCapabilityIgnoresCommentSections(t *testing.T) {
 		}
 		if profiles.SwordGhostEnabled() || catalog.SwordGhostEnabled() {
 			t.Fatalf("non-section enabled Sword Ghost: %q", suffix)
+		}
+		if _, err := profiles.PlanTransition(0, 0, Request{Kind: KindClassChange, ChainType: 1, GrowNumber: 5}); err == nil {
+			t.Fatalf("unsupported fifth branch accepted: %q", suffix)
+		}
+		if _, err := profiles.PlanTransition(0, 5, Request{Kind: KindAwakening, ChainType: 2, GrowNumber: 1}); err == nil {
+			t.Fatalf("unsupported fifth branch awakening accepted: %q", suffix)
 		}
 	}
 }

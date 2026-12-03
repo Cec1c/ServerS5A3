@@ -33,7 +33,7 @@ func TestSwordGhostDualCatalogLearningIntervals(t *testing.T) {
 				"character/other.chr": "[growtype 6]\n",
 			}
 			if enabled {
-				source["character/male.chr"] += "[growtype 6]\n"
+				source["character/male.chr"] += "[growtype 6]\n[skill]\n305 1 281 1 282 1 283 1\n[/skill]\n"
 			}
 			index, err := dnfpvf.Build(context.Background(), source, dnfpvf.BuildOptions{Lists: []string{DefaultList, dnfpvf.CharacterList}})
 			if err != nil {

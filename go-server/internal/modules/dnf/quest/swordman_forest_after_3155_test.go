@@ -57,7 +57,7 @@ func loadSwordmanForest3155(t *testing.T, source catalogTestSource) *Catalog {
 	t.Helper()
 	// This fixture represents a package with the optional CHR branch.
 	source[dnfpvf.CharacterList] = "0 `swordman.chr`\n"
-	source["character/swordman.chr"] = "[growtype 6]\n[/growtype 6]\n"
+	source["character/swordman.chr"] = "[growtype 6]\n[skill]\n305 1 281 1 282 1 283 1\n[/skill]\n[/growtype 6]\n"
 	index, err := dnfpvf.Build(context.Background(), source, dnfpvf.BuildOptions{Lists: []string{DefaultList, dnfpvf.CharacterList}})
 	if err != nil {
 		t.Fatal(err)
