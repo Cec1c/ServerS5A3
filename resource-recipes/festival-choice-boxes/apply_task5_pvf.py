@@ -97,7 +97,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--cli", default=os.getenv("PVF_CLI", "E:/90/tools/PVF-CLI/dist/pvf.exe"))
+    parser.add_argument("--cli", default=os.getenv("PVF_CLI", "pvf.exe"))
     args=parser.parse_args()
     src,dst=args.input.resolve(strict=True),args.output.resolve()
     if dst.exists() or src==dst:
@@ -115,8 +115,11 @@ def main():
             edits.append({"path":path,"before_sha256":expected,"data_type":1,
                           "tokens":corrected_tokens(path,data["tokens"])})
         plan=root/"plan.json"
+        h=hashlib.sha256()
         with src.open("rb") as stream:
-            digest=hashlib.file_digest(stream,"sha256").hexdigest()
+            for chunk in iter(lambda: stream.read(1<<20), b""):
+                h.update(chunk)
+        digest=h.hexdigest()
         plan.write_text(json.dumps({"schema":2,"input_sha256":digest,"edits":edits},ensure_ascii=False),encoding="utf8")
         for command in ("patch","verify"):
             receipt = subprocess.check_output([args.cli,command,"--pvf",src,"--out",dst,"--plan",plan])

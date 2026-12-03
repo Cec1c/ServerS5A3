@@ -1,0 +1,238 @@
+{
+  "schema": 1,
+  "scope": [
+    "N01",
+    "N02",
+    "N03",
+    "N04",
+    "N05",
+    "N23"
+  ],
+  "excludedAlreadyPublic": {
+    "N06": "resource-recipes/20261127-selected-public/client/party-render/build_party_v4.py (PR #142)"
+  },
+  "distribution": "source and procedural/hash-bound recipes only; no cumulative EXE/PVF/NPK binaries",
+  "gameExecutedForThisPublication": false,
+  "proceduralAssets": {
+    "account-stats-v2/build_account_stats_npk.py": {
+      "output": "sprite_interface_privateaccountstats001.NPK",
+      "entry": "sprite/interface/privateaccountstats001/accountstats.img",
+      "bytes": 12530,
+      "sha256": "f064a9a25b58fd6c021875357bc7f56fb2eca39f48283b5883d9b91c0ee1deae",
+      "externalImageDependencies": false
+    }
+  },
+  "files": [
+    {
+      "path": "account-stats-v2/AccountStats.refactored.xui",
+      "size": 33367,
+      "sha256": "545d60225907dbbba48b3bcea75ac5e6a1ad3e2a94503e02fe911a52188186d1"
+    },
+    {
+      "path": "account-stats-v2/build_account_stats_npk.py",
+      "size": 24797,
+      "sha256": "ec1604160f2924e21758bee9345c93078fb74101a5b22feb3f212d70ce94c579"
+    },
+    {
+      "path": "account-stats-v2/patch_dnf_account_stats.py",
+      "size": 27573,
+      "sha256": "1de1d157c62e46b201f47bb2d7040119418410b44c01ddb7ebc3cb3f75a53907"
+    },
+    {
+      "path": "account-stats-v2/README.md",
+      "size": 2392,
+      "sha256": "f321b73b81ee5a80985216c0167a2e5db59f14d7085f52f7c38bd63947538508"
+    },
+    {
+      "path": "fiendwar-rosen-blackscreen-v3/build_candidate_v3.py",
+      "size": 23648,
+      "sha256": "062bd1852ad2e17d8499612ca82004e1a67947ac39e0dda2146939be57450396"
+    },
+    {
+      "path": "fiendwar-rosen-blackscreen-v3/README.md",
+      "size": 2732,
+      "sha256": "f278e78847277b91642edcaf6fcaa55d8e3ef3124db8abf640b9b92fa15378d2"
+    },
+    {
+      "path": "fiendwar-rosen-blackscreen-v3/verify_candidate_v3.py",
+      "size": 21769,
+      "sha256": "ab04e927ccc6103caea6e9d8c240be7d59930b9329245aa59eb596f71f2f1831"
+    },
+    {
+      "path": "imefix/build_imefix_exe.py",
+      "size": 12481,
+      "sha256": "a8d45310930e0db1089ed5b756745fd6ddeaee9fe4f95d48a84efa883132c5d7"
+    },
+    {
+      "path": "imefix/imefix_carrier.cpp",
+      "size": 24828,
+      "sha256": "bb9c1c434b2ab229587fd42e9b110eb43d7beb2813901147f31067bbe43770b3"
+    },
+    {
+      "path": "imefix/README.md",
+      "size": 2134,
+      "sha256": "71cc6f3f40bb8d1e6b5b07b05a00011c27df5d8a55417cd1f11b3d7c27e92e1a"
+    },
+    {
+      "path": "imefix/verify_imefix_exe.py",
+      "size": 16674,
+      "sha256": "d5b76a6d04a90d20e2481654dabc8da88621105d355fe62ceb17ca3fa3e14cf8"
+    },
+    {
+      "path": "README.md",
+      "size": 3414,
+      "sha256": "1024c4227463f37d4a1e344364537d8ca72d1827a84cadbccc22ed9724483aa5"
+    },
+    {
+      "path": "requirements.txt",
+      "size": 77,
+      "sha256": "d029bf3a94de3bc841d85d789d126604e827a562f2ea67059c738b05e30e5e72"
+    },
+    {
+      "path": "town-fps-and-raid-ui/client-p0/build_p0_exe.py",
+      "size": 13682,
+      "sha256": "7c780c216872a469e4495aba721f817109f9ecee3c590c972247073a3f5b2359"
+    },
+    {
+      "path": "town-fps-and-raid-ui/client-p0/crowd.inc",
+      "size": 10683,
+      "sha256": "45675e6e275e93d90be8670f472ea103764856498b0fd9f1888a7feb71c9bdbf"
+    },
+    {
+      "path": "town-fps-and-raid-ui/client-p0/crowd_hooks.py",
+      "size": 388,
+      "sha256": "1b57af444e61fef7dca25386ed31e090d089d068e7ed0686e6e58eedc0785341"
+    },
+    {
+      "path": "town-fps-and-raid-ui/client-p0/p0_carrier.cpp",
+      "size": 162,
+      "sha256": "f1a370680c6120336dca6e5f2ede897f60caa56268cf1471d3da2fd432a18ca3"
+    },
+    {
+      "path": "town-fps-and-raid-ui/client-p0/test_p0_crowd.py",
+      "size": 23169,
+      "sha256": "b524db33b1d1e4c59b8ccaa288b1e203c64cf7228283f64c3c91895d74b87ab0"
+    },
+    {
+      "path": "town-fps-and-raid-ui/client-p0/verify_p0_exe.py",
+      "size": 15733,
+      "sha256": "47f798e031d64cc1dff7fcb7eeec996cecc028e59778b1a54fabd6be2d582202"
+    },
+    {
+      "path": "town-fps-and-raid-ui/client-p1/build_p1_exe.py",
+      "size": 14632,
+      "sha256": "05511273b769ad40395e8d3c5ca74c052844901dc1269541087e6758fafdea07"
+    },
+    {
+      "path": "town-fps-and-raid-ui/client-p1/p1_carrier.cpp",
+      "size": 7796,
+      "sha256": "a93b0f1042e3ef8ca30a09e829cd881f77001a83f4678db22a70bc49a8cb443c"
+    },
+    {
+      "path": "town-fps-and-raid-ui/client-p1/p1_format.inc",
+      "size": 1968,
+      "sha256": "a7896e242ccb994ad8db074348462154f9274ce79e5633b76525a4212307bdb3"
+    },
+    {
+      "path": "town-fps-and-raid-ui/client-p1/p1_names.inc",
+      "size": 12961,
+      "sha256": "b4b11f6ffaf5eb381780dffc1328b973b1c4a89ef54a81dd1a57275ce3ffcd76"
+    },
+    {
+      "path": "town-fps-and-raid-ui/client-p1/p1_names_hooks.py",
+      "size": 321,
+      "sha256": "9b20c0a3e6a91764b8ea1f606a7e68cd209f3dd83e8cb3a3422a81414fd790eb"
+    },
+    {
+      "path": "town-fps-and-raid-ui/client-p1/verify_format.py",
+      "size": 18828,
+      "sha256": "9d4a511804a6e7b5fbc458ad169ac856ec25bd61db11deb1ad54809598a2887a"
+    },
+    {
+      "path": "town-fps-and-raid-ui/client-p1/verify_names.py",
+      "size": 26706,
+      "sha256": "ae7a11c52d7cf88a0e41682a4fc3c6db468644f3a182cdd91d65276d90174203"
+    },
+    {
+      "path": "town-fps-and-raid-ui/client-p1/verify_p1_exe.py",
+      "size": 14005,
+      "sha256": "6a058c234ffa134635a62246d8281350af4f7683e59eb341a08e87de610d9930"
+    },
+    {
+      "path": "town-fps-and-raid-ui/client-p1/verify_sprites.py",
+      "size": 45577,
+      "sha256": "0e58a16b3215c18d95790c821ef74ef97388b66727b97f02c32451512b39ed9a"
+    },
+    {
+      "path": "town-fps-and-raid-ui/client-raid/build_raid_exe.py",
+      "size": 15353,
+      "sha256": "b731dc5f12be33a877a6d71f53f3b39e824bb61c62dc3de701d00f5c3cd3794a"
+    },
+    {
+      "path": "town-fps-and-raid-ui/client-raid/verify_raid_exe.py",
+      "size": 32174,
+      "sha256": "78f8b442b00af38f6dbef7b5104bb52d596e25534342cb86f7f2068f90266857"
+    },
+    {
+      "path": "town-fps-and-raid-ui/README.md",
+      "size": 3078,
+      "sha256": "a20b619e4ef739bdfc237f1bf4354f470d8c4e90ec9ccd7e12edcea82d93c01d"
+    },
+    {
+      "path": "weapon-skin-sound/build_hook.py",
+      "size": 8709,
+      "sha256": "a0944e6a0c7bc895ae239b2d0da934187cd479a1128e550cfdfb82ee61a023e5"
+    },
+    {
+      "path": "weapon-skin-sound/build_test.py",
+      "size": 3472,
+      "sha256": "b5558c9bea627cb7c2b22c4911e5e5ce5a4985cfac3742763df4fc0eb266f709"
+    },
+    {
+      "path": "weapon-skin-sound/README.md",
+      "size": 2644,
+      "sha256": "ef263565a9c9fcc7c56da2513061c845102080062061614ce6b88b5f60fb7929"
+    },
+    {
+      "path": "weapon-skin-sound/src/weapon_sound.cpp",
+      "size": 4091,
+      "sha256": "071e48dcd62bfb8c7a0b3fbd634b6f74df20f696247f91782231aedd9e697ce6"
+    },
+    {
+      "path": "weapon-skin-sound/test/branch_harness.cpp",
+      "size": 9093,
+      "sha256": "9a75e0b33cc45529be1d1bbe413a4a8bf8bf67a13923b91e8a30c1290f5dd5c5"
+    },
+    {
+      "path": "weapon-skin-sound/tools/disasm_base.py",
+      "size": 1321,
+      "sha256": "ef21a10f9c9bc2c7e366bc60705e1ea07c2bfce9e42fad969a67deed4c7a69a6"
+    },
+    {
+      "path": "weapon-skin-sound/tools/disasm_raw.py",
+      "size": 950,
+      "sha256": "12edc7c6ae05042a60115a23dab2c60017a6477612a5d185bf5ab2883b99e06f"
+    },
+    {
+      "path": "weapon-skin-sound/tools/inspect_imports.py",
+      "size": 593,
+      "sha256": "283f507c34660875b7ab077c769c011f0bc8b3c54de02da46de5f270290eebde"
+    },
+    {
+      "path": "weapon-skin-sound/tools/inspect_pe.py",
+      "size": 990,
+      "sha256": "a3e9bf93093bf7230554963ef20703bb4c76cfbcb1a3bd0b425336a88481c8bc"
+    },
+    {
+      "path": "weapon-skin-sound/tools/scan_constants.py",
+      "size": 813,
+      "sha256": "8d297891807fdb74fe7b23102d0184843c424cfc5aa4dccc306dc85a428287c8"
+    },
+    {
+      "path": "weapon-skin-sound/verify_integration.py",
+      "size": 8552,
+      "sha256": "d3084f903fd5f8a8a269b05989c25dccd0df1c381bcd1db7b0976c1decf1bb34"
+    }
+  ],
+  "file_count": 42
+}
