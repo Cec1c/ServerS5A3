@@ -841,6 +841,7 @@ func TestGuildPresencePersistMinIntervalDefaultThrottlesSecondWrite(t *testing.T
 
 	s, peers, repos, _ := guildPresenceFixture(t)
 	s.options.guildPresencePersistMinInterval = opts.guildPresencePersistMinInterval
+	s.options.guildPresenceRosterPush = true
 	loc := time.FixedZone("UTC+8", 8*3600)
 	t0 := time.Date(2026, 11, 18, 12, 0, 0, 0, loc).UTC()
 	s.gameplayTimers = &processGameplayTimeQueue{now: func() time.Time { return t0 }}

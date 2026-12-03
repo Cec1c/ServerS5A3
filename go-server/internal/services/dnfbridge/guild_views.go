@@ -360,7 +360,7 @@ func (s *Service) handleCurrentGuildMemberListObservedBoundShared(bound boundGam
 	}()
 	s.logInfo("dnfbridge guild roster request", "conn_id", session.connID,
 		"char_id", session.selectedCharacterID, "opcode", opcode)
-	if source == "client" {
+	if source == "client" && !sessionInitialTownLoading(session, bound.character) {
 		s.markCurrentGuildMemberListRequested(session)
 	}
 	if !s.boundGameSessionCharacterCurrent(bound) {

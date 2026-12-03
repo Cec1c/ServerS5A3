@@ -740,6 +740,7 @@ type options struct {
 	guildPresenceCoalesceWindow     time.Duration
 	guildPresencePersistMinInterval time.Duration
 	guildSameChannelRosterPrime     bool
+	guildPresenceRosterPush         bool
 }
 
 func optionsFromConfig(cfg config.ServiceConfig) options {
@@ -976,6 +977,7 @@ func optionsFromConfig(cfg config.ServiceConfig) options {
 	opts.guildPresenceCoalesceWindow = readGuildPresenceCoalesceWindow()
 	opts.guildPresencePersistMinInterval = readGuildPresencePersistMinInterval()
 	opts.guildSameChannelRosterPrime = readGuildSameChannelRosterPrime()
+	opts.guildPresenceRosterPush = readGuildPresenceRosterPush()
 	opts.partyPeerSelfEndpoint = readPartyPeerSelfEndpointMode(
 		envString(partyPeerSelfEndpointEnv, ""))
 	// CS op2 端口字节序（2026-09-25 本轮厂商实测配对）：**默认 be**（端口大端、同一结构里

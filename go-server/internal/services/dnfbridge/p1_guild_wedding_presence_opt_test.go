@@ -472,6 +472,7 @@ func TestP1GuildPresencePersistMinIntervalThrottlesSafelyAndRespectsBoundaries(t
 	t0 := time.Date(2026, 11, 16, 5, 59, 0, 0, loc).UTC()
 	s.gameplayTimers = &processGameplayTimeQueue{now: func() time.Time { return t0 }}
 	s.options.guildPresencePersistMinInterval = 180 * time.Second
+	s.options.guildPresenceRosterPush = true
 
 	// 确保成员 "2" 的 JoinedAt 早于 t0。
 	reg, err := dnfguild.Load(context.Background(), repos.Settings)
