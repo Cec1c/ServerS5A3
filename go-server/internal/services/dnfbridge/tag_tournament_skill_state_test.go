@@ -226,6 +226,7 @@ func TestTagSkillStateUnlearnedBuffSkillAllowsEntryAndPreservesStore(t *testing.
 	} {
 		t.Run("paired_"+tc.name, func(t *testing.T) {
 			t.Setenv("DNFBRIDGE_BUFF_GROUP_SYNC", "on")
+			t.Setenv("DNFBRIDGE_TAG_BUFF_GROUP_SYNC", "on")
 			s, p, g := tagSkillStateFixture(t)
 			ctx := context.Background()
 			if err := g.Inventory.Save(ctx, repo.InventoryRecord{

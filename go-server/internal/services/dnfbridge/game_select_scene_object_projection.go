@@ -206,7 +206,7 @@ func (s *Service) buildCurrentSceneObjectListBodyForSessionInContextWithPolicy(
 			"mode0_actor_state_event_arg", mode0ActorStateEventArg,
 			"mode0_actor_state_event_arg_ok", mode0ActorStateEventArgOK,
 			"mode0_sub20042f0_visual_state", mode0VisualState,
-			"mode0_sub20042f0_normal_town", mode0VisualStateOK && mode0VisualState == currentSceneNormalTownVisualState,
+			"mode0_sub20042f0_normal_town", mode0VisualStateOK && mode0VisualState&^byte(currentAwakeningAvatarUserStateMask) == currentSceneNormalTownVisualState,
 			"mode0_raw_state_source", mode0RawSource,
 			"mode0_raw_state_ok", mode0RawOK,
 			"mode0_raw_state_head_hex", mode0RawHeadHex,
