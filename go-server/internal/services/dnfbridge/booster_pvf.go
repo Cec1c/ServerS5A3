@@ -105,12 +105,6 @@ func resolveCurrentBoosterDefinitionForCharacter(
 				len(definition.SelectionCategory),
 			)
 		}
-		definition.CompactArmorCategories = make(map[uint16]bool)
-		if definition.SelectionRequired == 0 {
-			for category, rows := range definition.SelectionCategory {
-				definition.CompactArmorCategories[category] = currentBoosterCompleteArmorCategory(catalog, rows)
-			}
-		}
 		for category, candidates := range definition.SelectionCategory {
 			defaults := 0
 			for _, candidate := range candidates {
@@ -184,8 +178,8 @@ func parseCurrentBoosterSelectionCatalog(
 	var equipmentSeparate byte
 	var equipmentUpgradeTable currentBoosterUpgradeTable
 	result := make([]currentBoosterSelectionCandidate, 0, 8)
-	seen := make(map[uint32]currentBoosterSelectionCandidate)
-	categorySeen := make(map[uint16]map[uint32]struct{})
+	seen := make(map[currentBoosterSelectionCandidate]bool)
+	categorySeen := make(map[uint16]map[uint32]currentBoosterSelectionCandidate)
 	categories := make(map[uint16][]currentBoosterSelectionCandidate)
 	defaults := make(map[uint16]map[uint32]struct{})
 	selectionNum := document.Ints("booster selection num")
@@ -238,7 +232,7 @@ func parseCurrentBoosterSelectionCatalog(
 			}
 			inCategory = true
 			categories[categoryID] = make([]currentBoosterSelectionCandidate, 0, 8)
-			categorySeen[categoryID] = make(map[uint32]struct{})
+			categorySeen[categoryID] = make(map[uint32]currentBoosterSelectionCandidate)
 			continue
 		case "/booster select category":
 			if !inCategory {
@@ -358,6 +352,11 @@ func parseCurrentBoosterSelectionCatalog(
 			categoryKind, option := int64(0), int64(0)
 			if stride == 4 {
 				categoryKind, option = values[offset+2], values[offset+3]
+				// -1 is the native unset byte in avatar rows. The grant uses
+				// the separately confirmed avatar attribute from the request.
+				if option == -1 && categoryKind != 0 {
+					option = math.MaxUint8
+				}
 			}
 			if itemID <= 0 || itemID > math.MaxUint32 || count <= 0 || count > currentBoosterMaxRewardUnits || option < 0 || option > math.MaxUint8 {
 				return nil, nil, fmt.Errorf("selection section=%q invalid row=%v", section.Name, values[offset:offset+stride])
@@ -378,15 +377,16 @@ func parseCurrentBoosterSelectionCatalog(
 					candidate.EquipmentUpgradeTable = equipmentUpgradeTable
 				}
 			}
-			if previous, duplicate := seen[candidate.ItemID]; duplicate {
-				if previous != candidate {
-					return nil, nil, fmt.Errorf("selection item=%d has conflicting rows", candidate.ItemID)
-				}
-			} else {
-				seen[candidate.ItemID] = candidate
+			// Redemption is keyed by (category, item). Native categories can
+			// share an item while prescribing different quantities or defaults.
+			if !seen[candidate] {
+				seen[candidate] = true
 				result = append(result, candidate)
 			}
-			if _, duplicate := categorySeen[categoryID][candidate.ItemID]; duplicate {
+			if previous, duplicate := categorySeen[categoryID][candidate.ItemID]; duplicate {
+				if previous != candidate {
+					return nil, nil, fmt.Errorf("selection category=%d item=%d has conflicting rows", categoryID, candidate.ItemID)
+				}
 				if categoryReopened || (len(selectionNum) == 1 && selectionNum[0] > 0) {
 					// The native rows may repeat an identical item. Requests select
 					// IDs, not row indices; for a positive explicit selection count
@@ -400,7 +400,7 @@ func parseCurrentBoosterSelectionCatalog(
 				}
 				return nil, nil, fmt.Errorf("selection category=%d has duplicate item=%d", categoryID, candidate.ItemID)
 			}
-			categorySeen[categoryID][candidate.ItemID] = struct{}{}
+			categorySeen[categoryID][candidate.ItemID] = candidate
 			categories[categoryID] = append(categories[categoryID], candidate)
 		}
 	}
@@ -426,37 +426,10 @@ func parseCurrentBoosterSelectionCatalog(
 	return result, categories, nil
 }
 
-// The compact UI carries a complete five-piece armor choice. Its identity is
-// the runtime definition, not the item number of one historical event.
-func currentBoosterCompleteArmorCategory(catalog *pvfDungeonDropCatalog, rows []currentBoosterSelectionCandidate) bool {
-	if len(rows) != 5 {
-		return false
-	}
-	parts := map[string]bool{"[coat]": false, "[pants]": false, "[shoulder]": false, "[shoes]": false, "[waist]": false}
-	for _, row := range rows {
-		if row.Count != 1 || row.CategoryKind != 0 || row.Option != 0 {
-			return false
-		}
-		item, err := catalog.ResolveItem(row.ItemID)
-		if err != nil || item.Kind != dungeonDropItemEquipment {
-			return false
-		}
-		seen, valid := parts[item.EquipmentType]
-		if !valid || seen {
-			return false
-		}
-		parts[item.EquipmentType] = true
-	}
-	return true
-}
-
 func currentBoosterSelectedCandidates(
 	definition currentBoosterDefinition,
 	request currentBoosterOpenRequest,
 ) ([]currentBoosterSelectionCandidate, error) {
-	if request.CompactArmorSet && (!definition.CompactArmorCategories[request.SelectionContext] || definition.SelectionRequired != 0 || len(request.Selections) != 5) {
-		return nil, errCurrentBoosterSelectionInvalid
-	}
 	if len(request.Selections) == 0 {
 		return nil, errCurrentBoosterSelectionInvalid
 	}
@@ -500,12 +473,15 @@ func currentBoosterSelectedCandidates(
 				request.SelectionContext,
 			)
 		}
+		if request.PartialAttributes && request.AttributeItems[choice.ItemID] != (candidate.CategoryKind != 0) {
+			return nil, fmt.Errorf("%w: attribute record mismatch for item=%d", errCurrentBoosterSelectionInvalid, choice.ItemID)
+		}
 		if candidate.CategoryKind != 0 {
 			// Avatar category rows carry the client-selected attribute byte.
 			// The fourth PVF integer is not that runtime choice: the live
 			// eight-piece writer sends different values for hat/hair/top/etc.
 			candidate.Option = choice.Option
-		} else if candidate.Option != choice.Option {
+		} else if !request.PartialAttributes && candidate.Option != choice.Option {
 			return nil, fmt.Errorf("%w: item=%d option=%d want=%d", errCurrentBoosterSelectionInvalid, choice.ItemID, choice.Option, candidate.Option)
 		}
 		selected = append(selected, candidate)

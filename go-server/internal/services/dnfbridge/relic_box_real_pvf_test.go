@@ -149,7 +149,7 @@ func TestRelicCompactSelectionRejectsForgedRequests(t *testing.T) {
 	for _, id := range relicArmorChoices[0] {
 		category = append(category, currentBoosterSelectionCandidate{ItemID: id, Count: 1})
 	}
-	def := currentBoosterDefinition{Source: dungeonDropItemDefinition{ItemID: 490008265}, SelectionCategory: map[uint16][]currentBoosterSelectionCandidate{0: category}, CompactArmorCategories: map[uint16]bool{0: true}}
+	def := currentBoosterDefinition{Source: dungeonDropItemDefinition{ItemID: 490008265}, SelectionCategory: map[uint16][]currentBoosterSelectionCandidate{0: category}}
 	if _, err := currentBoosterSelectedCandidates(def, req); err != nil {
 		t.Fatal(err)
 	}
