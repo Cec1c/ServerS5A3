@@ -220,9 +220,9 @@ func (s *Service) handleSaveGameOption1(session *gameSession, body []byte) error
 	var err error
 	awakeningHandled := false
 	if s.options.currentClientVersion == "official-24.9" && session.selectedCharacterID != 0 {
-		if value, known := currentAwakeningAvatarOption(blob); known {
+		if opts, known := currentAccountVisualOptionsFromBlob(blob); known {
 			awakeningHandled = true
-			changed, err = s.saveCurrentAwakeningAvatarGameOption(session, accountID, blob, value)
+			changed, err = s.saveCurrentAwakeningAvatarGameOption(session, accountID, blob, opts)
 		}
 	}
 	if !awakeningHandled {

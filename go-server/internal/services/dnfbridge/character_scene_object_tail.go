@@ -136,11 +136,19 @@ func writeCurrentSceneObjectEntryTailWithCreatureAndAdventureName(writer *packet
 	writer.writeByte(0)                                         // sub_2004E00
 	writer.writeUint16(0)                                       // sub_2004E00
 	writeCurrentHonorExpertState(writer, character)             // sub_2003150 HonorExpert {u32 level, u64 progress EXP}
-	// Native mode0 restores account option 74 from the inverse of bit 4
-	// in this byte (22C61D6). Preserve the other normal-town visual flags.
+	// Native mode0 restores account option 1 (control 109 grow-type/awakening
+	// effect) positively from bit 1 (022C61B2) and option 74 (control 130
+	// awakening costume) from the inverse of bit 4 (022C61D6). Preserve the
+	// other normal-town visual flags (bit 2 = 0x04) and default to enabled
+	// when user_state_bits has not been persisted yet.
 	visualState := currentSceneNormalTownVisualState
-	if hasCharacter {
-		visualState |= byte(character.Stats["user_state_bits"] & currentAwakeningAvatarUserStateMask)
+	if hasCharacter && character.Stats != nil {
+		if bits, exists := character.Stats["user_state_bits"]; exists {
+			if bits&currentGrowTypeEffectUserStateMask == 0 {
+				visualState &^= byte(currentGrowTypeEffectUserStateMask)
+			}
+			visualState |= byte(bits & currentAwakeningAvatarUserStateMask)
+		}
 	}
 	writer.writeByte(visualState)
 	writer.writeUint32(0)                                      // sub_20042F0 后的对象 flag dword

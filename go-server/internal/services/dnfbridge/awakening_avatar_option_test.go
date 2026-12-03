@@ -24,6 +24,7 @@ func TestAwakeningAvatarOptionSaveUpdatesOnlyNativeAwakeningBit(t *testing.T) {
 		t.Fatal(err)
 	}
 	previous := make([]byte, 186)
+	previous[2] = 1
 	previous[148] = 1
 	if err = s.saveAccountGameOptionValues(session, "account-1", map[string]string{"main_game_option_hex": hex.EncodeToString(previous)}); err != nil {
 		t.Fatal(err)
@@ -58,6 +59,25 @@ func TestAwakeningAvatarOptionSaveUpdatesOnlyNativeAwakeningBit(t *testing.T) {
 	if err != nil || saved.Stats["user_state_bits"] != 0x0b {
 		t.Fatalf("enable saved bits=%v err=%v", saved.Stats, err)
 	}
+	// Toggle control 109 (word 1: grow-type / awakening effect) independently.
+	current[2] = 0
+	if err = s.handleSaveGameOption1(session, testLengthPrefixedBlob(current)); err != nil {
+		t.Fatal(err)
+	}
+	if packets = drainUpperPackets(t, c); len(packets) != 1 || packets[0].msgID != 357 || hex.EncodeToString(packets[0].body) != "130009" {
+		t.Fatalf("disable control 109 did not clear bit1 only: %+v", packets)
+	}
+	saved, _, err = repos.Character.Load(context.Background(), "19")
+	if err != nil || saved.Stats["user_state_bits"] != 0x09 {
+		t.Fatalf("disable control 109 saved bits=%v err=%v", saved.Stats, err)
+	}
+	current[2] = 1
+	if err = s.handleSaveGameOption1(session, testLengthPrefixedBlob(current)); err != nil {
+		t.Fatal(err)
+	}
+	if packets = drainUpperPackets(t, c); len(packets) != 1 || packets[0].msgID != 357 || hex.EncodeToString(packets[0].body) != "13000b" {
+		t.Fatalf("enable control 109 did not restore bit1: %+v", packets)
+	}
 }
 
 func TestAwakeningAvatarOptionFirstSaveSetsBit4AndPreservesBit3(t *testing.T) {
@@ -74,6 +94,7 @@ func TestAwakeningAvatarOptionFirstSaveSetsBit4AndPreservesBit3(t *testing.T) {
 	}
 
 	blob := make([]byte, 186)
+	blob[2] = 1
 	if err = s.handleSaveGameOption1(session, testLengthPrefixedBlob(blob)); err != nil {
 		t.Fatal(err)
 	}
@@ -210,6 +231,8 @@ func TestAwakeningAvatarOptionEntrySyncsWithoutAccountNotice(t *testing.T) {
 			}
 			service.repositoryProvider = func() (dnfrepo.Group, bool) { return repos, true }
 			blob := make([]byte, 186)
+			blob[2] = 0
+			blob[148] = 0
 			if err = service.saveAccountGameOptionValues(session, character.AccountID, map[string]string{
 				"main_game_option_hex": hex.EncodeToString(blob),
 			}); err != nil {
@@ -220,8 +243,8 @@ func TestAwakeningAvatarOptionEntrySyncsWithoutAccountNotice(t *testing.T) {
 				t.Fatal(err)
 			}
 			saved, _, err := repos.Character.Load(ctx, "1")
-			if err != nil || saved.Stats["user_state_bits"] != 0x1b {
-				t.Fatalf("entry did not sync bit4: bits=%v err=%v", saved.Stats, err)
+			if err != nil || saved.Stats["user_state_bits"] != 0x19 {
+				t.Fatalf("entry did not sync bit1=0 and bit4=1: bits=%v err=%v", saved.Stats, err)
 			}
 		})
 	}
@@ -229,12 +252,16 @@ func TestAwakeningAvatarOptionEntrySyncsWithoutAccountNotice(t *testing.T) {
 
 func TestAwakeningAvatarOptionIgnoresEntryAndUnprovenFrames(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		size  int
-		value byte
-		entry bool
+		name   string
+		size   int
+		word1  byte
+		word74 byte
+		entry  bool
 	}{
-		{"old_blob", 178, 0, false}, {"invalid_bool", 186, 2, false}, {"entry_template", 186, 0, true},
+		{"old_blob", 178, 0, 0, false},
+		{"invalid_word74", 186, 1, 2, false},
+		{"invalid_word1", 186, 2, 1, false},
+		{"entry_template", 186, 0, 0, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, session, c, _ := testGameOptionFixture(t)
@@ -244,7 +271,12 @@ func TestAwakeningAvatarOptionIgnoresEntryAndUnprovenFrames(t *testing.T) {
 				session.townSceneReadyCharacterID = 0
 			}
 			blob := make([]byte, tc.size)
-			blob[148] = tc.value
+			if tc.size >= 4 {
+				blob[2] = tc.word1
+			}
+			if tc.size >= 150 {
+				blob[148] = tc.word74
+			}
 			if e := s.handleSaveGameOption1(session, testLengthPrefixedBlob(blob)); e != nil {
 				t.Fatal(e)
 			}
@@ -259,8 +291,19 @@ func TestAwakeningAvatarEquipmentRebuildPreservesOption(t *testing.T) {
 	s, session, conn, _ := testGameOptionFixture(t)
 	s.options.currentClientVersion = "official-24.9"
 	blob := make([]byte, 186)
-	for _, value := range []byte{0, 1, 0} {
-		blob[148] = value
+	for _, tc := range []struct {
+		word1  byte
+		word74 byte
+		want   byte
+	}{
+		{0, 0, 0x14},
+		{0, 1, 0x04},
+		{1, 0, 0x16},
+		{1, 1, 0x06},
+		{0, 1, 0x04},
+	} {
+		blob[2] = tc.word1
+		blob[148] = tc.word74
 		if err := s.handleSaveGameOption1(session, testLengthPrefixedBlob(blob)); err != nil {
 			t.Fatal(err)
 		}
@@ -270,9 +313,8 @@ func TestAwakeningAvatarEquipmentRebuildPreservesOption(t *testing.T) {
 		}
 		packet, _ := splitGameServerUpperPacket(t, conn.write.Bytes())
 		flags, ok := currentSceneObjectTailVisualStateForLog(packet.Body)
-		want := currentSceneNormalTownVisualState | ((1 - value) << 4)
-		if packet.Header.MsgID != 2 || !ok || flags != want {
-			t.Fatalf("saved word74=%d, equipment mode0 visual flags=%#x, want %#x", value, flags, want)
+		if packet.Header.MsgID != 2 || !ok || flags != tc.want {
+			t.Fatalf("saved word1=%d word74=%d, equipment mode0 visual flags=%#x, want %#x", tc.word1, tc.word74, flags, tc.want)
 		}
 	}
 }
@@ -288,6 +330,7 @@ func TestAwakeningAvatarTownReselectionUsesAccountChoiceInFirstActor(t *testing.
 	if err != nil || !found {
 		t.Fatalf("load character: found=%v err=%v", found, err)
 	}
+	// Both control 109 (word 1 = 0) and control 130 (word 74 = 0) disabled -> mode0 byte 0x14.
 	if err := s.saveAccountGameOptionValues(session, ch.AccountID, map[string]string{
 		"main_game_option_hex": hex.EncodeToString(make([]byte, 186)),
 	}); err != nil {
@@ -308,8 +351,8 @@ func TestAwakeningAvatarTownReselectionUsesAccountChoiceInFirstActor(t *testing.
 			}
 			actors++
 			flags, ok := currentSceneObjectTailVisualStateForLog(packet.Body)
-			if !ok || flags != currentSceneNormalTownVisualState|0x10 {
-				t.Fatalf("character %d actor %d visual flags=%#x", id, actors, flags)
+			if !ok || flags != 0x14 {
+				t.Fatalf("character %d actor %d visual flags=%#x, want 0x14", id, actors, flags)
 			}
 		}
 		if actors == 0 {
