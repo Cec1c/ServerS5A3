@@ -415,6 +415,8 @@ func (s *Service) enterCurrentExpertJobStore(session *gameSession, ownerID uint1
 		s.expertJobVisitors = make(map[*gameSession]uint16)
 	}
 	s.expertJobVisitors[session] = ownerID
+	s.noteTownInteraction(session, ownerID)
+	s.noteTownInteraction(store.OwnerSession, session.selectedCharacterID)
 	return cloneCurrentExpertJobStore(store), true
 }
 
@@ -541,6 +543,9 @@ func (s *Service) broadcastCurrentExpertJobStoreCreate(store *currentExpertJobSt
 				defer s.expertJobStoreMu.Unlock()
 				return s.isCurrentExpertJobStoreActiveLocked(ownerID, store)
 			}, func() error {
+				if err := s.ensureTownNoticeActor(peer, store.OwnerSession, ownerID); err != nil {
+					return err
+				}
 				if err := s.sendGameUpperRawClass(peer.Session, currentExpertJobStoreCreateNotification, peerBody, 0); err != nil {
 					s.logGameEvent(peer.Session, "game-expert-job-store-broadcast-failed",
 						"source", source,
@@ -551,6 +556,9 @@ func (s *Service) broadcastCurrentExpertJobStoreCreate(store *currentExpertJobSt
 				return nil
 			}, true, nil)
 			sent = append(sent, peer.CharacterID)
+			continue
+		}
+		if err := s.ensureTownNoticeActor(peer, store.OwnerSession, store.OwnerCharacterID); err != nil {
 			continue
 		}
 		if err := s.sendGameUpperRawClass(peer.Session, currentExpertJobStoreCreateNotification, body, 0); err != nil {

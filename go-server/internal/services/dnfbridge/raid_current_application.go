@@ -143,7 +143,7 @@ func (s *Service) handleCurrentRaidApproval(session *gameSession, op uint16, req
 		s.raidMu.Unlock()
 		return s.sendRaidCommandFailure(session, op)
 	}
-	member, placed := appendRuntimeRaidMemberWithLegalGroup(state, runtimeRaidMemberState{CharID: row.CharKey, Name: row.Name, Level: uint32(row.Level), Job: row.Job, GrowType: row.Grow, UserState: 1, HPPercent: 100, MPPercent: 100})
+	member, placed := s.appendRuntimeRaidMemberWithLegalGroupLocked(state, runtimeRaidMemberState{CharID: row.CharKey, Name: row.Name, Level: uint32(row.Level), Job: row.Job, GrowType: row.Grow, UserState: 1, HPPercent: 100, MPPercent: 100})
 	if !placed {
 		s.mu.Unlock()
 		s.raidMu.Unlock()

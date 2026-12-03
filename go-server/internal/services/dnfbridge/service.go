@@ -132,6 +132,7 @@ type Service struct {
 	pvpDailyCatalog             *dnfpvp.Catalog         // protected by initialEquipmentMu
 	pvpTotalCatalog             *dnfpvp.Catalog         // protected by initialEquipmentMu
 	pvpFatigueRules             *currentPVPFatigueRules // protected by initialEquipmentMu
+	visualConfig                townVisibilityFile
 	tradeMu                     sync.Mutex
 	itemTrades                  map[uint16]*onlineItemTrade
 	expertJobStoreMu            sync.Mutex
@@ -141,6 +142,7 @@ type Service struct {
 	expertJobVisitors           map[*gameSession]uint16
 	raidMu                      sync.Mutex
 	raids                       map[uint32]*runtimeRaidState
+	raidKeyByMember             map[uint16]uint32 // protected by raidMu
 	currentRaidDisconnects      map[uint16]currentRaidDisconnectSeat
 	currentRaidRefreshRevision  uint64 // raidMu; orders snapshots before per-owner enqueue
 	// Protected by raidMu; bounds queued deadline cleanup to one worker per runtime.
@@ -217,6 +219,7 @@ type Service struct {
 	// dungeonRuleSource lets focused tests provide the exact approved PVF texts
 	// they exercise. Production leaves it nil and uses initialEquipmentArchive.
 	dungeonRuleSource         initialEquipmentTextSource
+	raidAdmissionRuleCache    raidAdmissionRuleCache
 	weeklyCatalogMu           sync.Mutex
 	weeklyCatalog             *onlineevent.WeeklyCatalog
 	ordinaryCatalogMu         sync.Mutex

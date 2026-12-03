@@ -106,6 +106,8 @@ func (s *Service) beginOnlineItemTradeState(first, second *gameSession, opening 
 	}
 	s.itemTrades[firstID] = trade
 	s.itemTrades[secondID] = trade
+	s.noteTownInteraction(first, secondID)
+	s.noteTownInteraction(second, firstID)
 	return trade
 }
 

@@ -26,7 +26,7 @@ func (s *Service) currentTownDisplayOnlyProjection(target *gameSession, actor on
 	}
 	switch source {
 	case "town_copresence_actor_state_newcomer_to_existing", "town_copresence_actor_state_existing_to_newcomer",
-		"town_copresence_actor_state_after_finish_loading":
+		"town_copresence_actor_state_after_finish_loading", townVisualInstallSource:
 	default:
 		return false
 	}

@@ -134,8 +134,14 @@ func (s *Service) broadcastCurrentWeddingPeerBody(actor boundGameSessionCharacte
 // Receiver discovery can inspect dungeon scopes. Keep it outside wedding.mu;
 // callers that serialize a state refresh may only lock around the final read
 // and send after this snapshot has been collected.
-func (s *Service) currentWeddingPeerReceivers(actor boundGameSessionCharacter) map[uint16]boundGameSessionCharacter {
-	peers := make(map[uint16]boundGameSessionCharacter)
+type weddingVisualReceiver struct {
+	boundGameSessionCharacter
+	town        bool
+	edgeVersion uint64
+}
+
+func (s *Service) currentWeddingPeerReceivers(actor boundGameSessionCharacter) map[uint16]weddingVisualReceiver {
+	peers := make(map[uint16]weddingVisualReceiver)
 	if !s.boundGameSessionCharacterCurrent(actor) {
 		return peers
 	}
@@ -150,37 +156,43 @@ func (s *Service) currentWeddingPeerReceivers(actor boundGameSessionCharacter) m
 				continue
 			}
 			if other, ready := s.currentDungeonPartyRunKey(peer.session); ready && other == key {
-				peers[peer.character] = peer
+				peers[peer.character] = weddingVisualReceiver{boundGameSessionCharacter: peer}
 			}
 		}
 	} else if s.onlinePlayers != nil {
-		for _, p := range s.onlinePlayers.PeersInSameArea(actor.character) {
+		for _, p := range s.onlinePlayers.visualPeers(actor.character, true, true) {
 			peer, online := s.onlineGameSessionCharacterSnapshot(p.CharacterID)
 			if !online || peer.session != p.Session {
 				continue
 			}
 			if _, inDungeon := s.currentDungeonPartyRunKey(peer.session); !inDungeon {
-				peers[peer.character] = peer
+				peers[peer.character] = weddingVisualReceiver{boundGameSessionCharacter: peer, town: true, edgeVersion: p.visualVersion}
 			}
 		}
 	}
 	return peers
 }
 
-func (s *Service) sendCurrentWeddingPeerBody(actor boundGameSessionCharacter, body []byte, peers map[uint16]boundGameSessionCharacter) error {
+func (s *Service) sendCurrentWeddingPeerBody(actor boundGameSessionCharacter, body []byte, peers map[uint16]weddingVisualReceiver) error {
 	if len(body) != 14 {
 		return nil
 	}
 	payload := append([]byte(nil), body...)
 	var err error
 	for _, peer := range peers {
-		if !s.boundGameSessionCharacterCurrent(peer) || !s.boundGameSessionCharacterCurrent(actor) {
+		if !s.boundGameSessionCharacterCurrent(peer.boundGameSessionCharacter) || !s.boundGameSessionCharacterCurrent(actor) {
+			continue
+		}
+		valid := func() bool {
+			return !peer.town || s.onlinePlayers.visualCurrent(peer.character, actor.character, peer.edgeVersion, true)
+		}
+		if !valid() {
 			continue
 		}
 		if peer.session.events != nil && peer.session.events.loop != nil {
 			peer := peer
 			if postErr := s.tryPostGameSessionCharacterEvent(peer.session, "wedding-peer-info", peer.character, peer.generation, func() error {
-				if !s.boundGameSessionCharacterCurrent(peer) || !s.boundGameSessionCharacterCurrent(actor) {
+				if !valid() || !s.boundGameSessionCharacterCurrent(peer.boundGameSessionCharacter) || !s.boundGameSessionCharacterCurrent(actor) {
 					return nil
 				}
 				if sendErr := s.sendGameUpperRawClass(peer.session, 1013, payload, 0); sendErr != nil {

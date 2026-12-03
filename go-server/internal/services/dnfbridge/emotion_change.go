@@ -85,7 +85,7 @@ func (s *Service) refreshCurrentEmotionActors(ctx context.Context, identity boun
 	if !found || charID != identity.character || !current() {
 		return nil
 	}
-	for _, peer := range s.onlinePlayers.PeersInSameArea(charID) {
+	for _, peer := range s.onlinePlayers.visualPeers(charID, true, true) {
 		peerIdentity, ok := s.boundGameSessionCharacterSnapshot(peer.Session)
 		if !ok || peerIdentity.character != peer.CharacterID {
 			continue
@@ -103,7 +103,7 @@ func (s *Service) refreshCurrentEmotionActors(ctx context.Context, identity boun
 			s.logGameEvent(session, "game-change-emotion-peer-refresh-failed", "peer_char_id", peer.CharacterID, "reason", err)
 			continue
 		}
-		if !current() || !s.boundGameSessionCharacterCurrent(peerIdentity) || !s.onlinePlayers.PeerInSameArea(charID, peer.CharacterID) {
+		if !current() || !s.boundGameSessionCharacterCurrent(peerIdentity) || !s.onlinePlayers.visualCurrent(peer.CharacterID, charID, peer.visualVersion, true) {
 			continue
 		}
 		if hasLoop {
@@ -113,7 +113,7 @@ func (s *Service) refreshCurrentEmotionActors(ctx context.Context, identity boun
 				return s.boundGameSessionCharacterCurrent(identity) &&
 					s.boundGameSessionCharacterCurrent(peerIdentity) &&
 					peer.Session.townSceneReadyCharacterID == peer.CharacterID &&
-					s.onlinePlayers.PeerInSameArea(charID, peer.CharacterID)
+					s.onlinePlayers.visualCurrent(peer.CharacterID, charID, peer.visualVersion, true)
 			}
 			s.queueTownPeerDeliveryPolicy(peer, "town_emotion_change_peer_mode0", valid, func() error {
 				if sendErr := s.sendGameUpperRawClass(peer.Session, uint16(dnfenum.CmdPacketSetUDPIPPort), peerBody, 0); sendErr != nil {

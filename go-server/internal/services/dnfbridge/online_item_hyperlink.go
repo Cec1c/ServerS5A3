@@ -125,6 +125,7 @@ func (s *Service) handleCurrentItemHyperlinkMessage(session *gameSession, typ ui
 	if err := s.sendGameUpperSuccess(session, typ, nil); err != nil {
 		return err
 	}
+	s.pinTownSpeaker(session)
 	recipients := []*gameSession{session}
 	recipients = append(recipients, s.currentAreaChatPeerSessions(session, sourceID)...)
 	sent := 0
@@ -134,6 +135,25 @@ func (s *Service) handleCurrentItemHyperlinkMessage(session *gameSession, typ ui
 			continue
 		}
 		notice := buildCurrentItemHyperlinkNoticeBody(group, sourceID, request.Message, request.Items)
+		if recipient != session && recipient.events != nil && recipient.events.loop != nil {
+			if peer, ok := s.onlinePlayers.PlayerForCharacter(recipientIdentity.character); ok && peer.Session == recipient && s.ordinaryVisualTown(peer) {
+				s.queueTownPeerDelivery(peer, "town_visibility_item_link", nil, func() error {
+					if err := s.ensureTownNoticeActor(peer, session, sourceID); err != nil {
+						return err
+					}
+					return s.sendGameUpperRawClassCodec(recipient, currentItemHyperlinkNotifyOpcode, notice, 0, true)
+				})
+				sent++
+				continue
+			}
+		}
+		if recipient != session {
+			if peer, ok := s.onlinePlayers.PlayerForCharacter(recipientIdentity.character); ok && peer.Session == recipient {
+				if err := s.ensureTownNoticeActor(peer, session, sourceID); err != nil {
+					continue
+				}
+			}
+		}
 		if err := s.sendGameUpperRawClassCodec(recipient, currentItemHyperlinkNotifyOpcode, notice, 0, true); err != nil {
 			if recipient == session {
 				return err

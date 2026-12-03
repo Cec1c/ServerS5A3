@@ -199,13 +199,13 @@ func (s *Service) sendCurrentRuntimeRaidProfilesWithBatch(session *gameSession, 
 }
 
 func (s *Service) sendCurrentRuntimeRaidProfilesWithBatchForActors(session *gameSession, state runtimeRaidState, batch *currentCrossSceneProfileBatch, actors map[uint16]bool) error {
-	peer, err := batch.peer(session)
+	_, viewerAccount, viewerCurrent, viewerOK, err := batch.viewerAccess(session)
 	if err != nil {
 		return raidProfilePreparationError(err)
 	}
 	visible := func() bool {
-		return peer != nil && peer.current(s) && session.loginPacketSeen && session.accountFromToken &&
-			peer.account == s.accountIDForSession(session) && s.currentRaidInfoContextVisible(session, state)
+		return viewerOK && viewerCurrent() && session.loginPacketSeen && session.accountFromToken &&
+			viewerAccount == s.accountIDForSession(session) && s.currentRaidInfoContextVisible(session, state)
 	}
 	if !visible() {
 		return nil
@@ -247,13 +247,13 @@ func (s *Service) sendCurrentRuntimeRaidProfilesWithBatchForActors(session *game
 }
 
 func (s *Service) sendCurrentRuntimeRaidProfilesIncrementalWithBatchForActors(session *gameSession, state runtimeRaidState, batch *currentCrossSceneProfileBatch, actors map[uint16]bool) error {
-	peer, err := batch.peer(session)
+	_, viewerAccount, viewerCurrent, viewerOK, err := batch.viewerAccess(session)
 	if err != nil {
 		return raidProfilePreparationError(err)
 	}
 	visible := func() bool {
-		return peer != nil && peer.current(s) && session.loginPacketSeen && session.accountFromToken &&
-			peer.account == s.accountIDForSession(session) && s.currentRaidInfoContextVisible(session, state)
+		return viewerOK && viewerCurrent() && session.loginPacketSeen && session.accountFromToken &&
+			viewerAccount == s.accountIDForSession(session) && s.currentRaidInfoContextVisible(session, state)
 	}
 	if !visible() {
 		return nil
@@ -314,9 +314,40 @@ func (s *Service) currentRuntimeRaidProfileBodyForMembers(
 		batch.raidProfileRows[state.RaidKey] = rowsByMember
 	}
 	repos, available := s.repositoryGroupFor(batch.ctx)
+	missingIDs := make([]string, 0, len(state.Members))
+	seenMissing := make(map[uint16]struct{}, len(state.Members))
+	for _, member := range state.Members {
+		if member.CharID == 0 {
+			continue
+		}
+		if members != nil {
+			if _, wanted := members[member.CharID]; !wanted {
+				continue
+			}
+		}
+		if _, cached := rowsByMember[member.CharID]; cached {
+			continue
+		}
+		if !available || repos.Character == nil {
+			return nil, nil
+		}
+		if _, dup := seenMissing[member.CharID]; dup {
+			continue
+		}
+		seenMissing[member.CharID] = struct{}{}
+		missingIDs = append(missingIDs, strconv.Itoa(int(member.CharID)))
+	}
+	var fetched map[string]dnfrepo.CharacterMirrorStats
+	if len(missingIDs) > 0 {
+		ctx, cancel := context.WithTimeout(batch.ctx, createWriteTimeout)
+		defer cancel()
+		var err error
+		fetched, err = dnfrepo.LoadCharacterMirrorStatsBatch(ctx, repos.Character, missingIDs, dnfrepo.CharacterGrowTypeStatKey)
+		if err != nil {
+			return nil, err
+		}
+	}
 	rows := make([]raid.CurrentProfileRecord, 0, len(state.Members))
-	ctx, cancel := context.WithTimeout(batch.ctx, createWriteTimeout)
-	defer cancel()
 	for _, member := range state.Members {
 		if member.CharID == 0 {
 			continue
@@ -330,14 +361,8 @@ func (s *Service) currentRuntimeRaidProfileBodyForMembers(
 			rows = append(rows, row)
 			continue
 		}
-		if !available || repos.Character == nil {
-			return nil, nil
-		}
 		id := strconv.Itoa(int(member.CharID))
-		snap, found, err := dnfrepo.LoadCharacterMirrorStats(ctx, repos.Character, id, dnfrepo.CharacterGrowTypeStatKey)
-		if err != nil {
-			return nil, err
-		}
+		snap, found := fetched[id]
 		if !found || snap.CharacterID != id || snap.Level <= 0 || snap.Level > 65535 {
 			continue
 		}

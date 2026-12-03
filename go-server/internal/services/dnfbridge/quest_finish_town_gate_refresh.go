@@ -108,6 +108,12 @@ func (s *Service) refreshCurrentTownQuestGateScene(session *gameSession, result 
 	if s.onlinePlayers != nil {
 		players := s.onlinePlayers.GetAreaScopePlayers(snapshot.TownID, snapshot.AreaID,
 			currentTownPresenceChannelID(session), townAreaInstanceForMapPath(area.MapPath, snapshot.CharacterID), battle)
+		v := onlinePlayerInfo{Session: session, CharacterID: snapshot.CharacterID, TownID: snapshot.TownID, AreaID: snapshot.AreaID, ChannelID: currentTownPresenceChannelID(session), PositionX: snapshot.PositionX, PositionY: snapshot.PositionY}
+		if present, ok := s.onlinePlayers.PlayerForCharacter(snapshot.CharacterID); ok && present.Session == session && present.Instance == 0 && present.RaidBattleInstance == "" && present.TownID == snapshot.TownID && present.AreaID == snapshot.AreaID && s.onlinePlayers.hasVisualView(present.CharacterID) {
+			players = s.onlinePlayers.visualPeers(present.CharacterID, false, false)
+		} else {
+			players = s.townProjectionRoster(v, players)
+		}
 		sort.Slice(players, func(i, j int) bool { return players[i].CharacterID < players[j].CharacterID })
 		for _, player := range players {
 			if player.CharacterID == 0 || player.CharacterID == snapshot.CharacterID {

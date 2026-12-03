@@ -105,7 +105,7 @@ func (s *Service) queueTownPeerDeliveryPolicy(target onlinePlayerInfo, source st
 
 type townMoveKey struct {
 	actor                   uint16
-	actorEpoch, targetEpoch uint64
+	actorEpoch, targetEpoch, edgeVersion uint64
 }
 type townMovePending struct{ body []byte }
 
@@ -122,8 +122,9 @@ func (s *Service) queueTownPeerMovement(target onlinePlayerInfo, actor onlinePla
 	if !ok || currentActor.Session != actor.Session || (actor.presenceGeneration != 0 && actor.presenceGeneration != currentActor.presenceGeneration) {
 		return
 	}
+	version := target.visualVersion
 	target, actor = currentTarget, currentActor
-	key := townMoveKey{actor.CharacterID, actor.presenceGeneration, target.presenceGeneration}
+	key := townMoveKey{actor.CharacterID, actor.presenceGeneration, target.presenceGeneration, version}
 	p.townMoveMu.Lock()
 	if pending := p.townMoves[key]; pending != nil {
 		pending.body = append(pending.body[:0], body...)
@@ -143,7 +144,9 @@ func (s *Service) queueTownPeerMovement(target onlinePlayerInfo, actor onlinePla
 		}
 		p.townMoveMu.Unlock()
 	}
-	s.queueTownPeerDeliveryPolicy(target, source, func() bool { return s.onlinePlayers.presenceCurrent(actor) }, func() error {
+	s.queueTownPeerDeliveryPolicy(target, source, func() bool {
+		return s.onlinePlayers.presenceCurrent(actor) && s.onlinePlayers.visualCurrent(target.CharacterID, actor.CharacterID, version, true)
+	}, func() error {
 		p.townMoveMu.Lock()
 		latest := pending.body
 		if p.townMoves[key] == pending {

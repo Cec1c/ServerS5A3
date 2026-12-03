@@ -3,8 +3,10 @@ package mysql
 import (
 	"context"
 	"database/sql"
-	"longheng.io/server/internal/modules/dnf/repository"
+	"slices"
 	"strings"
+
+	"longheng.io/server/internal/modules/dnf/repository"
 )
 
 var mysqlCharacterMirrorStatByKey = func() map[string]mysqlCharacterStatColumn {
@@ -16,6 +18,17 @@ var mysqlCharacterMirrorStatByKey = func() map[string]mysqlCharacterStatColumn {
 }()
 
 var _ repository.CharacterMirrorStatsReader = (*mysqlCharStore)(nil)
+var _ repository.CharacterMirrorStatsBatchReader = (*mysqlCharStore)(nil)
+
+func (s *mysqlCharStore) canReadMirrorStats(keys []string) bool {
+	if s.router.lockReads || s.trackStatChanges || (len(keys) > 0 && !s.router.environment().mirrorStatsAuthoritative) {
+		return false
+	}
+	for _, key := range keys {
+		if _, ok := mysqlCharacterMirrorStatByKey[key]; !ok { return false }
+	}
+	return true
+}
 
 func (s *mysqlCharStore) LoadCharacterMirrorStats(ctx context.Context, id string, statKeys ...string) (repository.CharacterMirrorStats, bool, error) {
 	if ctx == nil {
@@ -25,14 +38,7 @@ func (s *mysqlCharStore) LoadCharacterMirrorStats(ctx context.Context, id string
 		return repository.CharacterMirrorStats{}, false, err
 	}
 	keys := repository.CharacterMirrorStatKeys(statKeys)
-	full := s.router.lockReads || s.trackStatChanges || (len(keys) > 0 && !s.router.environment().mirrorStatsAuthoritative)
-	for _, key := range keys {
-		if _, ok := mysqlCharacterMirrorStatByKey[key]; !ok {
-			full = true
-			break
-		}
-	}
-	if full {
+	if !s.canReadMirrorStats(keys) {
 		record, found, err := s.Load(ctx, id)
 		return repository.SelectCharacterMirrorStats(record, keys...), found, err
 	}
@@ -41,6 +47,15 @@ func (s *mysqlCharStore) LoadCharacterMirrorStats(ctx context.Context, id string
 		return repository.CharacterMirrorStats{}, false, err
 	}
 	query := s.router.characterMirrorQuery(table, keys)
+	record, err := scanCharacterMirrorStats(s.router.db.QueryRowContext(ctx, query, id), keys)
+	if err != nil {
+		found, e := scanErr(err)
+		return repository.CharacterMirrorStats{}, found, e
+	}
+	return record, true, nil
+}
+
+func scanCharacterMirrorStats(row SQLRow, keys []string) (repository.CharacterMirrorStats, error) {
 	var record repository.CharacterMirrorStats
 	var created, updated sql.NullTime
 	values := make([]sql.NullInt64, len(keys))
@@ -50,9 +65,8 @@ func (s *mysqlCharStore) LoadCharacterMirrorStats(ctx context.Context, id string
 		dest = append(dest, &values[i])
 	}
 	dest = append(dest, &created, &updated)
-	if err := s.router.db.QueryRowContext(ctx, query, id).Scan(dest...); err != nil {
-		found, e := scanErr(err)
-		return repository.CharacterMirrorStats{}, found, e
+	if err := row.Scan(dest...); err != nil {
+		return repository.CharacterMirrorStats{}, err
 	}
 	record.CreatedAt = scanTime(created)
 	record.UpdatedAt = scanTime(updated)
@@ -66,22 +80,46 @@ func (s *mysqlCharStore) LoadCharacterMirrorStats(ctx context.Context, id string
 			record.Stats[key] = value
 		}
 	}
-	return record, true, nil
+	return record, nil
 }
 
-func (r mysqlRouter) characterMirrorQuery(table string, keys []string) string {
-	if len(keys) == 0 {
-		return r.characterMirrorBaseQuery(table)
+func (s *mysqlCharStore) LoadCharacterMirrorStatsBatch(ctx context.Context, ids []string, statKeys ...string) (map[string]repository.CharacterMirrorStats, error) {
+	if ctx == nil { ctx = context.Background() }
+	if err := ctx.Err(); err != nil { return nil, err }
+	keys := repository.CharacterMirrorStatKeys(statKeys)
+	if !s.canReadMirrorStats(keys) {
+		return repository.LoadCharacterMirrorStatsIndividually(ctx, s, ids, keys...)
 	}
-	cacheKey := table + "\x00" + keys[0]
-	if len(keys) > 1 {
-		cacheKey = table + "\x00" + strings.Join(keys, "\x00")
+	groups := make(map[string][]string)
+	for _, id := range ids {
+		table, err := s.router.readTable(mysqlCharTable, id)
+		if err != nil { return nil, err }
+		groups[table] = append(groups[table], id)
 	}
-	if r.sqlTemplates != nil {
-		if q, ok := r.sqlTemplates.characterMirrorBase.Load(cacheKey); ok {
-			return q.(string)
+	result := make(map[string]repository.CharacterMirrorStats, len(ids))
+	for _, table := range sortedStringKeys(groups) {
+		prefix := characterMirrorSelect(table, keys) + " WHERE character_id IN ("
+		for chunk := range slices.Chunk(groups[table], 128) {
+			query := prefix + placeholders(len(chunk)) + ")"
+			rows, err := s.router.db.QueryContext(ctx, query, stringsToAny(chunk)...)
+			if err != nil { return nil, err }
+			if err := collectCharacterMirrorStats(rows, keys, result); err != nil { return nil, err }
 		}
 	}
+	return result, nil
+}
+
+func collectCharacterMirrorStats(rows SQLRows, keys []string, result map[string]repository.CharacterMirrorStats) error {
+	defer rows.Close()
+	for rows.Next() {
+		record, err := scanCharacterMirrorStats(rows, keys)
+		if err != nil { return err }
+		result[record.CharacterID] = record
+	}
+	return rows.Err()
+}
+
+func characterMirrorSelect(table string, keys []string) string {
 	var b strings.Builder
 	b.WriteString("SELECT character_id, account_id, slot, name, job, level")
 	for _, key := range keys {
@@ -90,25 +128,23 @@ func (r mysqlRouter) characterMirrorQuery(table string, keys []string) string {
 	}
 	b.WriteString(", created_at, updated_at FROM ")
 	b.WriteString(table)
-	b.WriteString(" WHERE character_id = ?")
-	q := b.String()
+	return b.String()
+}
+
+func (r mysqlRouter) characterMirrorQuery(table string, keys []string) string {
+	cacheKey := table
+	if len(keys) > 0 {
+		cacheKey += "\x00" + strings.Join(keys, "\x00")
+	}
+	if r.sqlTemplates != nil {
+		if q, ok := r.sqlTemplates.characterMirrorBase.Load(cacheKey); ok {
+			return q.(string)
+		}
+	}
+	q := characterMirrorSelect(table, keys) + " WHERE character_id = ?"
 	if r.sqlTemplates == nil {
 		return q
 	}
 	actual, _ := r.sqlTemplates.characterMirrorBase.LoadOrStore(cacheKey, q)
-	return actual.(string)
-}
-
-func (r mysqlRouter) characterMirrorBaseQuery(table string) string {
-	if r.sqlTemplates != nil {
-		if q, ok := r.sqlTemplates.characterMirrorBase.Load(table); ok {
-			return q.(string)
-		}
-	}
-	q := "SELECT character_id, account_id, slot, name, job, level, created_at, updated_at FROM " + table + " WHERE character_id = ?"
-	if r.sqlTemplates == nil {
-		return q
-	}
-	actual, _ := r.sqlTemplates.characterMirrorBase.LoadOrStore(table, q)
 	return actual.(string)
 }

@@ -272,8 +272,8 @@ func (s *Service) currentSendNameTagActorRefresh(ctx context.Context, session *g
 	peerCount := 0
 	if s.onlinePlayers != nil {
 		actorIdentity, actorBound := s.boundGameSessionCharacterSnapshot(session)
-		for _, peer := range s.onlinePlayers.PeersInSameArea(charID) {
-			if peer.Session == nil || peer.Session.conn == nil {
+		for _, peer := range s.onlinePlayers.visualPeers(charID, true, true) {
+			if peer.Session == nil || peer.Session.conn == nil || !actorBound && peer.visualVersion != 0 {
 				continue
 			}
 			peerOwner := currentTownRemoteActorOwnerContext(peer.Session, charID)
@@ -306,7 +306,7 @@ func (s *Service) currentSendNameTagActorRefresh(ctx context.Context, session *g
 				if actorBound {
 					valid = func() bool {
 						return s.boundGameSessionCharacterCurrent(actorIdentity) &&
-							s.onlinePlayers.PeerInSameArea(charID, peer.CharacterID)
+							s.onlinePlayers.visualCurrent(peer.CharacterID, charID, peer.visualVersion, true)
 					}
 				}
 				s.queueTownPeerDeliveryPolicy(peer, "town_name_tag_peer_mode0", valid, func() error {
@@ -319,6 +319,9 @@ func (s *Service) currentSendNameTagActorRefresh(ctx context.Context, session *g
 					return nil
 				}, true, nil)
 				peerCount++
+				continue
+			}
+			if !s.onlinePlayers.visualCurrent(peer.CharacterID, charID, peer.visualVersion, true) {
 				continue
 			}
 			if peerErr := s.sendGameUpperRawClass(peer.Session, uint16(dnfenum.CmdPacketSetUDPIPPort), peerBody, 0); peerErr != nil {

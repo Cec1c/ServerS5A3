@@ -63,6 +63,7 @@ func (s *Service) handleCurrentAreaChat(session *gameSession, typ uint16, reques
 	if err := s.sendGameUpperRawClassCodec(session, currentAreaChatNotifyOpcode, body, 0, true); err != nil {
 		return err
 	}
+	s.pinTownSpeaker(session)
 	peers := s.currentAreaChatPeerSessions(session, sourceID)
 	for _, recipient := range peers {
 		peerIdentity, bound := s.boundGameSessionCharacterSnapshot(recipient)
@@ -78,12 +79,20 @@ func (s *Service) handleCurrentAreaChat(session *gameSession, typ uint16, reques
 			peer := recipient
 			peerID := id
 			s.queueTownPeerDeliveryPolicy(peerInfo, "town_area_chat_peer", nil, func() error {
+				if err := s.ensureTownNoticeActor(peerInfo, session, sourceID); err != nil {
+					return err
+				}
 				if err := s.sendGameUpperRawClassCodec(peer, currentAreaChatNotifyOpcode, body, 0, true); err != nil {
 					s.logWarn("dnfbridge area chat peer send failed", "source_char_id", sourceID, "target_char_id", peerID, "error", err)
 				}
 				return nil
 			}, true, nil)
 			continue
+		}
+		if peer, ok := s.onlinePlayers.PlayerForCharacter(id); ok && peer.Session == recipient {
+			if err := s.ensureTownNoticeActor(peer, session, sourceID); err != nil {
+				continue
+			}
 		}
 		if err := s.sendGameUpperRawClassCodec(recipient, currentAreaChatNotifyOpcode, body, 0, true); err != nil {
 			s.logWarn("dnfbridge area chat peer send failed", "source_char_id", sourceID, "target_char_id", id, "error", err)

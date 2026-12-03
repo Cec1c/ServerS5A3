@@ -27,6 +27,7 @@ const (
 )
 
 type runtimeRaidState struct {
+	rosterGeneration uint64
 	RaidKey         uint32
 	LeaderID        uint16
 	RouteOrRaidType byte
@@ -225,6 +226,13 @@ func (s *Service) handleOnlineRaidCommand(session *gameSession, typ uint16, body
 			return handled, err
 		}
 	}
+	if s.options.currentClientVersion == "official-24.9" && dnfenum.CmdPacket(typ) == dnfenum.CmdPacketRequestRaidInfo {
+		viewer, ok := s.currentRaidViewerIdentity(session)
+		if !ok {
+			return true, s.sendRaidCommandFailure(session,typ)
+		}
+		return true, s.handleCurrentRaidInfoQuery(viewer,body)
+	}
 	if s.options.currentClientVersion == "official-24.9" && onlineRaidCommandKnown(typ) && !s.currentRaidAuthenticated(session) {
 		if dnfenum.CmdPacket(typ) == dnfenum.CmdPacketCreateRaid {
 			s.logGameEvent(session, "game-current-raid-create-rejected", "op", typ, "reason", "dispatch_authentication_rejected")
@@ -338,8 +346,10 @@ func (s *Service) sendRuntimeRaidMetadata(session *gameSession, state runtimeRai
 // Current ACK1359 returns a read-only object/roster. NOTI591 is a membership
 // update: its mode3 handler assigns the client's own raid, even for a viewer.
 func (s *Service) handleOnlineRequestRaidInfo(session *gameSession, body []byte) error {
-	if s.options.currentClientVersion == "official-24.9" && !s.currentRaidAuthenticated(session) {
-		return nil
+	if s.options.currentClientVersion == "official-24.9" {
+		viewer, ok := s.currentRaidViewerIdentity(session)
+		if !ok { return nil }
+		return s.handleCurrentRaidInfoQuery(viewer,body)
 	}
 	if len(body) != 5 || (body[0] != 1 && body[0] != 2) {
 		return nil
@@ -355,51 +365,7 @@ func (s *Service) handleOnlineRequestRaidInfo(session *gameSession, body []byte)
 	if state.RaidKey == 0 {
 		return nil
 	}
-	if runtimeRaidMemberIndex(state, selectedCharacterID(session)) < 0 && !s.currentRaidInfoVisible(session, state) {
-		return nil
-	}
-	if s.options.currentClientVersion == "official-24.9" {
-		// Retained membership cannot bypass the selected server/channel/route.
-		// A freshly restarted member has no local own-raid key. Install the
-		// complete object through the actual ACK's idempotent upsert, then
-		// publish membership only to this authenticated member. Mode0 NOTI591
-		// would increment the directory count again on every repeated query.
-		if !s.currentRaidInfoVisible(session, state) {
-			return nil
-		}
-		member := runtimeRaidMemberIndex(state, selectedCharacterID(session)) >= 0
-		selector := body[0]
-		if member {
-			if state.Battle != nil && state.Battle.MemberAccounts[selectedCharacterID(session)] != s.accountIDForSession(session) {
-				return nil
-			}
-			selector = 2
-		}
-		state = s.currentRaidLivePartyProjection(state)
-		reply, err := raid.BuildCurrentInfoReplyBody(currentRuntimeRaidMetadata(state), selector)
-		if err != nil {
-			return err
-		}
-		s.logGameEvent(session, "game-raid-info-sent", "raid_key", key, "mode", "current_ack1359", "selector", selector)
-		profileCtx, cancelProfiles := context.WithTimeout(context.Background(), crossSceneProfileBatchTimeout(len(state.Members)))
-		defer cancelProfiles()
-		profiles := newCurrentRaidProfileBatch(s, profileCtx)
-		if err := s.sendCurrentRuntimeRaidProfilesIncrementalWithBatchForActors(session, state, profiles, nil); err != nil {
-			return s.currentRaidProfileRequestError(session, err)
-		}
-		if err := s.sendGameUpperRawClassCodec(session, uint16(dnfenum.CmdPacketRequestRaidInfo), reply, 1, true); err != nil {
-			return err
-		}
-		if member {
-			roster, err := s.buildRuntimeRaidRosterBody(state)
-			if err != nil {
-				return err
-			}
-			if err := s.sendGameUpperRawClassCodec(session, raid.RaidMemberRefreshMsgID, roster, 0, true); err != nil {
-				return err
-			}
-			return s.sendCurrentRuntimeRaidEntryCostWithBatch(session, state, &currentRaidAdmissionBatch{ctx: profiles.ctx})
-		}
+	if runtimeRaidMemberIndex(state, selectedCharacterID(session)) < 0 {
 		return nil
 	}
 	if err := s.sendRuntimeRaidMetadata(session, state, 2); err != nil {
@@ -851,7 +817,7 @@ func (s *Service) createRuntimeRaid(session *gameSession, sourceID uint16, req r
 		TailFlag:        req.TailFlag,
 		Members:         filtered,
 	}
-	s.raids[key] = &state
+	s.registerRuntimeRaidLocked(&state)
 	return cloneRuntimeRaidState(state)
 }
 
@@ -1081,7 +1047,11 @@ func (s *Service) rejoinRuntimeRaid(raidKey uint32, sourceID uint16) (runtimeRai
 		s.raidMu.Unlock()
 		return runtimeRaidState{}, false
 	}
-	if runtimeRaidMemberIndex(*state, sourceID) >= 0 {
+	if owner := s.runtimeRaidByMemberLocked(sourceID); owner != nil {
+		if owner != state {
+			s.raidMu.Unlock()
+			return runtimeRaidState{}, false
+		}
 		snapshot := cloneRuntimeRaidState(*state)
 		s.raidMu.Unlock()
 		return snapshot, true
@@ -1098,16 +1068,19 @@ func (s *Service) rejoinRuntimeRaid(raidKey uint32, sourceID uint16) (runtimeRai
 
 	s.raidMu.Lock()
 	defer s.raidMu.Unlock()
-	state = s.raids[raidKey]
-	if state == nil || state.Starting {
+	if s.raids[raidKey] != state || state.Starting {
 		return runtimeRaidState{}, false
 	}
-	if runtimeRaidMemberIndex(*state, sourceID) < 0 {
+	if owner := s.runtimeRaidByMemberLocked(sourceID); owner != nil {
+		if owner != state {
+		return runtimeRaidState{}, false
+	}
+	} else {
 		if state.CurrentLayout || len(state.Members) >= currentRaidMemberMaximum(*state) {
 			return runtimeRaidState{}, false
 		}
 		profile.SlotOrder = nextRuntimeRaidSlot(*state, runtimeRaidDefaultGroup)
-		state.Members = append(state.Members, profile)
+		s.appendRuntimeRaidMemberLocked(state, profile)
 	}
 	return cloneRuntimeRaidState(*state), true
 }
@@ -1545,6 +1518,38 @@ func (s *Service) ensureRuntimeRaidMapsLocked() {
 	if s.raids == nil {
 		s.raids = make(map[uint32]*runtimeRaidState)
 	}
+	if s.raidKeyByMember == nil {
+		s.raidKeyByMember = make(map[uint16]uint32)
+		// A service can be initialized with an existing set of live owners.
+		// Build once; subsequent hits and misses never scan other raids.
+		for key, state := range s.raids {
+			if state == nil || state.RaidKey != key || key == 0 {
+				continue
+			}
+			for _, member := range state.Members {
+				if member.CharID != 0 {
+					s.raidKeyByMember[member.CharID] = key
+				}
+			}
+		}
+	}
+}
+
+// Callers have resolved any prior membership and reserved an unused raid key.
+func (s *Service) registerRuntimeRaidLocked(state *runtimeRaidState) {
+	s.ensureRuntimeRaidMapsLocked()
+	s.raids[state.RaidKey] = state
+	for _, member := range state.Members {
+		s.raidKeyByMember[member.CharID] = state.RaidKey
+	}
+	state.rosterGeneration++
+}
+
+func (s *Service) appendRuntimeRaidMemberLocked(state *runtimeRaidState, member runtimeRaidMemberState) {
+	s.ensureRuntimeRaidMapsLocked()
+	state.Members = append(state.Members, member)
+	s.raidKeyByMember[member.CharID] = state.RaidKey
+	state.rosterGeneration++
 }
 
 func (s *Service) nextRuntimeRaidKeyLocked(session *gameSession, sourceID uint16) uint32 {
@@ -1578,11 +1583,24 @@ func (s *Service) nextRuntimeRaidKeyLocked(session *gameSession, sourceID uint16
 }
 
 func (s *Service) runtimeRaidByMemberLocked(charID uint16) *runtimeRaidState {
-	if charID == 0 {
+	if charID == 0 || len(s.raids) == 0 {
 		return nil
 	}
-	for _, state := range s.raids {
-		if runtimeRaidMemberIndex(*state, charID) >= 0 {
+	if s.raidKeyByMember == nil {
+		s.ensureRuntimeRaidMapsLocked()
+	}
+	if key, found := s.raidKeyByMember[charID]; found {
+		state := s.raids[key]
+		if state != nil && state.RaidKey == key && runtimeRaidMemberIndex(*state, charID) >= 0 {
+			return state
+		}
+		delete(s.raidKeyByMember, charID)
+	}
+	// Self-heal if a caller or test fixture mutated s.raids or state.Members
+	// outside the index helpers. Normal member lookups hit O(1) above.
+	for key, state := range s.raids {
+		if state != nil && state.RaidKey == key && runtimeRaidMemberIndex(*state, charID) >= 0 {
+			s.raidKeyByMember[charID] = key
 			return state
 		}
 	}
@@ -1615,6 +1633,8 @@ func (s *Service) removeRuntimeRaidMemberLocked(charID uint16) (*runtimeRaidStat
 		b.ProgressVersion++
 	}
 	state.Members = next
+	delete(s.raidKeyByMember, charID)
+	state.rosterGeneration++
 	if len(state.Members) == 0 {
 		delete(s.raids, state.RaidKey)
 		return nil, true, true
@@ -1739,7 +1759,7 @@ func nextRuntimeRaidMemberPlacement(state runtimeRaidState, exclude uint16) (byt
 	return 0, 0, false
 }
 
-func appendRuntimeRaidMemberWithLegalGroup(state *runtimeRaidState, member runtimeRaidMemberState) (runtimeRaidMemberState, bool) {
+func (s *Service) appendRuntimeRaidMemberWithLegalGroupLocked(state *runtimeRaidState, member runtimeRaidMemberState) (runtimeRaidMemberState, bool) {
 	if state == nil {
 		return runtimeRaidMemberState{}, false
 	}
@@ -1748,7 +1768,7 @@ func appendRuntimeRaidMemberWithLegalGroup(state *runtimeRaidState, member runti
 		return runtimeRaidMemberState{}, false
 	}
 	member.GroupIndex, member.SlotOrder = group, slot
-	state.Members = append(state.Members, member)
+	s.appendRuntimeRaidMemberLocked(state, member)
 	return member, true
 }
 

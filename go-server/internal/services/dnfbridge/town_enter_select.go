@@ -118,6 +118,7 @@ func resetCurrentTownEnterSelectSceneLocked(session *gameSession) {
 	if session.townSceneGeneration == 0 {
 		session.townSceneGeneration = 1
 	}
+	session.visualScene.Store(session.townSceneGeneration)
 	session.townEnterSelectDeferred = nil
 }
 

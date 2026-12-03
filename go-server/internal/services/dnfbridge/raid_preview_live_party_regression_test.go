@@ -157,16 +157,14 @@ func TestRaidPreviewLivePartyDirectoryAndSearchProjectSoloAndExplicitPlacement(t
 		t.Run(name, func(t *testing.T) {
 			f, viewer, conn, want := raidPreviewLivePartyFixture(t, explicit)
 			before := f.state(t)
-			entries := f.service.currentRaidSearchEntries(viewer, raid.CurrentSearchRequest{Mode: 1}, "")
-			if len(entries) != 1 || entries[0].RaidKey != f.raidKey || len(entries[0].Members) != len(want) {
+			entries, _, _ := f.service.currentRaidSearchEntries(viewer, raid.CurrentSearchRequest{Mode: 1}, "")
+			if len(entries) != 1 || entries[0].RaidKey != f.raidKey || entries[0].MemberCount != len(want) {
 				t.Fatal("directory lost actual raid/member owners")
 			}
-			rows := make([]raidRefreshMemberForTest, 0, len(entries[0].Members))
-			for _, member := range entries[0].Members {
-				rows = append(rows, raidRefreshMemberForTest{CharID: member.Core.CharKey,
-					GroupIndex: member.Core.GroupIndex, SlotOrder: member.Core.SlotOrder})
+			leader := entries[0].Leader.Core
+			if leader.CharKey != f.leaderID || [2]byte{leader.GroupIndex, leader.SlotOrder} != want[f.leaderID] {
+				t.Fatal("directory lost the leader's live placement", leader)
 			}
-			assertRaidPreviewGroupsForTest(t, rows, want)
 			for _, catalog := range []bool{true, false} {
 				conn.write.Reset()
 				request, opcode, offset := []byte{1}, uint16(590), 4

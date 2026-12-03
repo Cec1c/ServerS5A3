@@ -37,19 +37,19 @@ func TestCurrentSearchRequestNativeFieldsAndStrictFraming(t *testing.T) {
 }
 
 func TestCurrentSearchPagesForActualNative753(t *testing.T) {
-	row := func(key uint32, count int, route byte) CurrentMetadata {
+	row := func(key uint32, count int, route byte) CurrentDirectoryRow {
 		members := currentCodecFixtureMembers(count)
-		return CurrentMetadata{RaidKey: key, NameBytes: []byte("directory"), Route: route, State: 1, Flags: [4]byte{1}, Leader: members[0], Members: members}
+		return CurrentDirectoryRow{RaidKey: key, NameBytes: []byte("directory"), Route: route, State: 1, Flags: [4]byte{1}, Leader: members[0], MemberCount: count}
 	}
 	cases := []struct {
 		name          string
 		total, offset uint32
-		rows          []CurrentMetadata
+		rows          []CurrentDirectoryRow
 	}{
 		{"empty", 0, 0, nil},
-		{"single", 1, 0, []CurrentMetadata{row(0x17010001, 1, 0)}},
-		{"two", 35, 33, []CurrentMetadata{row(0x17010001, 2, 0), row(0x20010002, 8, 1)}},
-		{"twenty", 1, 0, []CurrentMetadata{row(0x17010001, 20, 0)}},
+		{"single", 1, 0, []CurrentDirectoryRow{row(0x17010001, 1, 0)}},
+		{"two", 35, 33, []CurrentDirectoryRow{row(0x17010001, 2, 0), row(0x20010002, 8, 1)}},
+		{"twenty", 1, 0, []CurrentDirectoryRow{row(0x17010001, 20, 0)}},
 		{"last-empty", 35, 35, nil},
 	}
 	for _, c := range cases {
@@ -66,18 +66,18 @@ func TestCurrentSearchPagesForActualNative753(t *testing.T) {
 		})
 	}
 	for _, pair := range [][2]uint32{{0, 1}, {1, 1}, {0xffffffff, 0xffffffff}} {
-		if _, err := BuildCurrentSearchPageBody(pair[0], pair[1], []CurrentMetadata{row(0x17010001, 1, 0)}); err == nil {
+		if _, err := BuildCurrentSearchPageBody(pair[0], pair[1], []CurrentDirectoryRow{row(0x17010001, 1, 0)}); err == nil {
 			t.Fatal("page exceeds total or overflows", pair)
 		}
 	}
-	rows := make([]CurrentMetadata, 34)
+	rows := make([]CurrentDirectoryRow, 34)
 	for i := range rows {
 		rows[i] = row(0x17010001+uint32(i), 1, 0)
 	}
 	if _, err := BuildCurrentSearchPageBody(34, 0, rows); err == nil {
 		t.Fatal("native UI page size exceeded")
 	}
-	if _, err := BuildCurrentSearchPageBody(2, 0, []CurrentMetadata{rows[0], rows[0]}); err == nil {
+	if _, err := BuildCurrentSearchPageBody(2, 0, []CurrentDirectoryRow{rows[0], rows[0]}); err == nil {
 		t.Fatal("duplicate directory owner accepted")
 	}
 }

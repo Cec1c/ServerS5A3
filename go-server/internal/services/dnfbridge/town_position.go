@@ -137,24 +137,8 @@ func (s *Service) handleTownSetUserPosition(session *gameSession, body []byte) e
 
 	// Broadcast position to other players in the same area.
 	if s.onlinePlayers != nil {
-		others := s.onlinePlayers.UpdatePosition(characterID, request.PositionX, request.PositionY)
-		if len(others) > 0 {
-			mover := &onlinePlayerInfo{
-				CharacterID: characterID,
-				TownID:      snapshot.TownID,
-				AreaID:      snapshot.AreaID,
-				ChannelID:   currentTownPresenceChannelID(session),
-				PositionX:   request.PositionX,
-				PositionY:   request.PositionY,
-				Direction:   request.MovementCode,
-				// 厂商口径：C2S op35 的 body[5:7] 就是 S2C noti0x16 的 body[7:9]
-				// （TownHandler.cs:174/184 原样回填）。观者只能从这条包学到同屏
-				// actor 的移动速率，所以这里必须带上，不能留给广播去写常量。
-				MotionState: request.OpaqueScaledU16,
-				Session:     session,
-			}
-			s.broadcastTownPlayerMove(mover, others)
-		}
+		mover, watchers, count := s.onlinePlayers.updateVisualPosition(characterID, session, request.PositionX, request.PositionY, request.MovementCode, request.OpaqueScaledU16)
+		s.broadcastTownPlayerMove(&mover, watchers, count)
 	}
 	if err := s.resumeDeferredTownEnterSelectAfterPosition(session); err != nil {
 		return err

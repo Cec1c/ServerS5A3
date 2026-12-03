@@ -79,13 +79,20 @@ func (s *Service) resendTownCopresencePeerActorsAfterFinishLoading(session *game
 			"source", source, "char_id", session.selectedCharacterID, "error", err)
 		return
 	}
-	peers := s.onlinePlayers.PeersInSameArea(session.selectedCharacterID)
+	peers := s.onlinePlayers.visualPeers(session.selectedCharacterID, false, false)
 	if len(peers) == 0 {
 		return
 	}
 	sort.Slice(peers, func(i, j int) bool { return peers[i].CharacterID < peers[j].CharacterID })
 	townID, areaID := s.currentTownCopresenceResendArea(session, peers[0])
 	if !s.claimTownCopresenceActorResend(session, townID, areaID, peers) {
+		return
+	}
+	if v, ok := s.onlinePlayers.PlayerForCharacter(session.selectedCharacterID); ok && v.Session == session && s.onlinePlayers.invalidateVisualInstalls(v, peers) {
+		if err := s.reconcileTownViewer(v, nil); err != nil {
+			s.releaseTownCopresenceActorResend(session)
+			s.logGameEvent(session, "game-town-copresence-actor-resend-failed", "source", source, "error", err)
+		}
 		return
 	}
 	resent := make([]uint16, 0, len(peers))
@@ -409,6 +416,7 @@ func (s *Service) publishTownPresenceInAreaEx(
 	}
 	playerInfo.RaidBattleInstance = raidBattle
 	_, oldOthers := s.onlinePlayers.LeaveArea(characterID)
+	playerInfo.visualOrdinary = s.ordinaryVisualTown(*playerInfo)
 	newOthers := s.onlinePlayers.EnterArea(playerInfo)
 	releaseRaid()
 	if len(oldOthers) > 0 {
