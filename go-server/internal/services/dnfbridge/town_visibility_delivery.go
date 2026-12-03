@@ -1,7 +1,6 @@
 package dnfbridge
 
 import (
-	"context"
 	"fmt"
 	"slices"
 	"sort"
@@ -222,11 +221,6 @@ func (s *Service) reconcileTownViewer(v onlinePlayerInfo, frozen []onlinePlayerI
 			if err := s.sendCurrentSceneFixedClass0Packet(v.Session, currentTownUserPositionNotificationMsgID, body, "town_visibility_install_position"); err != nil {
 				return err
 			}
-		}
-		if v.Session.petPeerObserver.Load() != nil && current() {
-			ctx, cancel := context.WithTimeout(v.Session.gameTransportContext(), createWriteTimeout)
-			s.projectPetToPeer(ctx, v.Session, a.Session)
-			cancel()
 		}
 	}
 	return nil

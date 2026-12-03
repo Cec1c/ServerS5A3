@@ -7,11 +7,27 @@ import (
 	dnfproto "longheng.io/server/internal/modules/dnf/protocol"
 )
 
+const (
+	// Native client op64 normal-failure codes resolved by 0x02523D00 -> 0x01FC6952:
+	//   0x01 -> DSTR 264  (请求购买信息错误)
+	//   0x04 -> DSTR 255  (物品栏空间不足)
+	//   0x14 -> DSTR 253  (无法购买的物品)
+	//   0x71 -> DSTR 46035 (限制购买的物品)
+	currentCeraShopPurchaseErrorInvalid       byte = 0x01
+	currentCeraShopPurchaseErrorInventoryFull byte = 0x04
+	currentCeraShopPurchaseErrorUnavailable   byte = 0x14
+	currentCeraShopPurchaseErrorPurchaseLimit byte = 0x71
+)
+
 func (s *Service) sendCurrentCeraShopPurchaseFailure(session *gameSession) error {
+	return s.sendCurrentCeraShopPurchaseFailureCode(session, currentCeraShopPurchaseErrorInventoryFull)
+}
+
+func (s *Service) sendCurrentCeraShopPurchaseFailureCode(session *gameSession, errorCode byte) error {
 	return s.sendGameUpperRawClass(
 		session,
 		uint16(dnfenum.CmdPacketBuyCerashopItem),
-		buildCurrentCeraShopPurchaseFailureBody(),
+		buildCurrentCeraShopPurchaseFailureBodyWithCode(errorCode),
 		dnfproto.DefaultChannelClassification,
 	)
 }
@@ -47,9 +63,18 @@ func buildCurrentCeraShopPurchaseSuccessBodyWithCount(commodityID uint32, count 
 }
 
 func buildCurrentCeraShopPurchaseFailureBody() []byte {
+	return buildCurrentCeraShopPurchaseFailureBodyWithCode(currentCeraShopPurchaseErrorInventoryFull)
+}
+
+// buildCurrentCeraShopPurchaseFailureBodyWithCode builds the native 23-byte
+// op64 normal-failure payload: status(0) + errorCode + callbackFlag(0) +
+// five trailing u32 fields read by 0x01FC6952 after 0x02523D00 consumes
+// status and errorCode.
+func buildCurrentCeraShopPurchaseFailureBodyWithCode(errorCode byte) []byte {
 	var writer packetWriter
 	writer.writeByte(0)
-	writer.writeByte(4)
+	writer.writeByte(errorCode)
+	writer.writeByte(0)
 	writer.writeInt32(-1)
 	writer.writeInt32(-1)
 	writer.writeUint32(0)

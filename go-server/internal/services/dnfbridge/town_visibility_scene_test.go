@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
-	"longheng.io/server/internal/modules/dnf/creaturestate"
 	"longheng.io/server/internal/modules/dnf/town"
 	"longheng.io/server/internal/platform/eventloop"
 	"os"
@@ -121,17 +120,6 @@ func TestTownVisibilityQueuedDeltasAfterPrune(t *testing.T) {
 	v, a := p[0], p[1]
 	startTownPeerTest(t, s, v.Session, nil)
 	ctx := context.Background()
-	repo, _ := s.repositoryGroup()
-	c, _, err := repo.Character.Load(ctx, "1002")
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.Stats = map[string]int64{creaturestate.AppearanceOpenedKey: 1}
-	if err := repo.Character.Save(ctx, c); err != nil {
-		t.Fatal(err)
-	}
-	binding, _ := s.boundGameSessionCharacterSnapshot(v.Session)
-	v.Session.petPeerObserver.Store(&petPeerObserver{bound: binding, epoch: 9})
 	if err := s.reconcileTownViewer(v, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -143,21 +131,18 @@ func TestTownVisibilityQueuedDeltasAfterPrune(t *testing.T) {
 		if err := s.refreshCurrentEmotionActors(ctx, actor); err != nil {
 			t.Fatal(err)
 		}
-		s.refreshPetToScenePeers(a.Session, false)
-		s.refreshPetToScenePeers(a.Session, true)
 	}
 	conn := v.Session.conn.(*bufferConn)
 	conn.write.Reset()
 	deltas()
 	drainTownPeerTest(t, s, v.Session)
 	frames := townDisplayFrames(t, conn.write.Bytes())
-	sawMove, sawAppearance, sawPet := false, false, false
+	sawMove, sawAppearance := false, false
 	for _, f := range frames {
 		sawMove = sawMove || f.msgID == 22
 		sawAppearance = sawAppearance || f.msgID == 2
-		sawPet = sawPet || bytes.HasPrefix(f.body, []byte("PVR1"))
 	}
-	if !sawMove || !sawAppearance || !sawPet {
+	if !sawMove || !sawAppearance {
 		t.Fatalf("missing live control frames %v", frameIDs(frames))
 	}
 	conn.write.Reset()
