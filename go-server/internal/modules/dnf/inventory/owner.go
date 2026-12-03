@@ -316,7 +316,10 @@ type UseStackableResult struct {
 	// UnlimitedUse 为真表示这次命中的是 `[unlimited waste]` 族：PVF 明确"使用后不会
 	// 被消耗"，所以只回成功 ACK、**不扣源道具数量**（见 use_limited_waste.go）。
 	// 零值 false = 既有行为（扣 1 件）。
-	UnlimitedUse            bool
+	UnlimitedUse bool
+	// TrainingRoomPreserved 为真表示本次使用发生在已提交的风振修炼道场内，
+	// 经运行时 PVF 确证无持久/经济副作用的战斗消耗品保留原数量不扣库。
+	TrainingRoomPreserved bool
 	PVFPath                 string
 	StackableType           string
 	PremiumActivated        bool
@@ -2523,7 +2526,7 @@ func (o *Owner) UseStackable(ctx context.Context, cmd Command, premiumResolver a
 		// 经验 / 成功率 buff 药水要同时改"背包（扣药水）"与"角色（记 buff）"，
 		// 所以这一族走角色资产事务：药水被扣掉与 buff 被记上要么一起成立、
 		// 要么一起不成立。其它消耗品保持既有事务口径（逐字节不变）。
-		if cmd.UseItemUsage != nil || cmd.UseExperienceBuff != nil || (cmd.UseUpgradeBuff != nil && o.assets != nil) {
+		if cmd.UseItemUsage != nil || cmd.UseExperienceBuff != nil || cmd.UseUpgradeBuff != nil {
 			wrap = o.withinCharacterAssetTransaction
 		}
 		err := wrap(ctx, characterID, func(txOwner *Owner) error {
@@ -2560,7 +2563,7 @@ func (o *Owner) UseStackable(ctx context.Context, cmd Command, premiumResolver a
 			stack.ItemID,
 		)
 	}
-	pvfPath, stackableType, ok := stackableUseProvenance(stack, cmd.StackableUseProvenanceResolver)
+	provenance, ok := stackableUseProvenanceDetail(stack, cmd.StackableUseProvenanceResolver)
 	if !ok {
 		return UseStackableResult{}, fmt.Errorf(
 			"%w: list=%d slot=%d item=%d",
@@ -2570,6 +2573,8 @@ func (o *Owner) UseStackable(ctx context.Context, cmd Command, premiumResolver a
 			stack.ItemID,
 		)
 	}
+	pvfPath := provenance.pvfPath
+	stackableType := provenance.stackableType
 	if err := o.recordItemUse(ctx, cmd, characterID, stack.ItemID); err != nil {
 		return UseStackableResult{}, err
 	}
@@ -2580,10 +2585,11 @@ func (o *Owner) UseStackable(ctx context.Context, cmd Command, premiumResolver a
 	}
 	reviveCoinConsumable := dnfrevivecoin.IsConsumable(stack)
 
-	// `[unlimited waste]` 族在 PVF 里明确"使用后不会被消耗"（证据见
-	// use_limited_waste.go），所以这一族只回与 `[waste]` 同形的成功 ACK，
+	// `[unlimited waste]` 族与风振修炼道场战斗消耗品只回与 `[waste]` 同形的成功 ACK，
 	// **不扣数、不写库**：随后那条 op14 行刷新读到的仍是原数量。
-	skipSourceConsumption := stackableTypeSkipsSourceConsumption(stackableType)
+	unlimitedUse := stackableTypeSkipsSourceConsumption(stackableType)
+	trainingRoomPreserved := !unlimitedUse && trainingRoomSkipsSourceConsumption(cmd, stack, provenance, reviveCoinConsumable)
+	skipSourceConsumption := unlimitedUse || trainingRoomPreserved
 	previousCount := stack.Count
 	remaining := stack.Count
 	if !skipSourceConsumption {
@@ -2631,7 +2637,11 @@ func (o *Owner) UseStackable(ctx context.Context, cmd Command, premiumResolver a
 			return UseStackableResult{}, fmt.Errorf("%w: character=%s", ErrWalletTxnRequired, characterID)
 		}
 		character = dnfrepo.CloneCharacter(character)
-		until, bonus, recorded := recordUpgradeRateBuff(&character, *cmd.UseUpgradeBuff, stack.ItemID, time.Now().UTC())
+		now := cmd.ItemUsageNow
+		if now.IsZero() {
+			now = time.Now()
+		}
+		until, bonus, recorded := recordUpgradeRateBuff(&character, *cmd.UseUpgradeBuff, stack.ItemID, now)
 		if recorded {
 			character.UpdatedAt = time.Now()
 			if err := dnfrepo.SaveCharacterFields(ctx, o.characters, character, dnfrepo.CharacterFieldStats); err != nil {
@@ -2652,7 +2662,8 @@ func (o *Owner) UseStackable(ctx context.Context, cmd Command, premiumResolver a
 		Changed:                 !skipSourceConsumption,
 		ItemUsageChanged:        cmd.UseItemUsage != nil,
 		ExperienceBuffChanged:   cmd.UseExperienceBuff != nil,
-		UnlimitedUse:            skipSourceConsumption,
+		UnlimitedUse:            unlimitedUse,
+		TrainingRoomPreserved:   trainingRoomPreserved,
 		PVFPath:                 pvfPath,
 		StackableType:           stackableType,
 		ReviveCoinWalletUpdated: reviveCoinConsumable,

@@ -35,6 +35,47 @@ func TestUpgrade104PairedRealPVF(t *testing.T) {
 			t.Fatalf("buff %d: %+v err=%v", id, r, err)
 		}
 	}
+	for _, tc := range []struct {
+		name    string
+		id      uint32
+		seconds uint32
+	}{
+		{"reinforce", 10004744, 180}, {"amplify", 490001534, 1800}, {"expert town potion", 2600025, 1800},
+	} {
+		t.Run("op44 committed icon "+tc.name, func(t *testing.T) {
+			f := newExperiencePotionOrdinaryUseTestFixture(t)
+			f.service.initialEquipmentArchive, f.service.pvfItemCatalog = a, c
+			d, err := c.ResolveItem(tc.id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := context.Background()
+			inv, found, err := f.repositories.Inventory.Load(ctx, "19")
+			if err != nil || !found {
+				t.Fatalf("inventory found=%t error=%v", found, err)
+			}
+			inv.Slots["0:75"] = repo.ItemStack{ItemID: int64(tc.id), Count: 2, Extra: map[string]string{"item_kind": "stackable", "pvf_path": d.PVFPath, "instance_value": "123"}}
+			if err := f.repositories.Inventory.Save(ctx, inv); err != nil {
+				t.Fatal(err)
+			}
+			body := make([]byte, 15)
+			binary.LittleEndian.PutUint16(body, 75)
+			binary.LittleEndian.PutUint32(body[3:], 123)
+			binary.LittleEndian.PutUint32(body[7:], tc.id)
+			if err := f.service.handleGameCommand(f.session, byte(dnfenum.GameCmdCommand), uint16(dnfenum.CmdPacketUseStackable), body); err != nil {
+				t.Fatal(err)
+			}
+			packets := experiencePotionProjectionTestPackets(t, f.conn)
+			if len(packets) < 3 || packets[0].Header.Classification != 1 || packets[0].Header.MsgID != 44 || packets[0].Body[0] != 1 || packets[1].Header.MsgID != 14 {
+				t.Fatalf("expected op44 success, slot update and effect: %+v", packets)
+			}
+			assertExperiencePotionProjectionRows(t, decodeExperiencePotionProjection174(t, packets[len(packets)-1]), experiencePotionProjectionTestRow{tc.id, tc.seconds})
+			inv, found, err = f.repositories.Inventory.Load(ctx, "19")
+			if err != nil || !found || inv.Slots["0:75"].Count != 1 {
+				t.Fatalf("committed debit missing (%v)", err)
+			}
+		})
+	}
 	t.Run("town potions commit effect and debit together", func(t *testing.T) {
 		for _, id := range []int64{2600025, 2749959, 10007343} {
 			d, err := resolveTownPotion002(c, id)

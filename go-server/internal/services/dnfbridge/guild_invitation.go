@@ -246,32 +246,39 @@ func (s *Service) handleCurrentGuildInvitationReply(session *gameSession, body [
 		if !ok {
 			return dnfguild.ErrRepositoryUnavailable
 		}
-		err = dnfguild.Update(ctx, repos.Guild, []dnfrepo.GuildOwner{invite.inviterOwner, invite.targetOwner}, s.gameplayNow(), func(tx dnfrepo.Group, r *dnfguild.Registry) error {
-			if !s.boundGameSessionCharacterCurrent(invite.inviter) || !s.boundGameSessionCharacterCurrent(invite.target) {
-				return dnfguild.ErrCharacterNotFound
-			}
-			if !s.gameplayNow().Before(invite.expiresAt) {
-				return errCurrentGuildInvitationExpired
-			}
-			if session.channel.ID != invite.inviter.session.channel.ID {
-				return errCurrentGuildInvitationChannel
-			}
-			if s.accountIDForSession(invite.inviter.session) != invite.inviterOwner.AccountID || s.accountIDForSession(session) != invite.targetOwner.AccountID {
-				return dnfguild.ErrCharacterNotFound
-			}
-			if session.guild.createInvitation != nil || invite.inviter.session.guild.createInvitation != nil {
-				return dnfguild.ErrPermissionDenied
-			}
-			target, found, err := tx.Character.Load(ctx, invite.targetOwner.CharacterID)
-			if err != nil {
+		func() {
+			endMutation := s.guildMutationGate.Begin()
+			defer endMutation()
+			err = dnfguild.Update(ctx, repos.Guild, []dnfrepo.GuildOwner{invite.inviterOwner, invite.targetOwner}, s.gameplayNow(), func(tx dnfrepo.Group, r *dnfguild.Registry) error {
+				if !s.boundGameSessionCharacterCurrent(invite.inviter) || !s.boundGameSessionCharacterCurrent(invite.target) {
+					return dnfguild.ErrCharacterNotFound
+				}
+				if !s.gameplayNow().Before(invite.expiresAt) {
+					return errCurrentGuildInvitationExpired
+				}
+				if session.channel.ID != invite.inviter.session.channel.ID {
+					return errCurrentGuildInvitationChannel
+				}
+				if s.accountIDForSession(invite.inviter.session) != invite.inviterOwner.AccountID || s.accountIDForSession(session) != invite.targetOwner.AccountID {
+					return dnfguild.ErrCharacterNotFound
+				}
+				if session.guild.createInvitation != nil || invite.inviter.session.guild.createInvitation != nil {
+					return dnfguild.ErrPermissionDenied
+				}
+				target, found, err := tx.Character.Load(ctx, invite.targetOwner.CharacterID)
+				if err != nil {
+					return err
+				}
+				if !found || target.AccountID != invite.targetOwner.AccountID || target.Name != invite.targetName {
+					return dnfguild.ErrCharacterNotFound
+				}
+				committed, err = r.AcceptInvitation(invite.guildID, invite.inviterOwner, target, s.gameplayNow())
 				return err
+			})
+			if err == nil {
+				s.noteGuildStateMutated(invite.guildID)
 			}
-			if !found || target.AccountID != invite.targetOwner.AccountID || target.Name != invite.targetName {
-				return dnfguild.ErrCharacterNotFound
-			}
-			committed, err = r.AcceptInvitation(invite.guildID, invite.inviterOwner, target, s.gameplayNow())
-			return err
-		})
+		}()
 		if err == nil {
 			joinedGuildID, joinedSource = invite.guildID, invite.target
 			sendErr = s.sendGameUpperSuccess(session, currentGuildInviteReplyOpcode, nil)

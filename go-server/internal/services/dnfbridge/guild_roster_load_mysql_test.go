@@ -223,8 +223,10 @@ func TestGuildRosterMixedLoadMySQL(t *testing.T) {
 		if refused.Load() != 0 || requests.errors != 0 || len(requests.samples) == 0 || len(probes.samples) == 0 || s.performance.guildRoster[guildRefreshFailed].Load() != 0 || s.performance.guildRoster[guildSummaryFallback].Load() != 0 || s.performance.guildRoster[guildSummaryFailed].Load() != 0 {
 			t.Error("optimized load dropped work or used failed/full summary reads")
 		}
-		if s.performance.guildRoster[guildSummaryQueries].Load() != int64(len(requests.samples))+s.performance.guildRoster[guildRefreshExecuted].Load() {
-			t.Error("expected one 190-member batch per roster request/refresh")
+		summaryQueries := s.performance.guildRoster[guildSummaryQueries].Load()
+		maxSummaryQueries := int64(len(requests.samples)) + s.performance.guildRoster[guildRefreshExecuted].Load()
+		if summaryQueries == 0 || summaryQueries > maxSummaryQueries {
+			t.Errorf("expected summary queries in (0, %d] with client roster cache, got %d", maxSummaryQueries, summaryQueries)
 		}
 		for _, p := range peers {
 			stopTestGameSessionEvents(t, s, p)

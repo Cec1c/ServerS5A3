@@ -93,17 +93,24 @@ func (s *Service) handleCurrentGuildPurchase(session *gameSession, request gamep
 		Revalidate: func() bool { return s.boundGameSessionCharacterCurrent(source) },
 	}
 	var guildID uint32
-	if content.Type == 4 || content.Type == 6 {
-		purchase := guild.PurchaseCargo
-		if content.Type == 6 {
-			purchase = guild.PurchaseMemberExpansion
+	func() {
+		endMutation := s.guildMutationGate.Begin()
+		defer endMutation()
+		if content.Type == 4 || content.Type == 6 {
+			purchase := guild.PurchaseCargo
+			if content.Type == 6 {
+				purchase = guild.PurchaseMemberExpansion
+			}
+			result, purchaseErr := purchase(ctx, repos.Guild, query, catalog, s.gameplayNow())
+			guildID, err = result.GuildID, purchaseErr
+		} else {
+			result, purchaseErr := guild.PurchaseBenefit(ctx, repos.Guild, query, catalog, s.gameplayNow())
+			guildID, err = result.GuildID, purchaseErr
 		}
-		result, purchaseErr := purchase(ctx, repos.Guild, query, catalog, s.gameplayNow())
-		guildID, err = result.GuildID, purchaseErr
-	} else {
-		result, purchaseErr := guild.PurchaseBenefit(ctx, repos.Guild, query, catalog, s.gameplayNow())
-		guildID, err = result.GuildID, purchaseErr
-	}
+		if err == nil {
+			s.noteGuildStateMutated(guildID)
+		}
+	}()
 	release()
 	sendErr := s.finishCurrentGuildEdit(ctx, source, guildID, currentGuildPurchaseOpcode, true, err, guildPurchaseError(err))
 	if err == nil && content.Type == 4 {

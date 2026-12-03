@@ -3,11 +3,9 @@ package dnfbridge
 import (
 	"encoding/binary"
 	"errors"
-	"fmt"
-	"longheng.io/server/internal/modules/dnf/itemusage"
-	"math"
 
 	"longheng.io/server/internal/modules/dnf/alignedcmd"
+	"longheng.io/server/internal/modules/dnf/itemusage"
 )
 
 const (
@@ -61,15 +59,13 @@ type currentBoosterSelectionRequest struct {
 	Option byte
 }
 
-// currentBoosterOpenRequest follows the current NoPack op160 writers seen on
-// the live connection. Plain [booster] sends only u16 sourceSlot. A one-choice
-// [booster selection] sends u16 slot, u16 category context, u32 selected item,
-// u8 option and one trailing UI byte. A selection_num=0 category sends every
-// category item twice: first N*u32 item IDs, then u8 N and N*{u32 item,u8
-// option}, followed by one trailing UI byte.
+// The op160 UI sends the selected IDs first, then a count and separate
+// attribute records, followed by a UI byte. A plain selection has no
+// attribute records; an avatar outfit may have one per selected piece.
 type currentBoosterOpenRequest struct {
 	AllowLotteryGold    bool
-	CompactArmorSet     bool
+	PartialAttributes   bool
+	AttributeItems      map[uint32]bool
 	Kind                currentBoosterRequestKind
 	SourceSlot          int16
 	SelectionContext    uint16
@@ -123,19 +119,18 @@ type currentBoosterGrantedReward struct {
 }
 
 type currentBoosterDefinition struct {
-	ItemUsage              *itemusage.Definition
-	GoldMinimumLevel       int64
-	Source                 dungeonDropItemDefinition
-	StackableType          string
-	SelectionRequired      int
-	Selection              []currentBoosterSelectionCandidate
-	SelectionCategory      map[uint16][]currentBoosterSelectionCandidate
-	CompactArmorCategories map[uint16]bool
-	MaterialItemID         int64
-	MaterialCount          int64
-	LotteryGoldCost        int64
-	Random                 alignedcmd.MagicBoxResolution
-	RandomCharacter        *currentBoosterRewardCharacter
+	ItemUsage         *itemusage.Definition
+	GoldMinimumLevel  int64
+	Source            dungeonDropItemDefinition
+	StackableType     string
+	SelectionRequired int
+	Selection         []currentBoosterSelectionCandidate
+	SelectionCategory map[uint16][]currentBoosterSelectionCandidate
+	MaterialItemID    int64
+	MaterialCount     int64
+	LotteryGoldCost   int64
+	Random            alignedcmd.MagicBoxResolution
+	RandomCharacter   *currentBoosterRewardCharacter
 }
 
 // Job/level-dependent rewards must still belong to this character snapshot
@@ -200,94 +195,85 @@ func parseCurrentBoosterOpenRequest(body []byte) (currentBoosterOpenRequest, err
 			SelectionOption: body[8],
 			TrailingUIByte:  body[9],
 		}, nil
-	case 26:
-		// Captured armor-set UI sends five IDs without the repeated avatar
-		// attribute rows. Limit this format to the verified five-item shape;
-		// source identity and exact PVF membership are checked separately.
-		if body[24] != 0 || body[25] != 0 {
-			return currentBoosterOpenRequest{}, errCurrentBoosterRequestMalformed
-		}
-		selections := make([]currentBoosterSelectionRequest, 0, 5)
-		seen := make(map[uint32]struct{}, 5)
-		for offset := 4; offset < 24; offset += 4 {
-			id := binary.LittleEndian.Uint32(body[offset : offset+4])
-			if id == 0 {
-				return currentBoosterOpenRequest{}, errCurrentBoosterRequestMalformed
-			}
-			if _, duplicate := seen[id]; duplicate {
-				return currentBoosterOpenRequest{}, errCurrentBoosterRequestMalformed
-			}
-			seen[id] = struct{}{}
-			selections = append(selections, currentBoosterSelectionRequest{ItemID: id})
-		}
-		return currentBoosterOpenRequest{
-			Kind: currentBoosterRequestSelection, CompactArmorSet: true,
-			SourceSlot:       int16(binary.LittleEndian.Uint16(body[0:2])),
-			SelectionContext: binary.LittleEndian.Uint16(body[2:4]),
-			Selections:       selections, SelectedItemID: selections[0].ItemID,
-		}, nil
 	default:
 		return parseCurrentBoosterMultiSelectionRequest(body)
 	}
 }
 
 func parseCurrentBoosterMultiSelectionRequest(body []byte) (currentBoosterOpenRequest, error) {
-	if len(body) <= currentBoosterSelectionBodySize ||
-		len(body) < currentBoosterMultiBodyBaseSize+currentBoosterMultiEntrySize ||
-		(len(body)-currentBoosterMultiBodyBaseSize)%currentBoosterMultiEntrySize != 0 {
-		return currentBoosterOpenRequest{}, fmt.Errorf(
-			"%w: body_len=%d want=2_10_or_6_plus_9n",
-			errCurrentBoosterRequestMalformed,
-			len(body),
-		)
+	// The two vectors in the native writer have independent lengths. Each
+	// selected row contributes an ID. Only rows with an attribute contribute
+	// a second ID/option record. The last byte belongs to the UI.
+	if len(body) < 14 || len(body) > currentBoosterMultiBodyBaseSize+currentBoosterMaxRewardRows*currentBoosterMultiEntrySize {
+		return currentBoosterOpenRequest{}, errCurrentBoosterRequestMalformed
 	}
-	selectionCount := (len(body) - currentBoosterMultiBodyBaseSize) / currentBoosterMultiEntrySize
-	if selectionCount < 1 || selectionCount > currentBoosterMaxRewardRows || selectionCount > math.MaxUint8 {
-		return currentBoosterOpenRequest{}, fmt.Errorf("%w: selection_count=%d", errCurrentBoosterRequestMalformed, selectionCount)
-	}
-	countOffset := 4 + selectionCount*4
-	if int(body[countOffset]) != selectionCount {
-		return currentBoosterOpenRequest{}, fmt.Errorf(
-			"%w: selection_count_byte=%d want=%d",
-			errCurrentBoosterRequestMalformed,
-			body[countOffset],
-			selectionCount,
-		)
-	}
-	recordOffset := countOffset + 1
-	selections := make([]currentBoosterSelectionRequest, 0, selectionCount)
-	seen := make(map[uint32]struct{}, selectionCount)
-	for index := 0; index < selectionCount; index++ {
-		prefixItemID := binary.LittleEndian.Uint32(body[4+index*4 : 8+index*4])
-		entryOffset := recordOffset + index*5
-		recordItemID := binary.LittleEndian.Uint32(body[entryOffset : entryOffset+4])
-		if prefixItemID == 0 || recordItemID != prefixItemID {
-			return currentBoosterOpenRequest{}, fmt.Errorf(
-				"%w: selection_index=%d prefix_item=%d record_item=%d",
-				errCurrentBoosterRequestMalformed,
-				index,
-				prefixItemID,
-				recordItemID,
-			)
+	var result currentBoosterOpenRequest
+	for itemCount := 1; itemCount <= currentBoosterMaxRewardRows; itemCount++ {
+		countAt := 4 + 4*itemCount
+		bytesLeft := len(body) - countAt - 2
+		if bytesLeft < 0 {
+			break
 		}
-		if _, duplicate := seen[recordItemID]; duplicate {
-			return currentBoosterOpenRequest{}, fmt.Errorf("%w: duplicate_item=%d", errCurrentBoosterRequestMalformed, recordItemID)
+		if bytesLeft%5 != 0 {
+			continue
 		}
-		seen[recordItemID] = struct{}{}
-		selections = append(selections, currentBoosterSelectionRequest{
-			ItemID: recordItemID,
-			Option: body[entryOffset+4],
-		})
+		attributeCount := bytesLeft / 5
+		if attributeCount > itemCount || int(body[countAt]) != attributeCount || (attributeCount < itemCount && body[len(body)-1] != 0) {
+			continue
+		}
+		choices, attributeItems, ok := currentBoosterWireChoices(body, itemCount, attributeCount)
+		if !ok {
+			continue
+		}
+		if result.Kind == currentBoosterRequestSelection {
+			return currentBoosterOpenRequest{}, errCurrentBoosterRequestMalformed
+		}
+		result = currentBoosterOpenRequest{
+			Kind:              currentBoosterRequestSelection,
+			SourceSlot:        int16(binary.LittleEndian.Uint16(body)),
+			SelectionContext:  binary.LittleEndian.Uint16(body[2:]),
+			Selections:        choices,
+			SelectedItemID:    choices[0].ItemID,
+			SelectionOption:   choices[0].Option,
+			TrailingUIByte:    body[len(body)-1],
+			PartialAttributes: attributeCount < itemCount,
+			AttributeItems:    attributeItems,
+		}
 	}
-	return currentBoosterOpenRequest{
-		Kind:             currentBoosterRequestSelection,
-		SourceSlot:       int16(binary.LittleEndian.Uint16(body[0:2])),
-		SelectionContext: binary.LittleEndian.Uint16(body[2:4]),
-		Selections:       selections,
-		SelectedItemID:   selections[0].ItemID,
-		SelectionOption:  selections[0].Option,
-		TrailingUIByte:   body[len(body)-1],
-	}, nil
+	if result.Kind != currentBoosterRequestSelection {
+		return currentBoosterOpenRequest{}, errCurrentBoosterRequestMalformed
+	}
+	return result, nil
+}
+
+func currentBoosterWireChoices(body []byte, itemCount, attributeCount int) ([]currentBoosterSelectionRequest, map[uint32]bool, bool) {
+	choices := make([]currentBoosterSelectionRequest, itemCount)
+	positions := make(map[uint32]int, itemCount)
+	for i := range choices {
+		id := binary.LittleEndian.Uint32(body[4+4*i:])
+		if _, seen := positions[id]; id == 0 || seen {
+			return nil, nil, false
+		}
+		positions[id] = i
+		choices[i].ItemID = id
+	}
+	var attributeItems map[uint32]bool
+	if attributeCount > 0 && attributeCount < itemCount {
+		attributeItems = make(map[uint32]bool, attributeCount)
+	}
+	for i := 0; i < attributeCount; i++ {
+		offset := 5 + 4*itemCount + 5*i
+		id := binary.LittleEndian.Uint32(body[offset:])
+		position, ok := positions[id]
+		if !ok || (attributeCount == itemCount && position != i) || attributeItems[id] {
+			return nil, nil, false
+		}
+		if attributeItems != nil {
+			attributeItems[id] = true
+		}
+		choices[position].Option = body[offset+4]
+	}
+	return choices, attributeItems, true
 }
 
 // buildCurrentBoosterSuccessBody matches current NoPack sub_1D2BFF0 after

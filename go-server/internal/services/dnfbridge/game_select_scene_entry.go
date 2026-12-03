@@ -80,6 +80,12 @@ func (s *Service) sendUpperCSharpSelectInit(session *gameSession, request []byte
 			"fallback", "retain_contract_item_and_retry_before_list0")
 	}
 	s.persistCurrentSelectorAdventureInfoSlot(ctx, session, slot)
+	// Synchronize the account choice before reloading the selected character.
+	// Town, tutorial and reconnect can all construct mode0 from that snapshot.
+	if _, err := s.syncCurrentAwakeningAvatarOption(session, charID); err != nil {
+		s.logWarn("dnfbridge awakening avatar entry sync deferred",
+			"conn_id", session.connID, "char_id", charID, "error", err)
+	}
 	if refreshed, err := s.resetCurrentLuckyFatigueOnSelect(ctx, session); err == nil {
 		selectedCharacter = refreshed
 	} else {
@@ -122,6 +128,8 @@ func (s *Service) sendUpperCSharpSelectInit(session *gameSession, request []byte
 				s.logGameEvent(session, "game-upper-select-character-quest-load-failed",
 					"char_id", charID,
 					"error", err)
+			} else if hasSelectedQuests {
+				selectedQuests, _ = s.reconcileStaleSeekingActiveQuestTriggers(ctx, session, repos, selectedQuests, "select_character_ack")
 			}
 		}
 	}
@@ -387,13 +395,6 @@ func (s *Service) sendUpperCSharpSelectInit(session *gameSession, request []byte
 							"char_id", charID,
 							"error", optionErr)
 					}
-				}
-				if _, err := s.syncCurrentAwakeningAvatarOption(session, charID); err != nil {
-					s.logWarn("dnfbridge awakening avatar entry sync deferred",
-						"conn_id", session.connID,
-						"char_id", charID,
-						"source", "select_character_after_ack_tutorial_before_op15",
-						"error", err)
 				}
 				if err := timing.measureProjection(selectProjectionTutorial, func() error {
 					return s.sendEnterSelectDungeonState(session, "select_character_after_ack_15", false, false)

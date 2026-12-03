@@ -27,6 +27,60 @@ type currentCrossSceneProfileBatch struct {
 	// is admitted, give its write a full bounded window instead of truncating
 	// the stream when the remaining preparation time runs out.
 	completeAdmittedWrite bool
+	verifiedRaidViewer    *verifiedRaidProfileViewer
+}
+
+type verifiedRaidProfileViewer struct {
+	bound   boundGameSessionCharacter
+	account string
+	channel int
+	current func() bool
+}
+
+func (v *verifiedRaidProfileViewer) currentFor(s *Service, session *gameSession) bool {
+	if v == nil || session == nil || v.bound.session != session {
+		return false
+	}
+	if v.current != nil && !v.current() {
+		return false
+	}
+	return s.boundGameSessionCharacterCurrent(v.bound) &&
+		strings.TrimSpace(v.account) != "" &&
+		session.accountID == v.account &&
+		v.channel != 0 &&
+		currentTownPresenceChannelID(session) == v.channel
+}
+
+func (b *currentCrossSceneProfileBatch) useVerifiedRaidViewer(bound boundGameSessionCharacter, account string, current func() bool) {
+	if b == nil {
+		return
+	}
+	channel := 0
+	if bound.session != nil {
+		channel = currentTownPresenceChannelID(bound.session)
+	}
+	b.verifiedRaidViewer = &verifiedRaidProfileViewer{
+		bound:   bound,
+		account: account,
+		channel: channel,
+		current: current,
+	}
+}
+
+func (b *currentCrossSceneProfileBatch) viewerAccess(viewer *gameSession) (channel int, account string, currentFn func() bool, ok bool, err error) {
+	s := b.service
+	if v := b.verifiedRaidViewer; v != nil && v.bound.session == viewer {
+		b.ctx = s.withPartyLoadingSnapshot(b.ctx, viewer)
+		if !v.currentFor(s, viewer) {
+			return 0, "", nil, false, nil
+		}
+		return v.channel, v.account, func() bool { return v.currentFor(s, viewer) }, true, nil
+	}
+	peer, err := b.peer(viewer)
+	if err != nil || peer == nil {
+		return 0, "", nil, false, err
+	}
+	return peer.channel, peer.account, func() bool { return peer.current(s) }, true, nil
 }
 
 type currentCrossSceneProfilePeer struct {
@@ -139,18 +193,18 @@ func (b *currentCrossSceneProfileBatch) sendTracked(viewer, actor *gameSession, 
 	if err := b.ctx.Err(); err != nil {
 		return false, err
 	}
-	v, err := b.peer(viewer)
+	viewerChannel, _, viewerCurrent, viewerOK, err := b.viewerAccess(viewer)
 	if err != nil {
 		return false, err
 	}
-	if v == nil {
+	if !viewerOK {
 		return false, nil
 	}
 	a, err := b.peer(actor)
 	if err != nil {
 		return false, err
 	}
-	if a == nil || v.channel != a.channel {
+	if a == nil || viewerChannel != a.channel {
 		return false, nil
 	}
 	key := currentCrossSceneProfileKey{actor: actorID, owner: owner}
@@ -188,7 +242,7 @@ func (b *currentCrossSceneProfileBatch) sendTracked(viewer, actor *gameSession, 
 	}
 	delivered, err := s.sendCurrentCrossSceneProfileRefreshFrame(b.ctx, viewer, actor, body.data, func() bool {
 		return body.revision == actor.crossSceneAppearanceRevision &&
-			v.current(s) && a.current(s) && b.route == s.currentSceneActorRoute() &&
+			viewerCurrent() && a.current(s) && b.route == s.currentSceneActorRoute() &&
 			owner == currentConnectionTownActorOwnerContext(viewer) &&
 			s.currentCrossSceneProfileMembership(viewer, actor, viewerID, actorID)
 	}, b.completeAdmittedWrite)

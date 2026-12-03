@@ -98,5 +98,5 @@ func (s *Service) handlePrivateQuestExperiencePotion(session *gameSession, body 
 	if err := s.sendCurrentItemUsageForSession(session, "quest_experience_potion"); err != nil {
 		return true, err
 	}
-	return true, s.sendCurrentExperiencePotionEffects(session)
+	return true, s.sendCurrentPotionEffects(session, 0)
 }

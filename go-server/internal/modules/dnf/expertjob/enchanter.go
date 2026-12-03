@@ -20,6 +20,38 @@ type EnchanterCardRecipe struct {
 	RecipeItemID  int64
 	RequiredLevel int
 	Materials     []RecipeEntry
+	BeadMaterials []RecipeEntry
+}
+
+// BeadCraftMaterials returns the combined material requirements for crafting a
+// monster-card bead (op238): both the recipe's [input item] materials and its
+// [bead item] materials (such as soul essences). Equipment enchanting via
+// enchanter stores (op601) continues to consume Materials only.
+func (r EnchanterCardRecipe) BeadCraftMaterials() []RecipeEntry {
+	if len(r.BeadMaterials) == 0 {
+		out := make([]RecipeEntry, len(r.Materials))
+		copy(out, r.Materials)
+		return out
+	}
+	merged := make(map[int64]int64, len(r.Materials)+len(r.BeadMaterials))
+	for _, list := range [][]RecipeEntry{r.Materials, r.BeadMaterials} {
+		for _, entry := range list {
+			if entry.ItemID <= 0 || entry.Count <= 0 || merged[entry.ItemID] > math.MaxInt64-entry.Count {
+				return nil
+			}
+			merged[entry.ItemID] += entry.Count
+		}
+	}
+	keys := make([]int64, 0, len(merged))
+	for itemID := range merged {
+		keys = append(keys, itemID)
+	}
+	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
+	out := make([]RecipeEntry, 0, len(keys))
+	for _, itemID := range keys {
+		out = append(out, RecipeEntry{ItemID: itemID, Count: merged[itemID]})
+	}
+	return out
 }
 
 type EnchanterCard struct {
@@ -333,12 +365,23 @@ func (c *Catalog) parseEnchanterRarityRecipes(doc *dnfpvf.Document, config *Ench
 		jobLevel, levelFound := recipeDoc.Int("expertjob only")
 		needSkill := recipeDoc.Ints("need skill")
 		materials := positivePairs(recipeDoc.Ints("input item"))
+		beadTokens := recipeDoc.Ints("bead item")
+		beadMaterials := positivePairs(beadTokens)
+		if len(beadTokens) > 0 && len(beadMaterials) == 0 {
+			return errors.New("enchanter card recipe bead materials are invalid")
+		}
 		if !strings.Contains(normalizeTag(firstText(recipeDoc, "stackable type")), "recipe") || jobOnly != "enchanter" || !levelFound || jobLevel != required ||
 			len(needSkill) < 2 || needSkill[1] <= 0 || config.Recipes.Skills[int(needSkill[0])] == 0 || len(materials) == 0 {
 			return errors.New("enchanter card recipe metadata is invalid")
 		}
 		config.QualificationRequiredLevel[qualification] = int(required)
-		config.CardRecipes[recipeID] = EnchanterCardRecipe{qualification, recipeID, int(required), materials}
+		config.CardRecipes[recipeID] = EnchanterCardRecipe{
+			Qualification: qualification,
+			RecipeItemID:  recipeID,
+			RequiredLevel: int(required),
+			Materials:     materials,
+			BeadMaterials: beadMaterials,
+		}
 		for i := 0; i < len(baseResults); i += 2 {
 			cardID, beadID := baseResults[i], baseResults[i+1]
 			if cardID <= 0 || beadID <= 0 {

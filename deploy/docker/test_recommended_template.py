@@ -48,6 +48,7 @@ class RecommendedInstanceTemplateTests(unittest.TestCase):
             "DNFBRIDGE_DUNGEON_ENTRY_SELECTION_MODE=allow\n",
             "DNFBRIDGE_GUILD_RANKING_ENABLED=true\n",
             "DNFBRIDGE_GUILD_HONGBAO_ENABLED=true\n",
+            "DNFBRIDGE_GUILD_PRESENCE_PERSIST_MIN_INTERVAL_SEC=180\n",
             "DNFBRIDGE_MYSQL_INSERT_BATCH=200\n",
             "DNFBRIDGE_INVENTORY_SAVE_SCOPE=slot\n",
             "DNFBRIDGE_EQUIPMENT_SAVE_SCOPE=entry\n",

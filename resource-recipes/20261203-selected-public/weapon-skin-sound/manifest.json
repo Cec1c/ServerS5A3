@@ -1,0 +1,19 @@
+{
+  "sections": [
+    {
+      "name": ".wasnd",
+      "va": 120475648,
+      "file": "wasnd.bin",
+      "vsize": 910,
+      "flags": 1610612768
+    }
+  ],
+  "patches": [
+    {
+      "va": 41395578,
+      "before": "e88140deff",
+      "after": "e8f1adb604",
+      "purpose": "Redirect the native weapon sound flag read to the .wasnd native-first weapon-skin compatibility hook"
+    }
+  ]
+}

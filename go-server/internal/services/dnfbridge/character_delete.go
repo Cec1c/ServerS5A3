@@ -202,6 +202,11 @@ func characterDeleteNameMatches(record dnfrepo.CharacterRecord, raw []byte) bool
 	return false
 }
 
+var (
+	testBeforeCharacterDeleteTxHook      func()
+	testBeforeCharacterDeleteGateEndHook func()
+)
+
 // softDeleteGameCharacter 按 GM 面板软删的同一口径落库，返回原槽位与墓碑槽位。
 func (s *Service) softDeleteGameCharacter(
 	ctx context.Context,
@@ -220,6 +225,11 @@ func (s *Service) softDeleteGameCharacter(
 	// 墓碑槽 = -角色号：选人槽位区间是 [0, defaultCharacterSlots)，墓碑行不会被任何
 	// 列表/选角读面看到；角色号是主键，-角色号 天然唯一（同槽位删两次不会撞唯一键）。
 	tombstoneSlot := -characterID
+	endDelete := s.characterDeleteGate.Begin()
+	defer endDelete()
+	if testBeforeCharacterDeleteTxHook != nil {
+		testBeforeCharacterDeleteTxHook()
+	}
 	err := repos.CharacterAssets.WithinCharacterAssets(ctx, record.CharacterID, func(chars dnfrepo.CharacterRepository, _ dnfrepo.InventoryRepository, _ dnfrepo.EquipmentRepository) error {
 		current, found, err := chars.Load(ctx, record.CharacterID)
 		if err != nil {
@@ -244,6 +254,10 @@ func (s *Service) softDeleteGameCharacter(
 	if err != nil {
 		return previousSlot, tombstoneSlot, err
 	}
+	if testBeforeCharacterDeleteGateEndHook != nil {
+		testBeforeCharacterDeleteGateEndHook()
+	}
+	s.clientGuildRosterCache.invalidateAll()
 	return previousSlot, tombstoneSlot, nil
 }
 

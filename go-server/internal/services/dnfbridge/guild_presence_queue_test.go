@@ -22,6 +22,7 @@ func (c *guildPresenceQueueConn) Close() error {
 
 func TestGuildPresenceReturnSelectDoesNotWaitForPeerOwner(t *testing.T) {
 	s, peers, repos, now := guildPresenceFixture(t)
+	s.options.guildPresenceRosterPush = true
 	peer := peers[0]
 	peer.guild.memberListRequested = true
 	ctx, cancel := context.WithCancel(context.Background())

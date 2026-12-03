@@ -51,6 +51,31 @@ func mileageBalance(t *testing.T, g r.Group) mileage.State {
 	return s
 }
 
+func assertMileagePurchaseFailurePacket(t *testing.T, buf *bytes.Buffer, wantCode byte) {
+	t.Helper()
+	pkt, trailing := splitGameServerUpperPacket(t, buf.Bytes())
+	buf.Reset()
+	if len(trailing) != 0 || pkt.Header.MsgID != 64 || pkt.Header.Classification != 1 {
+		t.Fatalf("failure packet header=%+v trailing=%d", pkt.Header, len(trailing))
+	}
+	if len(pkt.Body) != 23 {
+		t.Fatalf("failure body len=%d want=23 body=%x", len(pkt.Body), pkt.Body)
+	}
+	if pkt.Body[0] != 0 || pkt.Body[1] != wantCode || pkt.Body[2] != 0 {
+		t.Fatalf("failure body prefix=%x want=00%02x00", pkt.Body[:3], wantCode)
+	}
+	if want := buildCurrentCeraShopPurchaseFailureBodyWithCode(wantCode); !bytes.Equal(pkt.Body, want) {
+		t.Fatalf("failure body=%x want=%x", pkt.Body, want)
+	}
+	if int32(binary.LittleEndian.Uint32(pkt.Body[3:7])) != -1 ||
+		int32(binary.LittleEndian.Uint32(pkt.Body[7:11])) != -1 ||
+		binary.LittleEndian.Uint32(pkt.Body[11:15]) != 0 ||
+		binary.LittleEndian.Uint32(pkt.Body[15:19]) != 0 ||
+		binary.LittleEndian.Uint32(pkt.Body[19:23]) != 0 {
+		t.Fatalf("failure trailing fields unexpected: %x", pkt.Body[3:])
+	}
+}
+
 func TestMileageNativePurchaseReplayLimitsAndFullBag(t *testing.T) {
 	c := mustCurrentCeraShopTestCatalog(t)
 	c.source.(bridgePVFSource)["etc/mileageshop_chn.etc"] = "[item]\n1001 37 3 0 5 0 `one` 0 0\n1002 37 1 0 10 0 `limited` 101 0\n[/item]\n[purchasing limit]\n1002 1 0 0 0 0\n[/purchasing limit]\n[limit mileage by cash]\n20000\n[/limit mileage by cash]"
@@ -93,6 +118,7 @@ func TestMileageNativePurchaseReplayLimitsAndFullBag(t *testing.T) {
 	if err := s.handleCurrentCeraShopPurchase(p, body, &seq); err != nil {
 		t.Fatal(err)
 	}
+	assertMileagePurchaseFailurePacket(t, &p.conn.(*bufferConn).write, currentCeraShopPurchaseErrorInvalid)
 	if !reflect.DeepEqual(before, mileageBalance(t, g)) {
 		t.Fatal("replay charged points")
 	}
@@ -100,9 +126,13 @@ func TestMileageNativePurchaseReplayLimitsAndFullBag(t *testing.T) {
 	if err := s.handleCurrentCeraShopPurchase(p, mileageRequest(1002), &seq); err != nil {
 		t.Fatal(err)
 	}
+	p.conn.(*bufferConn).write.Reset()
 	before = mileageBalance(t, g)
 	seq = p.guild.purchaseSequence.observe(102)
-	s.handleCurrentCeraShopPurchase(p, mileageRequest(1002), &seq)
+	if err := s.handleCurrentCeraShopPurchase(p, mileageRequest(1002), &seq); err != nil {
+		t.Fatal(err)
+	}
+	assertMileagePurchaseFailurePacket(t, &p.conn.(*bufferConn).write, currentCeraShopPurchaseErrorPurchaseLimit)
 	if !reflect.DeepEqual(before, mileageBalance(t, g)) {
 		t.Fatal("account limit bypassed")
 	}
@@ -113,7 +143,10 @@ func TestMileageNativePurchaseReplayLimitsAndFullBag(t *testing.T) {
 	}
 	g.Inventory.Save(context.Background(), inv)
 	seq = p.guild.purchaseSequence.observe(103)
-	s.handleCurrentCeraShopPurchase(p, body, &seq)
+	if err := s.handleCurrentCeraShopPurchase(p, body, &seq); err != nil {
+		t.Fatal(err)
+	}
+	assertMileagePurchaseFailurePacket(t, &p.conn.(*bufferConn).write, currentCeraShopPurchaseErrorInventoryFull)
 	if !reflect.DeepEqual(before, mileageBalance(t, g)) {
 		t.Fatal("full bag lost points")
 	}
@@ -127,7 +160,10 @@ func TestMileageNativePurchaseReplayLimitsAndFullBag(t *testing.T) {
 	g.Account.Save(context.Background(), a)
 	before = mileageBalance(t, g)
 	seq = p.guild.purchaseSequence.observe(104)
-	s.handleCurrentCeraShopPurchase(p, body, &seq)
+	if err := s.handleCurrentCeraShopPurchase(p, body, &seq); err != nil {
+		t.Fatal(err)
+	}
+	assertMileagePurchaseFailurePacket(t, &p.conn.(*bufferConn).write, currentCeraShopPurchaseErrorUnavailable)
 	if !reflect.DeepEqual(before, mileageBalance(t, g)) {
 		t.Fatal("insufficient balance charged")
 	}

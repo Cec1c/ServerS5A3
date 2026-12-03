@@ -3,12 +3,62 @@ package dnfbridge
 import (
 	"context"
 	"fmt"
+	"math"
+	"reflect"
+	"strconv"
+	"sync"
+
 	"longheng.io/server/internal/modules/dnf/dnfenum"
 	dnfproto "longheng.io/server/internal/modules/dnf/protocol"
 	"longheng.io/server/internal/modules/dnf/raid"
 	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
-	"strconv"
 )
+
+type raidAdmissionRuleVersioner interface {
+	AdmissionRuleVersion() uint64
+}
+
+type raidAdmissionRuleCacheKey struct {
+	source  any
+	version uint64
+	path    string
+}
+
+type raidAdmissionRuleCache struct {
+	mu      sync.Mutex
+	entries map[raidAdmissionRuleCacheKey]raid.AdmissionRule
+}
+
+func (c *raidAdmissionRuleCache) get(key raidAdmissionRuleCacheKey) (raid.AdmissionRule, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	rule, ok := c.entries[key]
+	return rule, ok
+}
+
+func (c *raidAdmissionRuleCache) put(key raidAdmissionRuleCacheKey, rule raid.AdmissionRule) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil {
+		c.entries = make(map[raidAdmissionRuleCacheKey]raid.AdmissionRule)
+	}
+	c.entries[key] = rule
+}
+
+func raidAdmissionRuleCacheKeyFor(source initialEquipmentTextSource, path string) (raidAdmissionRuleCacheKey, bool) {
+	if source == nil {
+		return raidAdmissionRuleCacheKey{}, false
+	}
+	t := reflect.TypeOf(source)
+	if t == nil || !t.Comparable() {
+		return raidAdmissionRuleCacheKey{}, false
+	}
+	var version uint64
+	if versioned, ok := source.(raidAdmissionRuleVersioner); ok {
+		version = versioned.AdmissionRuleVersion()
+	}
+	return raidAdmissionRuleCacheKey{source: source, version: version, path: path}, true
+}
 
 func (s *Service) currentRaidAdmissionRule(session *gameSession) (raid.AdmissionRule, error) {
 	if s == nil || session == nil {
@@ -34,23 +84,32 @@ func (s *Service) currentRaidAdmissionRule(session *gameSession) (raid.Admission
 	if err != nil {
 		return raid.AdmissionRule{}, err
 	}
-	return raid.LoadAdmissionRule(source, path)
+	var rule raid.AdmissionRule
+	if key, cacheable := raidAdmissionRuleCacheKeyFor(source, path); cacheable {
+		if cached, hit := s.raidAdmissionRuleCache.get(key); hit {
+			rule = cached
+		} else {
+			rule, err = raid.LoadAdmissionRule(source, path)
+			if err != nil {
+				return raid.AdmissionRule{}, err
+			}
+			s.raidAdmissionRuleCache.put(key, rule)
+		}
+	} else {
+		rule, err = raid.LoadAdmissionRule(source, path)
+		if err != nil {
+			return raid.AdmissionRule{}, err
+		}
+	}
+	return rule, nil
 }
 
 func (s *Service) handleOnlineRaidEntryCostInfo(session *gameSession, opcode uint16, body []byte) error {
 	if session == nil || len(body) != 1 || body[0] > 1 {
 		return s.sendRaidCommandFailure(session, opcode)
 	}
-	s.raidMu.Lock()
-	var state runtimeRaidState
-	for _, stored := range s.raids {
-		if stored != nil && runtimeRaidMemberIndex(*stored, selectedCharacterID(session)) >= 0 {
-			state = cloneRuntimeRaidState(*stored)
-			break
-		}
-	}
-	s.raidMu.Unlock()
-	if state.RaidKey == 0 {
+	state, found := s.runtimeRaidForMember(selectedCharacterID(session))
+	if !found {
 		return s.sendRaidCommandFailure(session, opcode)
 	}
 	if s.options.currentClientVersion == "official-24.9" && !s.currentRaidAdmissionVisible(session, state) {
@@ -108,11 +167,23 @@ func (s *Service) runtimeRaidEntryCostStatuses(session *gameSession, state runti
 // Recipient ownership and the live roster are still checked for every send.
 type currentRaidAdmissionBatch struct {
 	ctx      context.Context
+	current  func() bool
 	loaded   bool
 	statuses []raid.EntryCostStatus
 	rule     raid.AdmissionRule
 	owners   map[uint16]string
 	err      error
+}
+
+func raidEntryCostOwnedCountFromSlotCounts(slotCounts map[string]int64) int64 {
+	count := int64(0)
+	for key, stackCount := range slotCounts {
+		list, slot, valid := parseSceneInventorySlotKey(key)
+		if valid && list == 0 && slot >= 0 && stackCount > 0 {
+			count += min(stackCount, int64(math.MaxUint16)-count)
+		}
+	}
+	return count
 }
 
 func (s *Service) runtimeRaidEntryCostStatusesWithOwners(session *gameSession, state runtimeRaidState, owners map[uint16]string) ([]raid.EntryCostStatus, raid.AdmissionRule, error) {
@@ -130,25 +201,67 @@ func (s *Service) runtimeRaidEntryCostStatusesInContext(parent context.Context, 
 	}
 	ctx, cancel := context.WithTimeout(parent, currentRepositorySnapshotTimeout)
 	defer cancel()
-	statuses := make([]raid.EntryCostStatus, 0, len(state.Members))
-	for _, member := range state.Members {
-		id := strconv.FormatUint(uint64(member.CharID), 10)
-		character, found, err := dnfrepo.LoadCharacterIdentity(ctx, repos.Character, id)
-		if err != nil || !found || character.CharacterID != id {
-			return nil, rule, fmt.Errorf("raid admission character unavailable")
+	if batchReader, ok := repos.CharacterTrade.(dnfrepo.InventoryItemOwnerBatchReader); ok && len(state.Members) > 0 && rule.ItemID > 0 {
+		ids := make([]string, 0, len(state.Members))
+		for _, member := range state.Members {
+			ids = append(ids, strconv.FormatUint(uint64(member.CharID), 10))
 		}
-		if member.CharID == session.selectedCharacterID && character.AccountID != s.accountIDForSession(session) {
-			return nil, rule, fmt.Errorf("raid admission owner mismatch")
+		rows, err := batchReader.LoadInventoryItemOwners(ctx, ids, int64(rule.ItemID))
+		if err != nil {
+			return nil, rule, fmt.Errorf("raid admission inventory batch unavailable: %w", err)
 		}
-		if owners != nil {
-			owners[member.CharID] = character.AccountID
+		statuses := make([]raid.EntryCostStatus, 0, len(state.Members))
+		viewerAccount := s.accountIDForSession(session)
+		for idx, member := range state.Members {
+			id := ids[idx]
+			row, found := rows[id]
+			if !found {
+				return nil, rule, fmt.Errorf("raid admission character unavailable")
+			}
+			if member.CharID == session.selectedCharacterID && row.AccountID != viewerAccount {
+				return nil, rule, fmt.Errorf("raid admission owner mismatch")
+			}
+			if owners != nil {
+				owners[member.CharID] = row.AccountID
+			}
+			if !row.InventoryFound {
+				return nil, rule, fmt.Errorf("raid admission inventory unavailable")
+			}
+			count := raidEntryCostOwnedCountFromSlotCounts(row.SlotCounts)
+			statuses = append(statuses, raid.EntryCostStatus{CharacterID: member.CharID, Ready: state.Started || count >= rule.Count, OwnedCount: uint16(count)})
 		}
-		slots, found, err := dnfrepo.LoadInventorySlotItemPrefixFound(ctx, repos.Inventory, id, "", int64(rule.ItemID))
-		if err != nil || !found {
-			return nil, rule, fmt.Errorf("raid admission inventory unavailable")
+		return statuses, rule, nil
+	}
+	var statuses []raid.EntryCostStatus
+	readSeq := func() error {
+		statuses = make([]raid.EntryCostStatus, 0, len(state.Members))
+		for _, member := range state.Members {
+			id := strconv.FormatUint(uint64(member.CharID), 10)
+			character, found, err := dnfrepo.LoadCharacterIdentity(ctx, repos.Character, id)
+			if err != nil || !found || character.CharacterID != id {
+				return fmt.Errorf("raid admission character unavailable")
+			}
+			if member.CharID == session.selectedCharacterID && character.AccountID != s.accountIDForSession(session) {
+				return fmt.Errorf("raid admission owner mismatch")
+			}
+			if owners != nil {
+				owners[member.CharID] = character.AccountID
+			}
+			slots, found, err := dnfrepo.LoadInventorySlotItemPrefixFound(ctx, repos.Inventory, id, "", int64(rule.ItemID))
+			if err != nil || !found {
+				return fmt.Errorf("raid admission inventory unavailable")
+			}
+			count := raidEntryCostOwnedCount(dnfrepo.InventoryRecord{CharacterID: id, Slots: slots}, int64(rule.ItemID))
+			statuses = append(statuses, raid.EntryCostStatus{CharacterID: member.CharID, Ready: state.Started || count >= rule.Count, OwnedCount: uint16(count)})
 		}
-		count := raidEntryCostOwnedCount(dnfrepo.InventoryRecord{CharacterID: id, Slots: slots}, int64(rule.ItemID))
-		statuses = append(statuses, raid.EntryCostStatus{CharacterID: member.CharID, Ready: state.Started || count >= rule.Count, OwnedCount: uint16(count)})
+		return nil
+	}
+	if scope, ok := repos.CharacterTrade.(dnfrepo.InventoryItemOwnerReadScope); ok {
+		if err := scope.WithinInventoryItemOwnerRead(ctx, readSeq); err != nil {
+			return nil, rule, err
+		}
+	} else if err := readSeq(); err != nil {
+		return nil, rule, err
 	}
 	return statuses, rule, nil
 }
@@ -167,6 +280,9 @@ func (s *Service) sendCurrentRuntimeRaidEntryCost(session *gameSession, state ru
 func (s *Service) sendCurrentRuntimeRaidEntryCostWithBatch(session *gameSession, state runtimeRaidState, batch *currentRaidAdmissionBatch) error {
 	identity, bound := s.boundGameSessionCharacterSnapshot(session)
 	if !bound || !session.loginPacketSeen || !session.accountFromToken || !s.currentRaidAdmissionRosterCurrent(session, state) {
+		return nil
+	}
+	if batch != nil && batch.current != nil && !batch.current() {
 		return nil
 	}
 	account := s.accountIDForSession(session)
@@ -199,6 +315,9 @@ func (s *Service) sendCurrentRuntimeRaidEntryCostWithBatch(session *gameSession,
 		return nil
 	}
 	if !s.boundGameSessionCharacterCurrent(identity) || s.accountIDForSession(session) != account || !s.currentRaidAdmissionRosterCurrent(session, state) {
+		return nil
+	}
+	if batch.current != nil && !batch.current() {
 		return nil
 	}
 	if err := s.sendRuntimeRaidEntryCostStatuses(session, state, statuses, rule); err != nil {

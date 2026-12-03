@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"longheng.io/server/internal/modules/dnf/dnfenum"
+	dnfdungeon "longheng.io/server/internal/modules/dnf/dungeon"
 	dnfprofession "longheng.io/server/internal/modules/dnf/profession"
 	"longheng.io/server/internal/modules/dnf/progression"
 	dnfproto "longheng.io/server/internal/modules/dnf/protocol"
@@ -263,8 +264,25 @@ func (s *Service) handleCurrentFinishQuestTimed(
 			"has_reward_select", request.HasRewardSelect,
 			"reason", "pvf_db_atomic_finish_rejected",
 			"error", err)
-		if currentFinishQuestBusinessFailure(err) {
-			return s.sendGameUpperFailure(session, uint16(dnfenum.CmdPacketFinishQuest), 22)
+		if failureCode, ok := currentFinishQuestFailureCode(err); ok {
+			if sendErr := s.sendGameUpperFailure(session, uint16(dnfenum.CmdPacketFinishQuest), failureCode); sendErr != nil {
+				return sendErr
+			}
+			if (errors.Is(err, dnfquest.ErrFinishRequiredItemsMissing) || errors.Is(err, dnfquest.ErrFinishRequiredGoldMissing)) &&
+				catalog != nil && catalog.IsSeekingRequirementQuest(int64(request.QuestID)) {
+				source := "finish_quest_required_items_missing"
+				if errors.Is(err, dnfquest.ErrFinishRequiredGoldMissing) {
+					source = "finish_quest_required_gold_missing"
+				}
+				if loaded, found, loadErr := repositories.Quest.Load(ctx, characterID); loadErr == nil && found {
+					if reconciled, changed := s.reconcileStaleSeekingActiveQuestTriggersWithCatalog(ctx, session, repositories, catalog, loaded, source); changed {
+						if snapErr := s.sendCurrentActiveQuestSnapshotFromCommittedQuest(session, reconciled, source); snapErr != nil {
+							return snapErr
+						}
+					}
+				}
+			}
+			return nil
 		}
 		// A1：结算因为**上下文超时/取消**失败时也必须回包。旧行为是这里
 		// `return nil`（一个字节都不回），2026-09-27 23:28 由此产生了 4 次
@@ -887,8 +905,26 @@ func validCurrentFinishQuestSlotExpansionCurrency(currencies []dnfquest.FinishCo
 	}
 }
 
+func currentFinishQuestFailureCode(err error) (byte, bool) {
+	if errors.Is(err, errDungeonPickupInventoryFull) || errors.Is(err, dnfdungeon.ErrPickupInventoryFull) {
+		return currentDungeonPickupInventoryFullCode, true
+	}
+	if currentFinishQuestBusinessFailure(err) {
+		return 22, true
+	}
+	return 0, false
+}
+
 func currentFinishQuestBusinessFailure(err error) bool {
-	return errors.Is(err, dnfquest.ErrCouponClearUnavailable) || errors.Is(err, dnfquest.ErrFinishQuestNotPending) ||
+	return errors.Is(err, errDungeonPickupStackLimit) || errors.Is(err, dnfdungeon.ErrPickupStackLimit) ||
+		errors.Is(err, errDungeonPickupItemInvalid) ||
+		errors.Is(err, dnfquest.ErrFinishProfessionUnavailable) ||
+		errors.Is(err, dnfprofession.ErrTransitionInvalid) ||
+		errors.Is(err, dnfprofession.ErrTransitionOutOfStep) ||
+		errors.Is(err, dnfprofession.ErrProfileMissing) ||
+		errors.Is(err, dnfprofession.ErrSkillMissing) ||
+		errors.Is(err, dnfprofession.ErrSkillGrant) ||
+		errors.Is(err, dnfquest.ErrCouponClearUnavailable) || errors.Is(err, dnfquest.ErrFinishQuestNotPending) ||
 		errors.Is(err, dnfquest.ErrFinishQuestionAnswerRequired) ||
 		errors.Is(err, dnfquest.ErrFinishQuestCompletionConflict) ||
 		errors.Is(err, dnfquest.ErrFinishQuestSettlementStale) ||

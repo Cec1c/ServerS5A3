@@ -2,6 +2,7 @@ package mysql
 
 import (
 	"context"
+	"database/sql"
 	"longheng.io/server/internal/modules/dnf/repository"
 )
 
@@ -41,4 +42,41 @@ func (s *mysqlEquipmentStore) LoadEquipmentEntrySubset(ctx context.Context, id s
 		return repository.EquipmentEntrySubset{}, false, err
 	}
 	return result, true, nil
+}
+
+// LoadEquipmentSlot locks the parent equipment row (when router.lockReads is
+// true) and reads only the requested slot entry and its extra rows, without
+// scanning unrelated worn slots or populating loadedSnapshot.
+func (s *mysqlEquipmentStore) LoadEquipmentSlot(ctx context.Context, id string, slot int) (repository.EquipmentRecord, bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return repository.EquipmentRecord{}, false, err
+	}
+	table, err := s.router.readTable(mysqlEquipmentTable, id)
+	if err != nil {
+		return repository.EquipmentRecord{}, false, err
+	}
+	entriesTable, err := s.router.readTable(mysqlEquipmentEntriesTable, id)
+	if err != nil {
+		return repository.EquipmentRecord{}, false, err
+	}
+	extraTable, err := s.router.readTable(mysqlEquipmentExtraTable, id)
+	if err != nil {
+		return repository.EquipmentRecord{}, false, err
+	}
+	query := s.router.selectQuery("SELECT character_id, updated_at FROM " + table + " WHERE character_id = ?")
+	var record repository.EquipmentRecord
+	var updatedAt sql.NullTime
+	if err = s.router.db.QueryRowContext(ctx, query, id).Scan(&record.CharacterID, &updatedAt); err != nil {
+		found, scanE := scanErr(err)
+		return repository.EquipmentRecord{}, found, scanE
+	}
+	record.Entries, err = loadEquipmentEntriesFiltered(ctx, s.router, entriesTable, extraTable, id, nil, []int{slot}, true)
+	if err != nil {
+		return repository.EquipmentRecord{}, false, err
+	}
+	record.UpdatedAt = scanTime(updatedAt)
+	return record, true, nil
 }

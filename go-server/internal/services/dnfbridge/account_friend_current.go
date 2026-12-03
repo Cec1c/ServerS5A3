@@ -467,6 +467,7 @@ func (s *Service) sendCurrentAccountFriendLists(session *gameSession, source str
 		// A later pending-list failure must not replay already delivered online
 		// rows. Failed info/removal writes leave the last successful view intact.
 		session.currentAccountFriendNames = names
+		session.visualAccountFriends.Store(&townVisualFriends{character: identity.character, names: names})
 		session.currentAccountFriendInfo = currentAccountFriendSentView{
 			character: identity.character, generation: identity.generation,
 			rows: slices.Clone(rows), ready: true,

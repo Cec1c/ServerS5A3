@@ -141,7 +141,7 @@ func currentWeddingCancellationErrorReason(err error) string {
 // Receiver collection has already released any dungeon locks. Serialize the
 // fresh relationship read and packet write with a possible new engagement, so
 // a delayed cancellation cannot overwrite its newer peer projection.
-func (s *Service) publishCurrentWeddingCancellationPeerState(actor boundGameSessionCharacter, receivers map[uint16]boundGameSessionCharacter) error {
+func (s *Service) publishCurrentWeddingCancellationPeerState(actor boundGameSessionCharacter, receivers map[uint16]weddingVisualReceiver) error {
 	s.wedding.mu.Lock()
 	defer s.wedding.mu.Unlock()
 	if !s.boundGameSessionCharacterCurrent(actor) {

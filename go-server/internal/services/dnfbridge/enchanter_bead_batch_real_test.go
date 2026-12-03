@@ -44,7 +44,8 @@ func TestEnchanterBeadBatchRealPVF(t *testing.T) {
 		t.Fatal("no enchanter")
 	}
 	recipe := cfg.CardRecipes[10015129]
-	if recipe.RecipeItemID != 10015129 || len(recipe.Materials) == 0 || cfg.BeadByCard[3619] != 2600313 {
+	beadMaterials := recipe.BeadCraftMaterials()
+	if recipe.RecipeItemID != 10015129 || len(beadMaterials) == 0 || cfg.BeadByCard[3619] != 2600313 {
 		t.Fatal("real recipe changed")
 	}
 	definition, err := items.ResolveItem(2600313)
@@ -55,7 +56,7 @@ func TestEnchanterBeadBatchRealPVF(t *testing.T) {
 	for _, mode := range []string{"batch3", "batch1", "short-card", "locked-card", "short-material", "foreign-owner", "late-commit", "zero-direct", "too-large-direct", "full-bag", "conflicting-upgrade"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := context.Background()
-			repos := expertSharedRecipeFixture(t, dnfexpertjob.Recipe{RecipeItemID: recipe.RecipeItemID, Materials: recipe.Materials})
+			repos := expertSharedRecipeFixture(t, dnfexpertjob.Recipe{RecipeItemID: recipe.RecipeItemID, Materials: beadMaterials})
 			inv, _, _ := repos.Inventory.Load(ctx, "19")
 			inv.Slots["0:75"] = dnfrepo.ItemStack{ItemID: 3619, Count: 3, Extra: map[string]string{"enchant_upgrade_count": "2"}}
 			count := 3
@@ -71,7 +72,7 @@ func TestEnchanterBeadBatchRealPVF(t *testing.T) {
 				x.Extra["equipment_lock_state"] = "1"
 				inv.Slots["0:75"] = x
 			case "short-material":
-				m := recipe.Materials[0]
+				m := beadMaterials[0]
 				if fixed, shared := dnfrepo.AccountWarehouseSlotForItem(m.ItemID); shared {
 					a, _, _ := repos.AccountInventory.Load(ctx, "account-1")
 					key := dnfrepo.AccountSharedInventorySlotKey(fixed)
@@ -153,7 +154,7 @@ func TestEnchanterBeadBatchRealPVF(t *testing.T) {
 					}
 				}
 				account, _, _ := repos.AccountInventory.Load(ctx, "account-1")
-				for _, m := range recipe.Materials {
+				for _, m := range beadMaterials {
 					var got int64
 					if fixed, shared := dnfrepo.AccountWarehouseSlotForItem(m.ItemID); shared {
 						got = account.Slots[dnfrepo.AccountSharedInventorySlotKey(fixed)].Count

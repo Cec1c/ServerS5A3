@@ -137,7 +137,7 @@ func (p *gameSession) tagTournamentSentRosterCharactersForTest(t *testing.T, g r
 }
 
 func TestTagSkillStateRejectsBadOrChangingStoresBeforeFee(t *testing.T) {
-	for _, scenario := range []string{"指令损坏", "指令超长", "指令变化", "换装损坏", "换装技能未学"} {
+	for _, scenario := range []string{"指令损坏", "指令超长", "指令变化", "换装损坏"} {
 		t.Run(scenario, func(t *testing.T) {
 			s, p, g := tagSkillStateFixture(t)
 			ctx := context.Background()
@@ -160,12 +160,6 @@ func TestTagSkillStateRejectsBadOrChangingStoresBeforeFee(t *testing.T) {
 				if err := g.Settings.Save(ctx, repo.SettingsRecord{Scope: buffswap.Scope("60"), Values: map[string]string{"state": "{"}}); err != nil {
 					t.Fatal(err)
 				}
-			case "换装技能未学":
-				state := buffswap.State{WireProfile: buffswap.CurrentWireProfile, Skill: 30}
-				raw, _ := json.Marshal(state)
-				if err := g.Settings.Save(ctx, repo.SettingsRecord{Scope: buffswap.Scope("60"), Values: map[string]string{"state": string(raw)}}); err != nil {
-					t.Fatal(err)
-				}
 			}
 			if err := s.handleCurrentTagTournamentEnter(p, []byte{1}); err != nil {
 				t.Fatal(err)
@@ -180,6 +174,147 @@ func TestTagSkillStateRejectsBadOrChangingStoresBeforeFee(t *testing.T) {
 					t.Fatal("失败仍下发创建资料")
 				}
 				rest = tail
+			}
+		})
+	}
+}
+
+func TestTagSkillStateUnlearnedBuffSkillAllowsEntryAndPreservesStore(t *testing.T) {
+	t.Run("single_group_unlearned", func(t *testing.T) {
+		s, p, g := tagSkillStateFixture(t)
+		ctx := context.Background()
+		if err := buffswap.ApplyCurrent(ctx, g, "60", p.accountID, buffswap.Command{
+			Skill: 30, Slot: 1, List: 0, Index: 21,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		beforeSettings, found, err := g.Settings.Load(ctx, buffswap.Scope("60"))
+		if err != nil || !found {
+			t.Fatalf("load settings before: found=%t err=%v", found, err)
+		}
+		if err := s.handleCurrentTagTournamentEnter(p, []byte{byte(tagtournament.Normal)}); err != nil {
+			t.Fatal(err)
+		}
+		if p.tagTournamentBattle == nil || p.tagTournamentBattle.prepared == nil {
+			t.Fatal("当前页未学Buff换装技能时仍被拒绝入场")
+		}
+		body := p.tagTournamentBattle.prepared.skillState.buffSwap
+		// count(1) + actor0(1 + 2 + 1 + 4 + 119 = 127) + actor1 empty(1 + 2 + 1 = 4)
+		if len(body) != 1+127+4 || body[0] != 2 {
+			t.Fatalf("单组未学换装正文长度或组数错误: len=%d hex=%x", len(body), body)
+		}
+		if body[1] != 0 || binary.LittleEndian.Uint16(body[2:4]) != 10 || body[4] != 1 {
+			t.Fatalf("首名已学队员换装被破坏: %x", body[1:8])
+		}
+		if !bytes.Equal(body[1+127:], []byte{1, 0, 0, 0}) {
+			t.Fatalf("未学队员未按原生空组编码: %x", body[1+127:])
+		}
+		afterSettings, found, err := g.Settings.Load(ctx, buffswap.Scope("60"))
+		if err != nil || !found || !reflect.DeepEqual(beforeSettings, afterSettings) {
+			t.Fatalf("入场投影改写了原 buff_swap_native 存档: found=%t after=%+v err=%v", found, afterSettings, err)
+		}
+	})
+
+	for _, tc := range []struct {
+		name           string
+		group0, group1 uint16
+		want0, want1   bool
+	}{
+		{"group0_unlearned_group1_learned", 30, 10, false, true},
+		{"group0_learned_group1_unlearned", 10, 30, true, false},
+		{"both_groups_unlearned", 30, 31, false, false},
+	} {
+		t.Run("paired_"+tc.name, func(t *testing.T) {
+			t.Setenv("DNFBRIDGE_BUFF_GROUP_SYNC", "on")
+			t.Setenv("DNFBRIDGE_TAG_BUFF_GROUP_SYNC", "on")
+			s, p, g := tagSkillStateFixture(t)
+			ctx := context.Background()
+			if err := g.Inventory.Save(ctx, repo.InventoryRecord{
+				CharacterID: "60",
+				Slots: map[string]repo.ItemStack{
+					"0:21": {ItemID: 501, Count: 1},
+					"0:22": {ItemID: 502, Count: 1},
+				},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			// 先走真实事务登记双组，确保两件物品均带真实拥有实例。
+			if err := buffswap.ApplyCurrentGroup(ctx, g, "60", p.accountID, 0, buffswap.Command{
+				Skill: tc.group0, Slot: 12, List: 0, Index: 21,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := buffswap.ApplyCurrentGroup(ctx, g, "60", p.accountID, 1, buffswap.Command{
+				Skill: tc.group1, Slot: 12, List: 0, Index: 22,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			beforeSettings, found, err := g.Settings.Load(ctx, buffswap.Scope("60"))
+			if err != nil || !found {
+				t.Fatalf("load settings before: found=%t err=%v", found, err)
+			}
+			if err := s.handleCurrentTagTournamentEnter(p, []byte{byte(tagtournament.Normal)}); err != nil {
+				t.Fatal(err)
+			}
+			if p.tagTournamentBattle == nil || p.tagTournamentBattle.prepared == nil {
+				t.Fatalf("%s: 双组未学技能仍被拒绝入场", tc.name)
+			}
+			body := p.tagTournamentBattle.prepared.skillState.buffSwap
+			if len(body) == 0 || body[0] != 4 {
+				t.Fatalf("%s: 双组总条目数错误: hex=%x", tc.name, body)
+			}
+			// 解析全部 4 个条目：actor0(group0, group1), actor1(group0, group1)
+			off := 1
+			type parsedGroup struct {
+				selector byte
+				skill    uint16
+				count    byte
+				itemID   uint32
+			}
+			var got []parsedGroup
+			for off < len(body) {
+				if len(body)-off < 4 {
+					t.Fatalf("%s: 换装正文截断 off=%d len=%d", tc.name, off, len(body))
+				}
+				sel := body[off]
+				sk := binary.LittleEndian.Uint16(body[off+1 : off+3])
+				cnt := body[off+3]
+				off += 4
+				var itemID uint32
+				for k := byte(0); k < cnt; k++ {
+					if len(body)-off < 4+119 {
+						t.Fatalf("%s: 换装物品行截断 off=%d len=%d", tc.name, off, len(body))
+					}
+					itemID = binary.LittleEndian.Uint32(body[off+6 : off+10])
+					off += 4 + 119
+				}
+				got = append(got, parsedGroup{selector: sel, skill: sk, count: cnt, itemID: itemID})
+			}
+			if len(got) != 4 {
+				t.Fatalf("%s: 解析组数=%d want=4", tc.name, len(got))
+			}
+			// actor1 group0 = got[2] (selector 1), actor1 group1 = got[3] (selector 1|0x80 = 129)
+			g0, g1 := got[2], got[3]
+			if g0.selector != 1 || g1.selector != 129 {
+				t.Fatalf("%s: actor1 selector=%d/%d want 1/129", tc.name, g0.selector, g1.selector)
+			}
+			if tc.want0 {
+				if g0.skill != tc.group0 || g0.count != 1 || g0.itemID != 501 {
+					t.Fatalf("%s: group0 已学组未下发完整物品: %+v", tc.name, g0)
+				}
+			} else if g0.skill != 0 || g0.count != 0 {
+				t.Fatalf("%s: group0 未学组未编码为空组: %+v", tc.name, g0)
+			}
+			if tc.want1 {
+				if g1.skill != tc.group1 || g1.count != 1 || g1.itemID != 502 {
+					t.Fatalf("%s: group1 已学组未下发完整物品: %+v", tc.name, g1)
+				}
+			} else if g1.skill != 0 || g1.count != 0 {
+				t.Fatalf("%s: group1 未学组未编码为空组: %+v", tc.name, g1)
+			}
+			afterSettings, found, err := g.Settings.Load(ctx, buffswap.Scope("60"))
+			if err != nil || !found || !reflect.DeepEqual(beforeSettings, afterSettings) {
+				t.Fatalf("%s: 入场投影改写了原 buff_swap_native 存档: found=%t after=%+v err=%v", tc.name, found, afterSettings, err)
 			}
 		})
 	}

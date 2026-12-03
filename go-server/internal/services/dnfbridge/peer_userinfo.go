@@ -75,6 +75,9 @@ func (s *Service) handleCurrentPeerUserInfoRequest(session *gameSession, body []
 		return true, nil
 	}
 
+	if !dungeonPeer {
+		s.noteTownInteraction(session, targetID)
+	}
 	viewerBound, _ := s.boundGameSessionCharacterSnapshot(session)
 	actorBound, _ := s.boundGameSessionCharacterSnapshot(targetSession)
 	loadedID, charName, character, found := s.characterForEnter(ctx, targetSession, targetID)

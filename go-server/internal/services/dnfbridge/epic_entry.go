@@ -270,7 +270,7 @@ func (s *Service) commitCurrentEpicEntryLocked(session *gameSession, runtime *ru
 			runtime.fatigueRooms = make(map[worldmap.RoomCoordinate]bool)
 		}
 		runtime.fatigueRooms[scene.Coordinate] = true
-		session.dungeon.runtime = runtime
+		setSessionDungeonRuntimeLocked(session, runtime)
 		setCurrentAikenSupportTitleProjection(session, runtime)
 		s.finishCurrentCharacterAssetReservationLocked(reservation)
 		return nil

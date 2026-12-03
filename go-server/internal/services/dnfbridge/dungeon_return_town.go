@@ -708,7 +708,7 @@ func (s *Service) sendCurrentCompletedDungeonReturnToTown(
 		// completed_town_route 回城，最后一个成员到位后重建城镇同屏）。
 		leaderExitInstance = runtime.partyInstance
 		captureCurrentDungeonPartyRetirementLocked(session, runtime)
-		session.dungeon.runtime = nil
+		setSessionDungeonRuntimeLocked(session, nil)
 		setCurrentAikenSupportTitleProjection(session, nil)
 		s.releaseCurrentTagTournamentAfterTownCommit(session, runtime)
 		if runtime.guildPractice != nil {
@@ -977,7 +977,7 @@ func (s *Service) commitPendingDungeonReturnForExpectedSceneRequest(session *gam
 	leaderExitInstance := runtime.partyInstance
 	leaderExitCharacterID := session.selectedCharacterID
 	captureCurrentDungeonPartyRetirementLocked(session, runtime)
-	session.dungeon.runtime = nil
+	setSessionDungeonRuntimeLocked(session, nil)
 	setCurrentAikenSupportTitleProjection(session, nil)
 	s.releaseCurrentTagTournamentAfterTownCommit(session, runtime)
 	if runtime.guildPractice != nil {

@@ -160,6 +160,13 @@ func (s *Service) sendCurrentCharacterFriendList(session *gameSession, source st
 	if !s.boundGameSessionCharacterCurrent(identity) {
 		return nil
 	}
+	friends := &townVisualFriends{character: identity.character, ids: make(map[uint16]bool, len(rows))}
+	for _, row := range rows {
+		if id, err := strconv.ParseUint(row.CharacterID, 10, 16); err == nil {
+			friends.ids[uint16(id)] = true
+		}
+	}
+	session.visualFriends.Store(friends)
 	s.logGameEvent(session, "game-character-friend-list-send", "source", source, "count", len(rows), "body_len", len(body))
 	return s.sendGameUpperRawClassCodec(session, currentCharacterFriendListOpcode, body, 0, true)
 }

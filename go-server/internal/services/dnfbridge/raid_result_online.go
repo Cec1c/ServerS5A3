@@ -85,9 +85,15 @@ func (s *Service) sendCurrentAntonTerminalResult(session *gameSession, captured 
 			return nil
 		}
 	}
-	if b.FiendWar == nil && !result.Failed && option == 0 {
-		if err := s.applyCurrentAntonPrerequisiteQuestResult(session, state); err != nil {
-			return err
+	if !result.Failed && option == 0 {
+		if b.FiendWar == nil {
+			if err := s.applyCurrentAntonPrerequisiteQuestResult(session, state); err != nil {
+				return err
+			}
+		} else {
+			if err := s.applyCurrentFiendWarPhaseClearQuestResult(session, state); err != nil {
+				return err
+			}
 		}
 	}
 	packets := []currentRaidProjectionPacket{{opcode: 601, body: result.Body}}

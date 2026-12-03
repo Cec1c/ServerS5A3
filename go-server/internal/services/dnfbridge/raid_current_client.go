@@ -29,18 +29,41 @@ func onlineRaidCommandKnown(op uint16) bool {
 // Current raid mutations require the actual selected owner and connection
 // generation. A cached numeric character ID alone is not authorization.
 func (s *Service) currentRaidAuthenticated(session *gameSession) bool {
+	_, ok := s.currentRaidViewerIdentity(session)
+	return ok
+}
+
+type currentRaidViewer struct {
+	bound boundGameSessionCharacter
+	account string
+	channelID int
+	channelType byte
+	scene uint64
+}
+
+func (v currentRaidViewer) current(s *Service) bool {
+	session := v.bound.session
+	return s.boundGameSessionCharacterCurrent(v.bound) && session.loginPacketSeen && session.accountFromToken &&
+		s.accountIDForSession(session) == v.account && session.channel.ID == v.channelID &&
+		session.channel.Type == v.channelType && session.sceneBootstrapActorGeneration == v.scene
+}
+
+func (s *Service) currentRaidViewerIdentity(session *gameSession) (currentRaidViewer, bool) {
 	if session == nil || !session.loginPacketSeen || !session.accountFromToken || strings.TrimSpace(session.accountID) == "" {
-		return false
+		return currentRaidViewer{}, false
 	}
 	identity, bound := s.boundGameSessionCharacterSnapshot(session)
 	repos, available := s.repositoryGroup()
 	if !bound || !available || repos.Character == nil {
-		return false
+		return currentRaidViewer{}, false
 	}
+	viewer := currentRaidViewer{bound: identity, account: s.accountIDForSession(session), channelID: session.channel.ID,
+		channelType:session.channel.Type, scene:session.sceneBootstrapActorGeneration}
 	ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
 	defer cancel()
-	character, found, err := dnfrepo.LoadCharacterIdentity(ctx, repos.Character, strconv.Itoa(int(identity.character)))
-	return err == nil && found && character.AccountID == s.accountIDForSession(session) && s.boundGameSessionCharacterCurrent(identity)
+	id := strconv.Itoa(int(identity.character))
+	character, found, err := dnfrepo.LoadCharacterIdentity(ctx, repos.Character, id)
+	return viewer, err == nil && found && character.CharacterID == id && character.AccountID == viewer.account && viewer.current(s)
 }
 
 func currentRaidNameValid(raw []byte) bool {
@@ -163,7 +186,7 @@ func (s *Service) createCurrentRuntimeRaid(session *gameSession, req raid.Curren
 		return runtimeRaidState{}, fmt.Errorf("ordinary party or member binding changed during raid creation")
 	}
 	state := runtimeRaidState{RaidKey: s.nextRuntimeRaidKeyLocked(session, sourceID), LeaderID: sourceID, RouteOrRaidType: req.Route, NameBytes: append([]byte(nil), req.NameBytes...), Members: members, CurrentLayout: true, CurrentUIFlags: req.UIFlags}
-	s.raids[state.RaidKey] = &state
+	s.registerRuntimeRaidLocked(&state)
 	return cloneRuntimeRaidState(state), nil
 }
 
@@ -223,6 +246,11 @@ func currentRuntimeRaidMembers(state runtimeRaidState) []raid.CurrentMemberRecor
 }
 
 func currentRuntimeRaidMetadata(state runtimeRaidState) raid.CurrentMetadata {
+	status, phase := currentRuntimeRaidStatus(state)
+	return currentRuntimeRaidMetadataWithStatus(state,status,phase)
+}
+
+func currentRuntimeRaidMetadataWithStatus(state runtimeRaidState, status, argument byte) raid.CurrentMetadata {
 	members := currentRuntimeRaidMembers(state)
 	var leader raid.CurrentMemberRecord
 	for _, member := range members {
@@ -231,6 +259,10 @@ func currentRuntimeRaidMetadata(state runtimeRaidState) raid.CurrentMetadata {
 			break
 		}
 	}
+	return raid.CurrentMetadata{RaidKey: state.RaidKey, NameBytes: state.NameBytes, Route: state.RouteOrRaidType, State: status, Phase: argument, Flags: [4]byte{state.CurrentUIFlags[0], state.CurrentUIFlags[1], 0, 0}, Leader: leader, Members: members}
+}
+
+func currentRuntimeRaidStatus(state runtimeRaidState) (byte,byte) {
 	// Newly created groups are native state0: 01DF50E0/01DF6B6A only
 	// enable a normal leader's start control in this state. State1 is the
 	// start transition shown by NOTI587, not the initial recruiting state.
@@ -253,7 +285,7 @@ func currentRuntimeRaidMetadata(state runtimeRaidState) raid.CurrentMetadata {
 			}
 		}
 	}
-	return raid.CurrentMetadata{RaidKey: state.RaidKey, NameBytes: state.NameBytes, Route: state.RouteOrRaidType, State: status, Phase: argument, Flags: [4]byte{state.CurrentUIFlags[0], state.CurrentUIFlags[1], 0, 0}, Leader: leader, Members: members}
+	return status, argument
 }
 
 func buildCurrentRuntimeRaidMetadata(state runtimeRaidState, mode uint32) ([]byte, error) {

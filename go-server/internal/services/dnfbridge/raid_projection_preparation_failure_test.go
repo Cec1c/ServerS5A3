@@ -100,9 +100,12 @@ func TestRaidPreparationInfoReadFailureIsRetryableWithoutPartialProfiles(t *test
 			broken := true
 			raidPreparationCharacterReader(t, s, func(ctx context.Context, _ string) error {
 				calls++
-				threshold := 4
+				// handleCurrentRaidInfoQuery verifies viewer ownership once (call 1)
+				// and reuses that verified identity before reading member profiles
+				// (call 2+).
+				threshold := 2
 				if failFirst {
-					threshold = 3
+					threshold = 1
 				}
 				if broken && calls >= threshold {
 					return errors.New("temporary character read unavailable")

@@ -16,6 +16,9 @@ import (
 
 // onlinePlayerInfo is one player's town presence state.
 type onlinePlayerInfo struct {
+	visualOrdinary     bool
+	visualSuppressed   bool // 结算重试的逻辑落点不发布模型。
+	visualVersion      uint64
 	presenceGeneration uint64 // OnlinePlayerManager.mu; immutable after EnterArea
 	CharacterID        uint16
 	AccountID          string
@@ -142,6 +145,7 @@ type townMode0Inflight struct {
 // OnlinePlayerManager tracks online players grouped by (TownID, AreaID)
 // and provides broadcast capabilities for town multiplayer visibility.
 type OnlinePlayerManager struct {
+	visual                 townVisualIndex
 	nextPresenceGeneration uint64
 	mu                     sync.RWMutex
 	byArea                 map[areaKey]map[uint16]*onlinePlayerInfo // areaKey -> characterID -> info
@@ -271,6 +275,13 @@ func (m *OnlinePlayerManager) EnterArea(info *onlinePlayerInfo) []onlinePlayerIn
 	}
 	m.byArea[key][info.CharacterID] = info
 	m.byChar[info.CharacterID] = key
+	if info.visualOrdinary {
+		m.ensureVisualViewLocked(info.CharacterID)
+	}
+	if info.Session != nil {
+		info.Session.visualChatUntil.Store(0)
+		info.Session.visualFocusUntil.Store(0)
+	}
 
 	// Collect other players in the area.
 	others := make([]onlinePlayerInfo, 0, len(m.byArea[key])-1)
@@ -530,6 +541,7 @@ func (m *OnlinePlayerManager) removeFromAreaLocked(characterID uint16) {
 	if !ok {
 		return
 	}
+	m.forgetVisualLocked(characterID)
 	delete(m.byChar, characterID)
 	if area := m.byArea[key]; area != nil {
 		delete(area, characterID)
@@ -1166,6 +1178,7 @@ func (s *Service) rebindTownCopresenceAfterDungeonReturn(
 	}
 	playerInfo.RaidBattleInstance = raidBattle
 	_, oldOthers := s.onlinePlayers.LeaveArea(characterID)
+	playerInfo.visualOrdinary = s.ordinaryVisualTown(*playerInfo)
 	newOthers := s.onlinePlayers.EnterArea(playerInfo)
 	releaseRaid()
 	if len(oldOthers) > 0 {
@@ -1217,7 +1230,21 @@ func (s *Service) rebindTownCopresenceAfterDungeonReturn(
 // complete authoritative op24 packet; replaying a second self-containing op24
 // here rebinds the local actor and breaks camera ownership.
 func (s *Service) broadcastTownPlayerEnter(newPlayer *onlinePlayerInfo, others []onlinePlayerInfo) {
+	s.broadcastTownPlayerEnterRoster(newPlayer, others, nil)
+}
+func (s *Service) broadcastTownPlayerEnterRoster(newPlayer *onlinePlayerInfo, others, frozen []onlinePlayerInfo) {
 	if s == nil || s.onlinePlayers == nil || newPlayer == nil || newPlayer.Session == nil {
+		return
+	}
+	if s.ordinaryVisualTown(*newPlayer) {
+		for _, peer := range others {
+			s.queueTownVisualRefresh(peer)
+		}
+		if err := s.reconcileTownViewer(*newPlayer, frozen); err != nil {
+			s.logGameEvent(newPlayer.Session, "town-visibility-install-failed", "error", err)
+		}
+		s.scheduleTownVisualRefresh(*newPlayer)
+		s.projectCurrentExpertJobStoresToNewcomer(newPlayer.Session, newPlayer, "town_area_entry_store_projection")
 		return
 	}
 	peers := append([]onlinePlayerInfo(nil), others...)
@@ -1563,7 +1590,7 @@ func (s *Service) broadcastTownPlayerAreaChange(
 // 一直按 100 走（现场报障「我视角看对方走得很慢」），而移动方自己走本机速度
 // （「对方自己视角很正常速度很快」）——两边因此不对称。
 // 逐字节证据与厂商对照见 initial_town_location_notifications.go 的 townPeerMotionStateEnv。
-func (s *Service) broadcastTownPlayerMove(mover *onlinePlayerInfo, others []onlinePlayerInfo) {
+func (s *Service) broadcastTownPlayerMove(mover *onlinePlayerInfo, others []onlinePlayerInfo, count int) {
 	if s == nil || s.onlinePlayers == nil || mover == nil || len(others) == 0 {
 		return
 	}
@@ -1577,8 +1604,25 @@ func (s *Service) broadcastTownPlayerMove(mover *onlinePlayerInfo, others []onli
 	moveBody := buildCurrentTownUserPositionNotificationBodyWithMotionState(
 		actorKey, mover.PositionX, mover.PositionY, mover.Direction, motionState,
 	)
+	interval := s.townVisibilityConfig().interval
+	var priority map[uint16]int
+	if count > 15 && interval > 0 && s.ordinaryVisualTown(*mover) {
+		now := s.gameplayNow()
+		priority = s.townVisualPriorities(*mover, others, now)
+		s.expertJobStoreMu.Lock()
+		owner := s.expertJobStores[mover.CharacterID] != nil
+		s.expertJobStoreMu.Unlock()
+		if owner || now.UnixNano() < mover.Session.visualChatUntil.Load() {
+			priority = nil
+		}
+	}
 	for i := range others {
+		if others[i].Session != nil && priority != nil && priority[others[i].CharacterID] != townVisibleMust {
+			s.throttleTownMove(others[i], *mover, currentTownUserPositionNotificationMsgID, moveBody, "town_copresence_move_0x0016", interval)
+			continue
+		}
 		if others[i].Session != nil && (!s.currentAntonWaitingArea(mover.TownID, mover.AreaID) || s.onlinePlayers.PeerInSameArea(mover.CharacterID, others[i].CharacterID)) {
+			s.cancelTownMoveTail(others[i], *mover)
 			s.queueTownPeerPacket(others[i], mover,
 				currentTownUserPositionNotificationMsgID, moveBody,
 				"town_copresence_move_0x0016")

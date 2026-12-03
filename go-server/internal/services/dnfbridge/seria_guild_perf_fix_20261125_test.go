@@ -79,6 +79,7 @@ func (r *perfCountingWeddingCharRepo) LoadCharacterWedding(ctx context.Context, 
 func TestGuildRosterLightweightMode8SkipsEquipInvSkillAndPresenceWedding(t *testing.T) {
 	f, repos, viewer1Rec := setupP1WeddingGuildRosterFixture(t)
 	s := f.service
+	s.options.guildSameChannelRosterPrime = true
 	ctx := context.Background()
 
 	// Disable viewer1 wedding reservation to test ordinary guild roster priming.

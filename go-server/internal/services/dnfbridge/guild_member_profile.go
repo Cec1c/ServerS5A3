@@ -229,6 +229,158 @@ func (s *Service) sendCurrentGuildMemberProfileWithPolicyDelivered(ctx context.C
 	return delivered, revision, err
 }
 
+type guildRosterPrimeBatchCandidate struct {
+	charID      uint16
+	charIDStr   string
+	accountID   string
+	joinedAt    time.Time
+	peer        boundGameSessionCharacter
+	peerChannel int
+}
+
+var testBeforeGuildRosterPrimeMode8AdmitHook func(*gameSession)
+
+type guildRosterPrimeBatchValidation struct {
+	usedBatch           bool
+	viewerValid         bool
+	validPeers          map[uint16]struct{}
+	guildSnap           mutationStabilitySnapshot
+	deleteSnap          mutationStabilitySnapshot
+	viewerSceneEpoch    uint64
+	hasViewerSceneEpoch bool
+}
+
+// validateCurrentGuildRosterPrimeBatch validates the viewer and all unprimed
+// online candidate peers for a guild roster priming sweep in ONE WithinGuildRead
+// snapshot (1 guild directory revision check + batched LoadGuildCharacters),
+// outside any viewer wireMu or peer appearance/asset locks. This replaces
+// O(N) per-peer LoadCharacterMirrorStats + readCurrentGuildDirectory queries
+// that previously ran while holding viewer/actor locks.
+func (s *Service) validateCurrentGuildRosterPrimeBatch(
+	ctx context.Context,
+	viewer boundGameSessionCharacter,
+	viewerAccount string,
+	guildID uint32,
+	viewerJoined time.Time,
+	candidates []guildRosterPrimeBatchCandidate,
+) (guildRosterPrimeBatchValidation, error) {
+	viewerSceneEpoch := sessionDungeonSceneEpoch(viewer.session)
+	if sessionInDungeon(viewer.session) {
+		return guildRosterPrimeBatchValidation{
+			usedBatch:           true,
+			viewerValid:         false,
+			viewerSceneEpoch:    viewerSceneEpoch,
+			hasViewerSceneEpoch: true,
+		}, nil
+	}
+	if len(candidates) == 0 {
+		return guildRosterPrimeBatchValidation{
+			usedBatch:           true,
+			viewerValid:         true,
+			viewerSceneEpoch:    viewerSceneEpoch,
+			hasViewerSceneEpoch: true,
+		}, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return guildRosterPrimeBatchValidation{}, err
+	}
+	repos, ok := s.repositoryGroupFor(ctx)
+	if !ok || repos.Guild == nil {
+		return guildRosterPrimeBatchValidation{
+			usedBatch:           false,
+			viewerValid:         true,
+			viewerSceneEpoch:    viewerSceneEpoch,
+			hasViewerSceneEpoch: true,
+		}, nil
+	}
+	reader, ok := repos.Guild.(dnfrepo.GuildReadUnitOfWork)
+	if !ok {
+		return guildRosterPrimeBatchValidation{
+			usedBatch:           false,
+			viewerValid:         true,
+			viewerSceneEpoch:    viewerSceneEpoch,
+			hasViewerSceneEpoch: true,
+		}, nil
+	}
+	guildSnap := s.guildMutationGate.Snapshot()
+	deleteSnap := s.characterDeleteGate.Snapshot()
+	viewerIDStr := strconv.Itoa(int(viewer.character))
+	result := guildRosterPrimeBatchValidation{
+		usedBatch:           true,
+		guildSnap:           guildSnap,
+		deleteSnap:          deleteSnap,
+		viewerSceneEpoch:    viewerSceneEpoch,
+		hasViewerSceneEpoch: true,
+	}
+	err := reader.WithinGuildRead(ctx, func(view dnfrepo.GuildReadView) error {
+		if !s.boundGameSessionCharacterCurrent(viewer) {
+			return nil
+		}
+		reg, err := dnfguild.ReadDirectoryView(ctx, view.Settings)
+		if err != nil {
+			return err
+		}
+		vm, vok := reg.OwnedMember(dnfrepo.GuildOwner{CharacterID: viewerIDStr, AccountID: viewerAccount})
+		if !vok || vm.GuildID != guildID || !vm.JoinedAt.Equal(viewerJoined) {
+			return nil
+		}
+		memberValid := make([]guildRosterPrimeBatchCandidate, 0, len(candidates))
+		for _, cand := range candidates {
+			am, aok := reg.OwnedMember(dnfrepo.GuildOwner{CharacterID: cand.charIDStr, AccountID: cand.accountID})
+			if !aok || am.GuildID != guildID || !am.JoinedAt.Equal(cand.joinedAt) {
+				continue
+			}
+			memberValid = append(memberValid, cand)
+		}
+		// Always validate the viewer row even if no candidates remain; if none
+		// remain we only need 1 ID.
+		ids := make([]string, 0, 1+len(memberValid))
+		ids = append(ids, viewerIDStr)
+		for _, cand := range memberValid {
+			ids = append(ids, cand.charIDStr)
+		}
+		chars := make(map[string]dnfrepo.GuildCharacter, len(ids))
+		for start := 0; start < len(ids); start += dnfrepo.MaxGuildCharacterBatchIDs {
+			end := min(start+dnfrepo.MaxGuildCharacterBatchIDs, len(ids))
+			batchChars, charErr := view.Characters.LoadGuildCharacters(ctx, ids[start:end])
+			if charErr != nil {
+				return charErr
+			}
+			for k, v := range batchChars {
+				chars[k] = v
+			}
+		}
+		vc, found := chars[viewerIDStr]
+		if !found || vc.CharacterID != viewerIDStr || vc.AccountID != viewerAccount || vc.DeleteFlag != 0 {
+			return nil
+		}
+		result.viewerValid = true
+		if len(memberValid) > 0 {
+			result.validPeers = make(map[uint16]struct{}, len(memberValid))
+			for _, cand := range memberValid {
+				pc, pcFound := chars[cand.charIDStr]
+				if pcFound && pc.CharacterID == cand.charIDStr && pc.AccountID == cand.accountID && pc.DeleteFlag == 0 {
+					result.validPeers[cand.charID] = struct{}{}
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return guildRosterPrimeBatchValidation{}, err
+	}
+	if !s.guildMutationGate.IsStable(result.guildSnap) {
+		result.guildSnap = mutationStabilitySnapshot{}
+	}
+	if !s.characterDeleteGate.IsStable(result.deleteSnap) {
+		result.deleteSnap = mutationStabilitySnapshot{}
+	}
+	return result, nil
+}
+
 // sendCurrentGuildRosterPrimeMode8DeliveredWithWriteCtx delivers a lightweight
 // silent mode8 priming frame during a guild-roster sweep whose viewer and
 // fresh guild snapshot g were already validated once for the current request.
@@ -237,6 +389,23 @@ func (s *Service) sendCurrentGuildRosterPrimeMode8DeliveredWithWriteCtx(
 	writeCtx context.Context,
 	a currentGuildMemberProfileAccess,
 	g *dnfguild.Guild,
+) (delivered bool, revision uint64, transportErr bool, err error) {
+	return s.sendCurrentGuildRosterPrimeMode8DeliveredWithBatch(prepCtx, writeCtx, a, g, guildRosterPrimeBatchValidation{})
+}
+
+// sendCurrentGuildRosterPrimeMode8DeliveredWithBatch delivers a lightweight
+// silent mode8 priming frame using a pre-sweep batched WithinGuildRead proof.
+// Under the wire/actor/reservation locks it executes zero DB queries unless an
+// in-process guild mutation or character deletion overlapped or committed since
+// the batch validation, in which case it falls back to authoritative DB validation.
+// Final write admission under viewer.wireMu also enforces the lock-free dungeon
+// scene barrier so mid-request dungeon entry can never emit mode8.
+func (s *Service) sendCurrentGuildRosterPrimeMode8DeliveredWithBatch(
+	prepCtx context.Context,
+	writeCtx context.Context,
+	a currentGuildMemberProfileAccess,
+	g *dnfguild.Guild,
+	batch guildRosterPrimeBatchValidation,
 ) (delivered bool, revision uint64, transportErr bool, err error) {
 	if prepCtx == nil {
 		prepCtx = context.Background()
@@ -247,12 +416,58 @@ func (s *Service) sendCurrentGuildRosterPrimeMode8DeliveredWithWriteCtx(
 	if !s.currentGuildMemberProfileIdentities(a) {
 		return false, 0, false, nil
 	}
+	expectedSceneEpoch := batch.viewerSceneEpoch
+	if !batch.hasViewerSceneEpoch {
+		expectedSceneEpoch = sessionDungeonSceneEpoch(a.viewer.session)
+	}
+	sceneStillTown := func() bool {
+		return !sessionInDungeonNonBlocking(a.viewer.session) &&
+			sessionDungeonSceneEpoch(a.viewer.session) == expectedSceneEpoch
+	}
+	if !sceneStillTown() {
+		return false, 0, false, nil
+	}
 	priming, rev, cacheGen, dynamicExpiresAt, ok, err := s.loadOrBuildGuildCacheOnlyMode8(prepCtx, a, a.request.channel, g)
 	if err != nil {
 		return false, 0, false, err
 	}
 	if !ok {
 		return false, 0, false, nil
+	}
+	if testBeforeGuildRosterPrimeMode8AdmitHook != nil {
+		testBeforeGuildRosterPrimeMode8AdmitHook(a.viewer.session)
+	}
+	baseCacheGuard := s.guildMode8CacheSendGuard(a.actor.character, cacheGen, dynamicExpiresAt)
+	combinedGuard := func() bool {
+		if !sceneStillTown() {
+			return false
+		}
+		return baseCacheGuard == nil || baseCacheGuard()
+	}
+	validate := func(vCtx context.Context, access currentGuildMemberProfileAccess) error {
+		if !sceneStillTown() {
+			return dnfguild.ErrNotMember
+		}
+		if err := vCtx.Err(); err != nil {
+			return err
+		}
+		if !s.currentGuildMemberProfileIdentities(access) {
+			return dnfguild.ErrNotMember
+		}
+		if batch.usedBatch && batch.viewerValid {
+			if _, peerInBatch := batch.validPeers[access.actor.character]; peerInBatch {
+				guildStable := s.guildMutationGate.IsStable(batch.guildSnap)
+				deleteStable := s.characterDeleteGate.IsStable(batch.deleteSnap)
+				if guildStable && deleteStable {
+					return nil
+				}
+				if !deleteStable {
+					_, err := s.validateCurrentGuildMemberProfileAccess(vCtx, access)
+					return err
+				}
+			}
+		}
+		return s.validateCurrentGuildRosterPrimeActorAccess(vCtx, access)
 	}
 	frames := []currentGuildMemberProfileFrame{{2, 0, priming}}
 	sent, writeFailed, err := s.sendCurrentGuildMemberProfileFramesDeliveredWithValidatorAndGuard(
@@ -261,8 +476,8 @@ func (s *Service) sendCurrentGuildRosterPrimeMode8DeliveredWithWriteCtx(
 		a,
 		rev,
 		frames,
-		s.validateCurrentGuildRosterPrimeActorAccess,
-		s.guildMode8CacheSendGuard(a.actor.character, cacheGen, dynamicExpiresAt),
+		validate,
+		combinedGuard,
 	)
 	return sent, rev, writeFailed, err
 }
@@ -294,6 +509,10 @@ func (s *Service) sendCurrentGuildMemberProfileWithPolicyDeliveredWithWriteCtx(
 		return false, 0, time.Time{}, false, nil
 	}
 	if cacheOnly && a.request.kind == 0 {
+		if sessionInDungeonNonBlocking(a.viewer.session) {
+			return false, 0, time.Time{}, false, nil
+		}
+		viewerSceneEpoch := sessionDungeonSceneEpoch(a.viewer.session)
 		priming, rev, cacheGen, dynExp, ok, err := s.loadOrBuildGuildCacheOnlyMode8(prepCtx, a, a.request.channel)
 		if err != nil {
 			return false, 0, time.Time{}, false, err
@@ -301,6 +520,7 @@ func (s *Service) sendCurrentGuildMemberProfileWithPolicyDeliveredWithWriteCtx(
 		if !ok {
 			return false, 0, time.Time{}, false, nil
 		}
+		baseGuard := s.guildMode8CacheSendGuard(a.actor.character, cacheGen, dynExp)
 		frames := []currentGuildMemberProfileFrame{{2, 0, priming}}
 		sent, writeFailed, err := s.sendCurrentGuildMemberProfileFramesDeliveredWithWriteCtxAndGuard(
 			prepCtx,
@@ -308,7 +528,12 @@ func (s *Service) sendCurrentGuildMemberProfileWithPolicyDeliveredWithWriteCtx(
 			a,
 			rev,
 			frames,
-			s.guildMode8CacheSendGuard(a.actor.character, cacheGen, dynExp),
+			func() bool {
+				if sessionInDungeonNonBlocking(a.viewer.session) || sessionDungeonSceneEpoch(a.viewer.session) != viewerSceneEpoch {
+					return false
+				}
+				return baseGuard == nil || baseGuard()
+			},
 		)
 		return sent, rev, dynExp, writeFailed, err
 	}
@@ -363,7 +588,9 @@ func (s *Service) sendCurrentGuildMemberProfileWithPolicyDeliveredWithWriteCtx(
 // Keep this checked wire path separate from the party/raid memory-only
 // callback. Membership is stored in the guild repository and must be reread
 // after a wire wait. No service, guild-owner or database transaction lock is
-// held across a network write; only this actor's appearance and viewer stream.
+// held across a network write; once pre-write admission succeeds under the
+// actor appearance lock and participant reservations, only the viewer stream
+// remains locked during the TCP write.
 func (s *Service) sendCurrentGuildMemberProfileFrames(ctx context.Context, a currentGuildMemberProfileAccess, revision uint64, frames []currentGuildMemberProfileFrame) error {
 	_, err := s.sendCurrentGuildMemberProfileFramesDelivered(ctx, a, revision, frames)
 	return err
@@ -452,25 +679,93 @@ func (s *Service) sendCurrentGuildMemberProfileFramesDeliveredWithValidatorAndGu
 	if err := prepCtx.Err(); err != nil {
 		return false, false, err
 	}
-	release, err := s.reserveCurrentGuildParticipants(prepCtx, []boundGameSessionCharacter{a.viewer, a.actor})
-	if err != nil {
-		// A peer may reconnect between preparation and binding reservation.
-		// Drop this inspection instead of failing the viewer's command stream.
-		if errors.Is(err, errDungeonWorldMapUnavailable) {
+	actor, viewer := a.actor.session, a.viewer.session
+	if actor == nil || viewer == nil {
+		return false, false, nil
+	}
+	// Acquire viewer.wireMu first so waiting on a busy/stalled viewer stream
+	// never holds actor.crossSceneAppearanceMu or participant character
+	// reservations. Both actor locks are acquired strictly try-only under
+	// viewer.wireMu (mirroring cross_scene_profile_wire.go) to prevent any
+	// lock-order inversion with callers that hold actor locks first.
+	var release func()
+	transportDone := viewer.gameTransportContext().Done()
+	for {
+		if err := s.lockGameWire(viewer, prepCtx); err != nil {
+			return false, false, err
+		}
+		if !actor.crossSceneAppearanceMu.TryLock() {
+			viewer.wireMu.Unlock()
+			timer := time.NewTimer(time.Millisecond)
+			select {
+			case <-prepCtx.Done():
+				timer.Stop()
+				return false, false, prepCtx.Err()
+			case <-transportDone:
+				timer.Stop()
+				return false, false, viewer.gameTransportContext().Err()
+			case <-timer.C:
+				continue
+			}
+		}
+		var busy bool
+		var err error
+		release, busy, err = s.tryReserveCurrentGuildParticipants([]boundGameSessionCharacter{a.viewer, a.actor})
+		if err != nil {
+			actor.crossSceneAppearanceMu.Unlock()
+			viewer.wireMu.Unlock()
+			// A peer may reconnect between preparation and binding reservation.
+			// Drop this inspection instead of failing the viewer's command stream.
+			if errors.Is(err, errDungeonWorldMapUnavailable) {
+				return false, false, nil
+			}
+			return false, false, err
+		}
+		if !busy {
+			break
+		}
+		actor.crossSceneAppearanceMu.Unlock()
+		viewer.wireMu.Unlock()
+		timer := time.NewTimer(time.Millisecond)
+		select {
+		case <-prepCtx.Done():
+			timer.Stop()
+			return false, false, prepCtx.Err()
+		case <-transportDone:
+			timer.Stop()
+			return false, false, viewer.gameTransportContext().Err()
+		case <-timer.C:
+		}
+	}
+	actorLocksHeld := true
+	releaseActorLocks := func() {
+		if !actorLocksHeld {
+			return
+		}
+		actorLocksHeld = false
+		actor.crossSceneAppearanceMu.Unlock()
+		release()
+	}
+	defer releaseActorLocks()
+	defer viewer.wireMu.Unlock()
+	if err := prepCtx.Err(); err != nil {
+		return false, false, err
+	}
+	if revision != actor.crossSceneAppearanceRevision {
+		return false, false, nil
+	}
+	if validateCache != nil && !validateCache() {
+		return false, false, nil
+	}
+	if err := validate(prepCtx, a); err != nil {
+		if errors.Is(err, dnfguild.ErrNotMember) || errors.Is(err, dnfguild.ErrCharacterNotFound) {
 			return false, false, nil
 		}
 		return false, false, err
 	}
-	defer release()
-	actor, viewer := a.actor.session, a.viewer.session
-	if err := lockCurrentCrossSceneProfile(prepCtx, &actor.crossSceneAppearanceMu); err != nil {
-		return false, false, err
+	if validateCache != nil && !validateCache() {
+		return false, false, nil
 	}
-	defer actor.crossSceneAppearanceMu.Unlock()
-	if err := s.lockGameWire(viewer, prepCtx); err != nil {
-		return false, false, err
-	}
-	defer viewer.wireMu.Unlock()
 	if err := prepCtx.Err(); err != nil {
 		return false, false, err
 	}
@@ -479,28 +774,17 @@ func (s *Service) sendCurrentGuildMemberProfileFramesDeliveredWithValidatorAndGu
 		return false, false, err
 	}
 	defer finishWrite()
+	// Pre-write validation has succeeded and every frame in this batch is an
+	// immutable snapshot. Release the actor appearance mutex and participant
+	// character reservations before touching the viewer's TCP socket so a
+	// stalled viewer (up to 30s write deadline) cannot freeze the actor or
+	// other guildmates, while keeping viewer.wireMu held across all frames.
+	releaseActorLocks()
+	if validateCache != nil && !validateCache() {
+		return false, false, nil
+	}
 	allWritten := true
-	for i, frame := range frames {
-		if revision != actor.crossSceneAppearanceRevision {
-			return false, false, nil
-		}
-		if validateCache != nil && !validateCache() {
-			return false, false, nil
-		}
-		if err := validate(prepCtx, a); err != nil {
-			if errors.Is(err, dnfguild.ErrNotMember) || errors.Is(err, dnfguild.ErrCharacterNotFound) {
-				return false, false, nil
-			}
-			return false, false, err
-		}
-		if validateCache != nil && !validateCache() {
-			return false, false, nil
-		}
-		if i == 0 {
-			if err := prepCtx.Err(); err != nil {
-				return false, false, err
-			}
-		}
+	for _, frame := range frames {
 		outcome, err := s.sendGameUpperRawClassCodecLockedWithOutcome(viewer, frame.opcode, frame.body, frame.class, true)
 		if err != nil {
 			viewer.closeGameTransport()

@@ -142,6 +142,7 @@ func (s *Service) sendCurrentActiveQuestSnapshotWithLoadedRecord(
 		record = dnfrepo.QuestRecord{CharacterID: strconv.Itoa(int(session.selectedCharacterID))}
 	} else {
 		record = s.reconcileLegacySaturatedActiveQuestTriggers(ctx, session, repositories.Quest, record)
+		record, _ = s.reconcileStaleSeekingActiveQuestTriggers(ctx, session, repositories, record, source)
 		recoveredRecord, recovered, recoveryErr := s.recoverCurrentQueenLetterForSnapshot(ctx, session, record)
 		if recoveryErr != nil {
 			s.logGameEvent(session, "game-upper-current-active-quest-queen-letter-recovery-skipped",

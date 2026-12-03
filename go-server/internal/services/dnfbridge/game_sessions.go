@@ -96,6 +96,7 @@ func (s *Service) bindGameSessionCharacter(session *gameSession, charID uint16) 
 			return
 		}
 	}
+	session.visualCharacter.Store(session.characterGeneration)
 	s.gameSessions[charID] = session
 	if previous != nil && previous != session {
 		s.clearCurrentPeerProfileReferencesLocked(previous)
@@ -135,6 +136,7 @@ func (s *Service) allocateGameSessionCharacterGenerationLocked(session *gameSess
 	s.nextGameSessionGeneration = next
 	resetCurrentGuildPresenceRefresh(session, false)
 	session.characterGeneration = next
+	session.visualCharacter.Store(next)
 	return next
 }
 

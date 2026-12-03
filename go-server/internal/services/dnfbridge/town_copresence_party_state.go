@@ -132,3 +132,20 @@ func (s *Service) shouldSkipTownCopresencePartyFrame(target, actor *gameSession)
 	}
 	return observer.PartyID == projected.PartyID
 }
+
+// shouldSkipTownCopresencePartyFrameForPeer is the goroutine-safe variant for
+// queued per-peer delivery closures that already captured the actor's immutable
+// character ID and party ID, avoiding unlocked reads of the actor session.
+func (s *Service) shouldSkipTownCopresencePartyFrameForPeer(target *gameSession, actorID uint16, actorPartyID int) bool {
+	if s == nil || target == nil || actorID == 0 || actorPartyID <= 0 {
+		return false
+	}
+	if target.selectedCharacterID == 0 || target.selectedCharacterID == actorID {
+		return false
+	}
+	if !townCopresenceSkipSamePartyFrameEnabled() && !(strings.TrimSpace(os.Getenv(townCopresenceSkipSamePartyFrameEnv)) == "" && s.options.currentClientVersion == "official-24.9") {
+		return false
+	}
+	observer := s.runtimePartyStateForSession(target)
+	return observer.PartyID > 0 && observer.PartyID == actorPartyID
+}

@@ -89,7 +89,7 @@ func (s *Service) handleCurrentBattlePassUseSkill(session *gameSession, request 
 	characterID := strconv.Itoa(int(bound.character))
 	now := s.gameplayNow()
 	if kind == 15 {
-		if currentCrystalContractPracticeRuntime(r) {
+		if currentCrystalContractPracticeRuntime(r) || currentPoongjinTrainingDungeon(r.Dungeon) {
 			return nil
 		}
 		hash := sha256.Sum256([]byte(fmt.Sprintf("%s:%d:%d:%s", session.connID, r.lifecycleToken, *request.Sequence, characterID)))

@@ -94,3 +94,8 @@ func currentUnlimitedWasteUseRollback() bool {
 func currentWasteInstantItemUseRollback() bool {
 	return useFamilyRollback("DNFBRIDGE_ITEM_WASTE_INSTANT_USE")
 }
+
+// currentTrainingRoomConsumablePreserveRollback 报告是否回退修炼场消耗品免扣。
+func currentTrainingRoomConsumablePreserveRollback() bool {
+	return useFamilyRollback("DNFBRIDGE_TRAINING_ROOM_CONSUMABLE_PRESERVE")
+}

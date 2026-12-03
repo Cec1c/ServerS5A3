@@ -158,7 +158,7 @@ func (s *Service) prepareCurrentTagTournamentEntry(p *gameSession, body []byte, 
 	}
 	defer func() { nextStage("完成") }()
 	refuse := func(err error) (*currentTagTournamentBattle, error) {
-		s.logGameEvent(p, "帝国竞技场挑战请求未入场，本次未扣费", "阶段", stage, "error", err)
+		s.logGameEvent(p, "帝国竞技场挑战请求未入场，本次未扣费", "阶段", stage, "stage", currentEmpireEntryStage(stage), "rejection", currentEmpireEntryRejection(err), "error", err)
 		return nil, err
 	}
 	if len(body) != 1 || body[0] != 1 && body[0] != 2 || !currentTagTournamentLobbyInteractionReady(p) {

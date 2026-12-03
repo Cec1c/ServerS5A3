@@ -51,7 +51,7 @@ func (s *Service) expireCurrentGuildBenefit(peer boundGameSessionCharacter) {
 		return
 	}
 	defer peer.session.townMu.Unlock()
-	if peer.session.channelExitAcknowledged {
+	if peer.session.channelExitAcknowledged || sessionInDungeonNonBlocking(peer.session) {
 		return
 	}
 	if peer.session.townSceneReadyCharacterID != peer.character {

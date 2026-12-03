@@ -549,7 +549,7 @@ func TestTagTournamentBuffGroupsDisabledRetainsLegacyItems(t *testing.T) {
 	}
 }
 
-func TestTagTournamentBuffGroupsRejectUnlearnedInactiveSelection(t *testing.T) {
+func TestTagTournamentBuffGroupsEncodeUnlearnedInactiveSelectionAsEmpty(t *testing.T) {
 	t.Setenv("DNFBRIDGE_BUFF_GROUP_SYNC", "on")
 	for _, group := range []byte{0, 1} {
 		t.Run(fmt.Sprintf("group%d", group), func(t *testing.T) {
@@ -563,9 +563,29 @@ func TestTagTournamentBuffGroupsRejectUnlearnedInactiveSelection(t *testing.T) {
 			if err := buffswap.ApplyCurrentGroup(ctx, g, "60", p.accountID, other, buffswap.Command{Skill: selected[other], Slot: 33, List: 44, Index: 0xffff}); err != nil {
 				t.Fatal(err)
 			}
+			beforeSettings, found, err := g.Settings.Load(ctx, buffswap.Scope("60"))
+			if err != nil || !found {
+				t.Fatalf("load settings before: found=%t err=%v", found, err)
+			}
 			got, err := s.prepareCurrentTagTournamentSkillState(ctx, p, rows)
-			if err == nil || !strings.Contains(err.Error(), "选定技能不在该队员当前页") || len(got.buffSwap) != 0 {
-				t.Fatalf("inactive unlearned group accepted: err=%v body=%x", err, got.buffSwap)
+			if err != nil {
+				t.Fatalf("unlearned inactive group should be encoded empty instead of rejected: err=%v", err)
+			}
+			entries := decodeTagBuffGroups(t, got.buffSwap)
+			if len(entries) != 4 {
+				t.Fatalf("entry count = %d, want 4", len(entries))
+			}
+			unlearnedEntry := entries[2+int(group)]
+			learnedEntry := entries[2+int(other)]
+			if unlearnedEntry.role != (1|group<<7) || unlearnedEntry.skill != 0 || unlearnedEntry.count != 0 {
+				t.Fatalf("unlearned group%d not encoded as empty: %+v", group, unlearnedEntry)
+			}
+			if learnedEntry.role != (1|other<<7) || learnedEntry.skill != selected[other] || learnedEntry.count != 1 {
+				t.Fatalf("learned group%d not preserved: %+v", other, learnedEntry)
+			}
+			afterSettings, found, err := g.Settings.Load(ctx, buffswap.Scope("60"))
+			if err != nil || !found || !reflect.DeepEqual(beforeSettings, afterSettings) {
+				t.Fatalf("projection mutated buff_swap_native settings: found=%t after=%+v err=%v", found, afterSettings, err)
 			}
 		})
 	}

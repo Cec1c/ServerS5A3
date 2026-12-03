@@ -1,0 +1,5 @@
+pefile>=2023.2.7
+capstone>=5.0.1
+unicorn>=2.0.1
+Pillow>=10.0.0
+numpy>=1.26.0

@@ -31,7 +31,7 @@ func TestCurrentFiendWarDefaultCreateAndModify(t *testing.T) {
 			if roster.Header.MsgID != 591 || len(rest) != 0 {
 				t.Fatal("创建后成员投影顺序异常")
 			}
-			entries := s.currentRaidSearchEntries(a, raid.CurrentSearchRequest{}, "")
+			entries, _, _ := s.currentRaidSearchEntries(a, raid.CurrentSearchRequest{}, "")
 			if len(entries) != 1 || entries[0].Flags != [4]byte{} || entries[0].RaidKey != state.RaidKey {
 				t.Fatal("超时空目录不得登记成单人团本", entries)
 			}

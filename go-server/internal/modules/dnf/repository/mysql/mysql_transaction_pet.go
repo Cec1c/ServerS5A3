@@ -108,6 +108,13 @@ func (r *characterPetScopedEquipmentRepository) Load(ctx context.Context, charac
 	return r.base.Load(ctx, characterID)
 }
 
+func (r *characterPetScopedEquipmentRepository) LoadEquipmentSlot(ctx context.Context, characterID string, slot int) (repository.EquipmentRecord, bool, error) {
+	if err := repository.TransactionKeyError(ctx, r.characterID, characterID); err != nil {
+		return repository.EquipmentRecord{}, false, err
+	}
+	return repository.LoadEquipmentSlot(ctx, r.base, characterID, slot)
+}
+
 func (r *characterPetScopedEquipmentRepository) Save(ctx context.Context, record repository.EquipmentRecord) error {
 	if err := repository.TransactionKeyError(ctx, r.characterID, record.CharacterID); err != nil {
 		return err

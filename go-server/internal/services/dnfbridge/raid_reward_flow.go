@@ -82,7 +82,9 @@ func cloneCurrentAntonRewardFlow(f *currentAntonRewardFlow) *currentAntonRewardF
 			if card != nil {
 				c := *card
 				c.Plan = cloneCurrentAntonRewardPlan(card.Plan)
-				c.RefreshListTypes = append([]byte(nil), card.RefreshListTypes...)
+				if card.RefreshListTypes != nil {
+					c.RefreshListTypes = append([]byte{}, card.RefreshListTypes...)
+				}
 				out[id] = &c
 			}
 		}

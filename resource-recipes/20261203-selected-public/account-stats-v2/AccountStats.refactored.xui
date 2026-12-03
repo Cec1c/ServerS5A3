@@ -1,0 +1,221 @@
+<?xml version='1.0' encoding='utf-8'?>
+
+<ROOT ScriptVer="1.0">
+
+  <TOOL ToolVer="1.0.0.1" />
+
+  <POPUPWINDOW HAlign="STR:CENTER" VAlign="STR:MIDDLE" AlignOffset="VECTOR:0, 0" Size="VECTOR:644, 514" IsShowTitleBar="BOOL:true" IsShowCloseButton="BOOL:false" TitleString="STR:DNF小悦 · 账号统计" TitleAccessoryType="NUM:-1" TileType="NUM:0" TileStartingFrame="NUM:97" TileSize="VECTOR:12, 13" TileOffset_="VECTOR:11, 11" GrayLine="NUM:0" GuideLinkIndex="NUM:0" TailPos="NUM:0" TitleStrStartPos="NUM:0" UserImagePackName="STR:Interface/WindowCommon.img" />
+
+  <CONTROL>
+
+    <CNUIControlImage ID="STR:PS_BG" Pos="VECTOR:-1, -1" Size="VECTOR:630, 502" ImagePack="STR:Interface/privateaccountstats001/accountstats.img" imageIndex="NUM:0" imageAutoResize="BOOL:false" IsEnable="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_ACCOUNT" Pos="VECTOR:44, 18" Size="VECTOR:564, 15" IsEnable="BOOL:false" font="STR:system font" string="STR:正在识别冒险团……" stringLenth="NUM:564" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:0" TextColor="COLOR:246, 224, 168" isBold="BOOL:true" isOutLine="BOOL:true" isSortToEachLine="BOOL:false" />
+
+    <CNButton ID="STR:PS_TAB_0" Pos="VECTOR:22, 44" Size="VECTOR:68, 24" ButtonDrawType="STR:NORMALIMAGE" ButtonName="STR:今日" FontTypeStr="STR:system font" IsFontShadow="BOOL:true" ImagePack="STR:Interface/privateaccountstats001/accountstats.img" UpImg="NUM:1" OverImg="NUM:2" DownImg="NUM:3" DisableImg="NUM:4" />
+
+    <CNUIControlImage ID="STR:PS_TAB_ACT_0" Pos="VECTOR:22, 44" Size="VECTOR:68, 24" ImagePack="STR:Interface/privateaccountstats001/accountstats.img" imageIndex="NUM:5" imageAutoResize="BOOL:false" IsEnable="BOOL:false" />
+
+    <CNButton ID="STR:PS_TAB_1" Pos="VECTOR:96, 44" Size="VECTOR:68, 24" ButtonDrawType="STR:NORMALIMAGE" ButtonName="STR:本周" FontTypeStr="STR:system font" IsFontShadow="BOOL:true" ImagePack="STR:Interface/privateaccountstats001/accountstats.img" UpImg="NUM:1" OverImg="NUM:2" DownImg="NUM:3" DisableImg="NUM:4" />
+
+    <CNUIControlImage ID="STR:PS_TAB_ACT_1" Pos="VECTOR:96, 44" Size="VECTOR:68, 24" ImagePack="STR:Interface/privateaccountstats001/accountstats.img" imageIndex="NUM:5" imageAutoResize="BOOL:false" IsEnable="BOOL:false" IsVisible="BOOL:false" />
+
+    <CNButton ID="STR:PS_TAB_2" Pos="VECTOR:170, 44" Size="VECTOR:68, 24" ButtonDrawType="STR:NORMALIMAGE" ButtonName="STR:累计" FontTypeStr="STR:system font" IsFontShadow="BOOL:true" ImagePack="STR:Interface/privateaccountstats001/accountstats.img" UpImg="NUM:1" OverImg="NUM:2" DownImg="NUM:3" DisableImg="NUM:4" />
+
+    <CNUIControlImage ID="STR:PS_TAB_ACT_2" Pos="VECTOR:170, 44" Size="VECTOR:68, 24" ImagePack="STR:Interface/privateaccountstats001/accountstats.img" imageIndex="NUM:5" imageAutoResize="BOOL:false" IsEnable="BOOL:false" IsVisible="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_RANGE" Pos="VECTOR:304, 50" Size="VECTOR:298, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:298" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:162, 198, 232" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNButton ID="STR:PS_GROUP_0" Pos="VECTOR:14, 84" Size="VECTOR:114, 26" ButtonDrawType="STR:NORMALIMAGE" ButtonName="STR:通关" FontTypeStr="STR:system font" IsFontShadow="BOOL:true" ImagePack="STR:Interface/privateaccountstats001/accountstats.img" UpImg="NUM:6" OverImg="NUM:7" DownImg="NUM:8" DisableImg="NUM:9" />
+
+    <CNUIControlImage ID="STR:PS_GRP_ACT_0" Pos="VECTOR:14, 84" Size="VECTOR:114, 26" ImagePack="STR:Interface/privateaccountstats001/accountstats.img" imageIndex="NUM:10" imageAutoResize="BOOL:false" IsEnable="BOOL:false" />
+
+    <CNButton ID="STR:PS_GROUP_1" Pos="VECTOR:136, 84" Size="VECTOR:114, 26" ButtonDrawType="STR:NORMALIMAGE" ButtonName="STR:装备" FontTypeStr="STR:system font" IsFontShadow="BOOL:true" ImagePack="STR:Interface/privateaccountstats001/accountstats.img" UpImg="NUM:6" OverImg="NUM:7" DownImg="NUM:8" DisableImg="NUM:9" />
+
+    <CNUIControlImage ID="STR:PS_GRP_ACT_1" Pos="VECTOR:136, 84" Size="VECTOR:114, 26" ImagePack="STR:Interface/privateaccountstats001/accountstats.img" imageIndex="NUM:10" imageAutoResize="BOOL:false" IsEnable="BOOL:false" IsVisible="BOOL:false" />
+
+    <CNButton ID="STR:PS_GROUP_2" Pos="VECTOR:258, 84" Size="VECTOR:114, 26" ButtonDrawType="STR:NORMALIMAGE" ButtonName="STR:消耗" FontTypeStr="STR:system font" IsFontShadow="BOOL:true" ImagePack="STR:Interface/privateaccountstats001/accountstats.img" UpImg="NUM:6" OverImg="NUM:7" DownImg="NUM:8" DisableImg="NUM:9" />
+
+    <CNUIControlImage ID="STR:PS_GRP_ACT_2" Pos="VECTOR:258, 84" Size="VECTOR:114, 26" ImagePack="STR:Interface/privateaccountstats001/accountstats.img" imageIndex="NUM:10" imageAutoResize="BOOL:false" IsEnable="BOOL:false" IsVisible="BOOL:false" />
+
+    <CNButton ID="STR:PS_GROUP_3" Pos="VECTOR:380, 84" Size="VECTOR:114, 26" ButtonDrawType="STR:NORMALIMAGE" ButtonName="STR:史诗来源" FontTypeStr="STR:system font" IsFontShadow="BOOL:true" ImagePack="STR:Interface/privateaccountstats001/accountstats.img" UpImg="NUM:6" OverImg="NUM:7" DownImg="NUM:8" DisableImg="NUM:9" />
+
+    <CNUIControlImage ID="STR:PS_GRP_ACT_3" Pos="VECTOR:380, 84" Size="VECTOR:114, 26" ImagePack="STR:Interface/privateaccountstats001/accountstats.img" imageIndex="NUM:10" imageAutoResize="BOOL:false" IsEnable="BOOL:false" IsVisible="BOOL:false" />
+
+    <CNButton ID="STR:PS_GROUP_4" Pos="VECTOR:502, 84" Size="VECTOR:114, 26" ButtonDrawType="STR:NORMALIMAGE" ButtonName="STR:金币明细" FontTypeStr="STR:system font" IsFontShadow="BOOL:true" ImagePack="STR:Interface/privateaccountstats001/accountstats.img" UpImg="NUM:6" OverImg="NUM:7" DownImg="NUM:8" DisableImg="NUM:9" />
+
+    <CNUIControlImage ID="STR:PS_GRP_ACT_4" Pos="VECTOR:502, 84" Size="VECTOR:114, 26" ImagePack="STR:Interface/privateaccountstats001/accountstats.img" imageIndex="NUM:10" imageAutoResize="BOOL:false" IsEnable="BOOL:false" IsVisible="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_SUMMARY_TITLE" Pos="VECTOR:34, 124" Size="VECTOR:570, 15" IsEnable="BOOL:false" font="STR:system font" string="STR:账号汇总" stringLenth="NUM:570" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:0" TextColor="COLOR:242, 206, 132" isBold="BOOL:true" isOutLine="BOOL:true" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlImage ID="STR:PS_CARD_0" Pos="VECTOR:22, 146" Size="VECTOR:110, 60" ImagePack="STR:Interface/privateaccountstats001/accountstats.img" imageIndex="NUM:11" imageAutoResize="BOOL:false" IsEnable="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_LABEL_0" Pos="VECTOR:28, 154" Size="VECTOR:98, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:98" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:176, 196, 224" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_VALUE_0" Pos="VECTOR:28, 181" Size="VECTOR:98, 16" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:98" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:255, 242, 198" isBold="BOOL:true" isOutLine="BOOL:true" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlImage ID="STR:PS_CARD_1" Pos="VECTOR:141, 146" Size="VECTOR:110, 60" ImagePack="STR:Interface/privateaccountstats001/accountstats.img" imageIndex="NUM:12" imageAutoResize="BOOL:false" IsEnable="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_LABEL_1" Pos="VECTOR:147, 154" Size="VECTOR:98, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:98" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:176, 196, 224" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_VALUE_1" Pos="VECTOR:147, 181" Size="VECTOR:98, 16" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:98" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:255, 242, 198" isBold="BOOL:true" isOutLine="BOOL:true" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlImage ID="STR:PS_CARD_2" Pos="VECTOR:260, 146" Size="VECTOR:110, 60" ImagePack="STR:Interface/privateaccountstats001/accountstats.img" imageIndex="NUM:13" imageAutoResize="BOOL:false" IsEnable="BOOL:false" IsVisible="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_LABEL_2" Pos="VECTOR:266, 154" Size="VECTOR:98, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:98" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:176, 196, 224" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_VALUE_2" Pos="VECTOR:266, 181" Size="VECTOR:98, 16" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:98" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:255, 242, 198" isBold="BOOL:true" isOutLine="BOOL:true" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlImage ID="STR:PS_CARD_3" Pos="VECTOR:379, 146" Size="VECTOR:110, 60" ImagePack="STR:Interface/privateaccountstats001/accountstats.img" imageIndex="NUM:14" imageAutoResize="BOOL:false" IsEnable="BOOL:false" IsVisible="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_LABEL_3" Pos="VECTOR:385, 154" Size="VECTOR:98, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:98" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:176, 196, 224" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_VALUE_3" Pos="VECTOR:385, 181" Size="VECTOR:98, 16" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:98" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:255, 242, 198" isBold="BOOL:true" isOutLine="BOOL:true" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlImage ID="STR:PS_CARD_4" Pos="VECTOR:498, 146" Size="VECTOR:110, 60" ImagePack="STR:Interface/privateaccountstats001/accountstats.img" imageIndex="NUM:15" imageAutoResize="BOOL:false" IsEnable="BOOL:false" IsVisible="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_LABEL_4" Pos="VECTOR:504, 154" Size="VECTOR:98, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:98" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:176, 196, 224" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_VALUE_4" Pos="VECTOR:504, 181" Size="VECTOR:98, 16" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:98" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:255, 242, 198" isBold="BOOL:true" isOutLine="BOOL:true" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_ROLE_TITLE" Pos="VECTOR:34, 229" Size="VECTOR:316, 15" IsEnable="BOOL:false" font="STR:system font" string="STR:角色贡献" stringLenth="NUM:316" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:0" TextColor="COLOR:242, 206, 132" isBold="BOOL:true" isOutLine="BOOL:true" isSortToEachLine="BOOL:false" />
+
+    <CNButton ID="STR:PS_SORT_MENU" Pos="VECTOR:360, 224" Size="VECTOR:108, 24" ButtonDrawType="STR:NORMALIMAGE" ButtonName="STR:排序" FontTypeStr="STR:system font" IsFontShadow="BOOL:true" ImagePack="STR:Interface/privateaccountstats001/accountstats.img" UpImg="NUM:16" OverImg="NUM:17" DownImg="NUM:18" DisableImg="NUM:19" />
+
+    <CNButton ID="STR:PS_ROLE_MODE" Pos="VECTOR:476, 224" Size="VECTOR:132, 24" ButtonDrawType="STR:NORMALIMAGE" ButtonName="STR:全部／有记录" FontTypeStr="STR:system font" IsFontShadow="BOOL:true" ImagePack="STR:Interface/privateaccountstats001/accountstats.img" UpImg="NUM:20" OverImg="NUM:21" DownImg="NUM:22" DisableImg="NUM:23" />
+
+    <CNUIControlText ID="STR:PS_COL_0" Pos="VECTOR:24, 260" Size="VECTOR:156, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:角色" stringLenth="NUM:156" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:0" TextColor="COLOR:228, 202, 142" isBold="BOOL:true" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_COL_1" Pos="VECTOR:186, 260" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:228, 202, 142" isBold="BOOL:true" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_COL_2" Pos="VECTOR:272, 260" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:228, 202, 142" isBold="BOOL:true" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_COL_3" Pos="VECTOR:358, 260" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:228, 202, 142" isBold="BOOL:true" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_COL_4" Pos="VECTOR:444, 260" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:228, 202, 142" isBold="BOOL:true" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_COL_5" Pos="VECTOR:530, 260" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:228, 202, 142" isBold="BOOL:true" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_0_0" Pos="VECTOR:24, 283" Size="VECTOR:156, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:156" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:0" TextColor="COLOR:242, 244, 250" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_0_1" Pos="VECTOR:186, 283" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:222, 232, 245" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_0_2" Pos="VECTOR:272, 283" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:222, 232, 245" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_0_3" Pos="VECTOR:358, 283" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:222, 232, 245" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_0_4" Pos="VECTOR:444, 283" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:222, 232, 245" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_0_5" Pos="VECTOR:530, 283" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:222, 232, 245" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_1_0" Pos="VECTOR:24, 303" Size="VECTOR:156, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:156" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:0" TextColor="COLOR:242, 244, 250" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_1_1" Pos="VECTOR:186, 303" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:222, 232, 245" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_1_2" Pos="VECTOR:272, 303" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:222, 232, 245" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_1_3" Pos="VECTOR:358, 303" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:222, 232, 245" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_1_4" Pos="VECTOR:444, 303" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:222, 232, 245" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_1_5" Pos="VECTOR:530, 303" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:222, 232, 245" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_2_0" Pos="VECTOR:24, 323" Size="VECTOR:156, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:156" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:0" TextColor="COLOR:242, 244, 250" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_2_1" Pos="VECTOR:186, 323" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:222, 232, 245" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_2_2" Pos="VECTOR:272, 323" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:222, 232, 245" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_2_3" Pos="VECTOR:358, 323" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:222, 232, 245" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_2_4" Pos="VECTOR:444, 323" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:222, 232, 245" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_2_5" Pos="VECTOR:530, 323" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:222, 232, 245" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_3_0" Pos="VECTOR:24, 343" Size="VECTOR:156, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:156" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:0" TextColor="COLOR:242, 244, 250" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_3_1" Pos="VECTOR:186, 343" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:222, 232, 245" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_3_2" Pos="VECTOR:272, 343" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:222, 232, 245" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_3_3" Pos="VECTOR:358, 343" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:222, 232, 245" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_3_4" Pos="VECTOR:444, 343" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:222, 232, 245" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_3_5" Pos="VECTOR:530, 343" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:222, 232, 245" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_4_0" Pos="VECTOR:24, 363" Size="VECTOR:156, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:156" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:0" TextColor="COLOR:242, 244, 250" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_4_1" Pos="VECTOR:186, 363" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:222, 232, 245" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_4_2" Pos="VECTOR:272, 363" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:222, 232, 245" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_4_3" Pos="VECTOR:358, 363" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:222, 232, 245" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_4_4" Pos="VECTOR:444, 363" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:222, 232, 245" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_4_5" Pos="VECTOR:530, 363" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:222, 232, 245" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_5_0" Pos="VECTOR:24, 383" Size="VECTOR:156, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:156" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:0" TextColor="COLOR:242, 244, 250" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_5_1" Pos="VECTOR:186, 383" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:222, 232, 245" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_5_2" Pos="VECTOR:272, 383" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:222, 232, 245" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_5_3" Pos="VECTOR:358, 383" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:222, 232, 245" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_5_4" Pos="VECTOR:444, 383" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:222, 232, 245" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_5_5" Pos="VECTOR:530, 383" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:222, 232, 245" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_6_0" Pos="VECTOR:24, 403" Size="VECTOR:156, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:156" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:0" TextColor="COLOR:242, 244, 250" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_6_1" Pos="VECTOR:186, 403" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:222, 232, 245" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_6_2" Pos="VECTOR:272, 403" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:222, 232, 245" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_6_3" Pos="VECTOR:358, 403" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:222, 232, 245" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_6_4" Pos="VECTOR:444, 403" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:222, 232, 245" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_CELL_6_5" Pos="VECTOR:530, 403" Size="VECTOR:80, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:80" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:222, 232, 245" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNButton ID="STR:PS_PREV" Pos="VECTOR:14, 436" Size="VECTOR:64, 26" ButtonDrawType="STR:NORMALIMAGE" ButtonName="STR:上一页" FontTypeStr="STR:system font" IsFontShadow="BOOL:true" ImagePack="STR:Interface/privateaccountstats001/accountstats.img" UpImg="NUM:24" OverImg="NUM:25" DownImg="NUM:26" DisableImg="NUM:27" />
+
+    <CNButton ID="STR:PS_NEXT" Pos="VECTOR:84, 436" Size="VECTOR:64, 26" ButtonDrawType="STR:NORMALIMAGE" ButtonName="STR:下一页" FontTypeStr="STR:system font" IsFontShadow="BOOL:true" ImagePack="STR:Interface/privateaccountstats001/accountstats.img" UpImg="NUM:24" OverImg="NUM:25" DownImg="NUM:26" DisableImg="NUM:27" />
+
+    <CNUIControlText ID="STR:PS_PAGE" Pos="VECTOR:156, 442" Size="VECTOR:146, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:146" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:1" TextColor="COLOR:192, 204, 222" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNButton ID="STR:PS_RANK" Pos="VECTOR:310, 436" Size="VECTOR:74, 26" ButtonDrawType="STR:NORMALIMAGE" ButtonName="STR:排行榜" FontTypeStr="STR:system font" IsFontShadow="BOOL:true" ImagePack="STR:Interface/privateaccountstats001/accountstats.img" UpImg="NUM:28" OverImg="NUM:29" DownImg="NUM:30" DisableImg="NUM:31" />
+
+    <CNButton ID="STR:PS_BATTLEPASS" Pos="VECTOR:390, 436" Size="VECTOR:74, 26" ButtonDrawType="STR:NORMALIMAGE" ButtonName="STR:战令" FontTypeStr="STR:system font" IsFontShadow="BOOL:true" ImagePack="STR:Interface/privateaccountstats001/accountstats.img" UpImg="NUM:32" OverImg="NUM:33" DownImg="NUM:34" DisableImg="NUM:35" />
+
+    <CNButton ID="STR:PS_REFRESH" Pos="VECTOR:470, 436" Size="VECTOR:68, 26" ButtonDrawType="STR:NORMALIMAGE" ButtonName="STR:刷新" FontTypeStr="STR:system font" IsFontShadow="BOOL:true" ImagePack="STR:Interface/privateaccountstats001/accountstats.img" UpImg="NUM:36" OverImg="NUM:37" DownImg="NUM:38" DisableImg="NUM:39" />
+
+    <CNButton ID="STR:PS_CLOSE" Pos="VECTOR:544, 436" Size="VECTOR:72, 26" ButtonDrawType="STR:NORMALIMAGE" ButtonName="STR:关闭" FontTypeStr="STR:system font" IsFontShadow="BOOL:true" ImagePack="STR:Interface/privateaccountstats001/accountstats.img" UpImg="NUM:40" OverImg="NUM:41" DownImg="NUM:42" DisableImg="NUM:43" />
+
+    <CNUIControlText ID="STR:PS_STATUS" Pos="VECTOR:22, 474" Size="VECTOR:586, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:586" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:0" TextColor="COLOR:152, 174, 202" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" />
+
+    <CNButton ID="STR:PS_SORT_0" Pos="VECTOR:354, 250" Size="VECTOR:120, 24" ButtonDrawType="STR:NORMALIMAGE" ButtonName="STR:" FontTypeStr="STR:system font" IsFontShadow="BOOL:true" ImagePack="STR:Interface/privateaccountstats001/accountstats.img" UpImg="NUM:44" OverImg="NUM:45" DownImg="NUM:46" DisableImg="NUM:47" IsVisible="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_SORT_TEXT_0" Pos="VECTOR:362, 255" Size="VECTOR:104, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:104" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:0" TextColor="COLOR:238, 234, 218" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" IsVisible="BOOL:false" />
+
+    <CNButton ID="STR:PS_SORT_1" Pos="VECTOR:354, 274" Size="VECTOR:120, 24" ButtonDrawType="STR:NORMALIMAGE" ButtonName="STR:" FontTypeStr="STR:system font" IsFontShadow="BOOL:true" ImagePack="STR:Interface/privateaccountstats001/accountstats.img" UpImg="NUM:44" OverImg="NUM:45" DownImg="NUM:46" DisableImg="NUM:47" IsVisible="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_SORT_TEXT_1" Pos="VECTOR:362, 279" Size="VECTOR:104, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:104" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:0" TextColor="COLOR:238, 234, 218" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" IsVisible="BOOL:false" />
+
+    <CNButton ID="STR:PS_SORT_2" Pos="VECTOR:354, 298" Size="VECTOR:120, 24" ButtonDrawType="STR:NORMALIMAGE" ButtonName="STR:" FontTypeStr="STR:system font" IsFontShadow="BOOL:true" ImagePack="STR:Interface/privateaccountstats001/accountstats.img" UpImg="NUM:44" OverImg="NUM:45" DownImg="NUM:46" DisableImg="NUM:47" IsVisible="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_SORT_TEXT_2" Pos="VECTOR:362, 303" Size="VECTOR:104, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:104" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:0" TextColor="COLOR:238, 234, 218" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" IsVisible="BOOL:false" />
+
+    <CNButton ID="STR:PS_SORT_3" Pos="VECTOR:354, 322" Size="VECTOR:120, 24" ButtonDrawType="STR:NORMALIMAGE" ButtonName="STR:" FontTypeStr="STR:system font" IsFontShadow="BOOL:true" ImagePack="STR:Interface/privateaccountstats001/accountstats.img" UpImg="NUM:44" OverImg="NUM:45" DownImg="NUM:46" DisableImg="NUM:47" IsVisible="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_SORT_TEXT_3" Pos="VECTOR:362, 327" Size="VECTOR:104, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:104" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:0" TextColor="COLOR:238, 234, 218" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" IsVisible="BOOL:false" />
+
+    <CNButton ID="STR:PS_SORT_4" Pos="VECTOR:354, 346" Size="VECTOR:120, 24" ButtonDrawType="STR:NORMALIMAGE" ButtonName="STR:" FontTypeStr="STR:system font" IsFontShadow="BOOL:true" ImagePack="STR:Interface/privateaccountstats001/accountstats.img" UpImg="NUM:44" OverImg="NUM:45" DownImg="NUM:46" DisableImg="NUM:47" IsVisible="BOOL:false" />
+
+    <CNUIControlText ID="STR:PS_SORT_TEXT_4" Pos="VECTOR:362, 351" Size="VECTOR:104, 14" IsEnable="BOOL:false" font="STR:system font" string="STR:" stringLenth="NUM:104" lineNum="NUM:1" lineGap="NUM:0" sortType="NUM:0" TextColor="COLOR:238, 234, 218" isBold="BOOL:false" isOutLine="BOOL:false" isSortToEachLine="BOOL:false" IsVisible="BOOL:false" />
+
+  </CONTROL>
+
+</ROOT>

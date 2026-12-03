@@ -30,6 +30,21 @@ func newPartyFrameCharacterBatch(service *Service) *partyFrameCharacterBatch {
 	}
 }
 
+func (batch *partyFrameCharacterBatch) clone() *partyFrameCharacterBatch {
+	if batch == nil {
+		return nil
+	}
+	copied := &partyFrameCharacterBatch{
+		service: batch.service,
+		entries: make(map[uint16]partyFrameCharacterBatchEntry, len(batch.entries)),
+	}
+	for id, entry := range batch.entries {
+		entry.character = dnfrepo.CloneCharacter(entry.character)
+		copied.entries[id] = entry
+	}
+	return copied
+}
+
 func currentPartyFrameCharacterBatch(service *Service, batches []*partyFrameCharacterBatch) *partyFrameCharacterBatch {
 	if len(batches) > 0 && batches[0] != nil {
 		return batches[0]

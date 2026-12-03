@@ -44,13 +44,29 @@ func (s *Service) guildRosterCounter(kind int, n int64) {
 
 const (
 	guildPresenceCoalesceWindowEnv     = "DNFBRIDGE_GUILD_PRESENCE_COALESCE_MS"
-	defaultGuildPresenceCoalesceWindow = 250 * time.Millisecond
+	defaultGuildPresenceCoalesceWindow = 2 * time.Second
 	maxGuildPresenceCoalesceWindowMs   = 5000
+	guildPresenceRosterPushEnv         = "DNFBRIDGE_GUILD_PRESENCE_ROSTER_PUSH"
 	// DNF90 客户端关闭公会窗口无关闭协议包；客户端主动打开/刷新公会窗后
 	// 仅在活跃窗口期内持续推送全量成员列表，超时后自动清理 memberListRequested，
-	// 避免城镇挂机玩家每 250ms 被迫整表重建。玩家再次打开公会窗时会重新发起 140 请求。
+	// 避免城镇挂机玩家被迫整表重建。玩家再次打开公会窗时会重新发起 140 请求。
 	defaultGuildMemberListActiveWindow = 60 * time.Second
 )
+
+// readGuildPresenceRosterPush controls whether pure online/offline presence
+// refreshes push full op140 member rosters to sessions with memberListRequested.
+// Default is false: pure presence churn sends only lightweight NOTI70 online
+// counts without full roster hydration or op487/op488 buff rebuilds. Real
+// membership mutations and explicit client guild window opens still deliver
+// full rosters.
+func readGuildPresenceRosterPush() bool {
+	raw := strings.ToLower(strings.TrimSpace(os.Getenv(guildPresenceRosterPushEnv)))
+	return raw == "1" || raw == "on" || raw == "true" || raw == "yes"
+}
+
+func (s *Service) guildPresenceRosterPushEnabled() bool {
+	return s != nil && s.options.guildPresenceRosterPush
+}
 
 func (s *Service) guildRosterNow() time.Time {
 	if s != nil && s.guildRosterNowFn != nil {
@@ -117,14 +133,91 @@ func (s *Service) isCurrentGuildMemberListActive(session *gameSession) bool {
 	return active
 }
 
+// setSessionDungeonRuntimeLocked updates session.dungeon.runtime while the
+// caller holds session.dungeon.mu, publishing the lock-free atomic scene state
+// and advancing sceneEpoch so town-only output gates under townMu/wireMu
+// observe dungeon entry immediately without violating dungeon.mu -> townMu -> wireMu.
+func setSessionDungeonRuntimeLocked(session *gameSession, runtime *runtimeDungeonState) {
+	if session == nil {
+		return
+	}
+	session.dungeon.runtime = runtime
+	session.dungeon.inDungeon.Store(runtime != nil)
+	session.dungeon.sceneEpoch.Add(1)
+}
+
+// synchronizeDungeonEntryTownFence drains any in-flight town-only guild
+// management/buff projection or mode8 wire write started before inDungeon was
+// published, strictly after session.dungeon.mu has been released.
+func synchronizeDungeonEntryTownFence(session *gameSession) {
+	if session == nil {
+		return
+	}
+	session.townMu.Lock()
+	session.townMu.Unlock()
+	session.wireMu.Lock()
+	session.wireMu.Unlock()
+}
+
 func sessionInDungeon(session *gameSession) bool {
 	if session == nil {
 		return false
 	}
 	session.dungeon.mu.Lock()
 	inDungeon := session.dungeon.runtime != nil
+	session.dungeon.inDungeon.Store(inDungeon)
 	session.dungeon.mu.Unlock()
 	return inDungeon
+}
+
+// sessionInitialTownLoading reports whether characterID is still in the
+// post-SelectCharacter initial-town / Seria's Room loading window (armed by
+// armCurrentInitialTownRoute and not yet committed past op24 transition).
+// Must not be called while holding session.townMu.
+func sessionInitialTownLoading(session *gameSession, characterID uint16) bool {
+	if session == nil || characterID == 0 {
+		return false
+	}
+	session.townMu.Lock()
+	loading := session.initialTownRouteCharacterID == characterID &&
+		session.initialTownRouteStage >= currentInitialTownRouteArmed &&
+		session.initialTownRouteStage < currentInitialTownRouteTransitionSent
+	session.townMu.Unlock()
+	return loading
+}
+
+// sessionDungeonSceneEpoch returns the monotonic dungeon runtime transition
+// counter for session without taking session.dungeon.mu.
+func sessionDungeonSceneEpoch(session *gameSession) uint64 {
+	if session == nil {
+		return 0
+	}
+	return session.dungeon.sceneEpoch.Load()
+}
+
+// sessionInDungeonNonBlocking checks whether the session is in a dungeon
+// without blocking on session.dungeon.mu, so it is safe to call while holding
+// townMu, guildBuffs.mu, or wireMu.
+//
+// When dungeon.mu is uncontended, TryLock reads the authoritative runtime
+// pointer and keeps the atomic mirror synchronized. When dungeon.mu is
+// contended (for example by an ordinary town reader such as
+// currentTownEnterSelectReady or sessionInDungeon while runtime == nil), fall
+// back to the atomic inDungeon mirror instead of falsely reporting in-dungeon:
+// real dungeon entry publishes inDungeon.Store(true) under dungeon.mu and then
+// drains townMu and wireMu via synchronizeDungeonEntryTownFence before emitting
+// dungeon-enter frames.
+func sessionInDungeonNonBlocking(session *gameSession) bool {
+	if session == nil {
+		return false
+	}
+	if session.dungeon.mu.TryLock() {
+		inDungeon := session.dungeon.runtime != nil
+		session.dungeon.inDungeon.Store(inDungeon)
+		session.dungeon.mu.Unlock()
+		return inDungeon
+	}
+	return session.dungeon.inDungeon.Load()
 }
 
 func readGuildPresenceCoalesceWindow() time.Duration {
@@ -207,6 +300,10 @@ func resetCurrentGuildPresenceRefresh(session *gameSession, closed bool) {
 	session.guild.sameChannelPrimeIncomplete = false
 	session.guild.weddingPrimeIncomplete = false
 	session.guild.sameChannelPrimeRetryAfter = nil
+	session.guild.weddingPhaseKnown = false
+	session.guild.weddingPhaseChar = 0
+	session.guild.weddingPhaseGen = 0
+	session.guild.weddingPhase = 0
 	session.guild.mu.Unlock()
 }
 
@@ -377,10 +474,11 @@ func (s *Service) runCurrentGuildPresenceRefresh(p *currentGuildPresenceRefresh)
 		}
 	}()
 	// Presence is already durable. A background management/roster snapshot
-	// must not occupy the combat packet queue or rebuild guild actors mid-run.
-	// Check at execution time: the player may have entered after enqueueing.
-	// Explicit window requests and later town refreshes read current storage.
-	if sessionInDungeon(session) {
+	// must not occupy the combat packet queue, block initial Seria's Room
+	// preparation, or rebuild guild actors mid-run. Check at execution time:
+	// the player may have entered a dungeon or armed initial town loading after
+	// enqueueing. Explicit window requests and later town refreshes read current storage.
+	if sessionInDungeon(session) || sessionInitialTownLoading(session, p.peer.character) {
 		s.guildRosterCounter(guildRefreshDeferred, 1)
 		return nil
 	}
@@ -391,7 +489,8 @@ func (s *Service) runCurrentGuildPresenceRefresh(p *currentGuildPresenceRefresh)
 		return nil
 	}
 	requested := s.isCurrentGuildMemberListActive(session)
-	g, err := s.readCurrentGuildDisplayShared(ctx, p.peer, false, requested, shared)
+	rosterPush := requested && s.guildPresenceRosterPushEnabled()
+	g, err := s.readCurrentGuildDisplayShared(ctx, p.peer, false, rosterPush, shared)
 	if err != nil {
 		s.guildRosterCounter(guildRefreshFailed, 1)
 		return nil
@@ -399,12 +498,12 @@ func (s *Service) runCurrentGuildPresenceRefresh(p *currentGuildPresenceRefresh)
 	if g == nil || g.ID != p.guildID || !s.boundGameSessionCharacterCurrent(p.peer) {
 		return nil
 	}
-	if requested {
+	if rosterPush {
 		var build, write time.Duration
 		err = s.sendCurrentGuildRosterDisplayShared(ctx, p.peer, g, uint16(dnfenum.CmdPacketGuildAllMemberList), true, true, "presence", false, shared, &build, &write)
 	} else {
 		onlineCount, sampledAt := shared.sharedOnlineCount(s, g)
-		err = s.sendCurrentGuildManagementProjectionWithOnline(session, g, onlineCount, sampledAt, false)
+		err = s.sendCurrentGuildManagementModelOnlyWithOnline(session, g, onlineCount, sampledAt)
 	}
 	if err != nil {
 		s.guildRosterCounter(guildRefreshFailed, 1)
@@ -711,7 +810,7 @@ func (s *Service) runCurrentGuildMembershipRefresh(p *currentGuildMembershipRefr
 	if !s.boundGameSessionCharacterCurrent(p.peer) {
 		return nil
 	}
-	if sessionInDungeon(session) {
+	if sessionInDungeon(session) || sessionInitialTownLoading(session, p.peer.character) {
 		s.guildRosterCounter(guildRefreshDeferred, 1)
 		return nil
 	}

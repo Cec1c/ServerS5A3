@@ -79,6 +79,7 @@ func (s *Service) startGameSessionEvents(ctx context.Context, session *gameSessi
 	}
 	if session.characterGeneration == 0 {
 		session.characterGeneration = 1
+		session.visualCharacter.Store(1)
 	}
 	events := &gameSessionEvents{}
 	events.loop = eventloop.New(
@@ -376,6 +377,7 @@ func advanceGameSessionCharacterGeneration(session *gameSession) uint64 {
 	if session.characterGeneration == 0 {
 		session.characterGeneration++
 	}
+	session.visualCharacter.Store(session.characterGeneration)
 	return session.characterGeneration
 }
 

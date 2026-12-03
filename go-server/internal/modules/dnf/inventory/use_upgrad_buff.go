@@ -17,6 +17,7 @@ import (
 
 	"longheng.io/server/internal/modules/dnf/alignedcmd"
 	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
+	dnfrevivecoin "longheng.io/server/internal/modules/dnf/revivecoin"
 )
 
 // 本文件锁死运维报障「强化的奥秘 完全无法使用 不消耗无效果」的服务端根因与修复。
@@ -151,12 +152,31 @@ func stackableTypeIsPVFProvenUseConsumable(stackableType string) bool {
 // 解析器报错**不**等于拒绝：读不到 PVF 时元数据仍是既有的证据来源，这里不制造
 // 新的失败面（回退路径 = 改动前的行为）。开关 DNFBRIDGE_ITEM_USE_PVF_PROVENANCE
 // 的 legacy 档 = 完全不调用解析器 = 逐字节回到改动前。
+type resolvedStackableUseProvenance struct {
+	pvfPath                string
+	stackableType          string
+	actionType             string
+	pvfProven              bool
+	trainingRoomDisallowed bool
+}
+
 func stackableUseProvenance(
 	stack dnfrepo.ItemStack,
 	resolver alignedcmd.StackableUseProvenanceResolver,
 ) (string, string, bool) {
-	if stack.Extra == nil || !strings.EqualFold(strings.TrimSpace(stack.Extra["item_kind"]), "stackable") {
+	resolved, ok := stackableUseProvenanceDetail(stack, resolver)
+	if !ok {
 		return "", "", false
+	}
+	return resolved.pvfPath, resolved.stackableType, true
+}
+
+func stackableUseProvenanceDetail(
+	stack dnfrepo.ItemStack,
+	resolver alignedcmd.StackableUseProvenanceResolver,
+) (resolvedStackableUseProvenance, bool) {
+	if stack.Extra == nil || !strings.EqualFold(strings.TrimSpace(stack.Extra["item_kind"]), "stackable") {
+		return resolvedStackableUseProvenance{}, false
 	}
 	if resolver != nil && !currentUsePVFProvenanceRollback() {
 		resolution, err := resolver(stack.ItemID)
@@ -164,26 +184,39 @@ func stackableUseProvenance(
 			// This server-side reward must use the guild/inventory transaction.
 			// Generic op44/op251 consumption cannot apply it.
 			if strings.EqualFold(strings.TrimSpace(resolution.ActionType), "[add guildmileage]") {
-				return "", "", false
+				return resolvedStackableUseProvenance{}, false
 			}
 			path := strings.TrimSpace(resolution.PVFPath)
 			token := stackableTypeToken(resolution.StackableType)
 			if path != "" && token != "" {
 				if stackableTypeIsPVFProvenUseConsumable(token) {
-					return path, token, true
+					return resolvedStackableUseProvenance{
+						pvfPath:                path,
+						stackableType:          token,
+						actionType:             strings.TrimSpace(resolution.ActionType),
+						pvfProven:              true,
+						trainingRoomDisallowed: resolution.TrainingRoomConsumableDisallowed,
+					}, true
 				}
 				// PVF 是权威：它说这一族不是"可右键使用的消耗品"就不放行
 				// （与改动前的元数据判据同为 fail-closed，只是证据更强）。
-				return "", "", false
+				return resolvedStackableUseProvenance{}, false
 			}
 		}
 	}
 	// The paired archive's known guild bag must never fall back to a bare
 	// [waste] debit if PVF is unavailable or provenance rollback is enabled.
 	if stack.ItemID == 10153530 || strings.EqualFold(strings.TrimSpace(stack.Extra["action_type"]), "[add guildmileage]") {
-		return "", "", false
+		return resolvedStackableUseProvenance{}, false
 	}
-	return pvfProvenWasteStack(stack)
+	path, stackableType, ok := pvfProvenWasteStack(stack)
+	if !ok {
+		return resolvedStackableUseProvenance{}, false
+	}
+	return resolvedStackableUseProvenance{
+		pvfPath:       path,
+		stackableType: stackableType,
+	}, true
 }
 
 // stackableTypeSkipsSourceConsumption 报告这次使用**不扣源道具数量**。
@@ -197,4 +230,36 @@ func stackableTypeSkipsSourceConsumption(stackableType string) bool {
 		return false
 	}
 	return stackableTypeToken(stackableType) == currentUnlimitedWasteToken
+}
+
+// trainingRoomSkipsSourceConsumption 仅在风振修炼道场内对运行时 PVF 确证
+// 无经济/持久副作用的战斗消耗品（普通 [waste] 药水、[throw] 投掷物与
+// [waste instant item]）免除库存扣减。
+//
+// 所有带 [action type]、带服务端资产写入（复活币充值 42、经验药水、强化/增幅率
+// 药水、有限次记账道具、契约、城镇药、随机礼盒/爆竹）或无法由运行时 PVF 确证
+// 的道具均 fail-closed 维持正常扣减。
+func trainingRoomSkipsSourceConsumption(
+	cmd Command,
+	stack dnfrepo.ItemStack,
+	provenance resolvedStackableUseProvenance,
+	reviveCoinConsumable bool,
+) bool {
+	if currentTrainingRoomConsumablePreserveRollback() {
+		return false
+	}
+	if !cmd.TrainingRoomConsumablePreserve || cmd.Operation != "use_stackable" {
+		return false
+	}
+	if !provenance.pvfProven || provenance.trainingRoomDisallowed || provenance.actionType != "" {
+		return false
+	}
+	if reviveCoinConsumable || stack.ItemID == dnfrevivecoin.ConsumableItemID {
+		return false
+	}
+	if cmd.UseItemUsage != nil || cmd.UseExperienceBuff != nil || cmd.UseUpgradeBuff != nil {
+		return false
+	}
+	token := stackableTypeToken(provenance.stackableType)
+	return token == "[waste]" || token == "[throw]" || token == currentWasteInstantItemToken
 }

@@ -19,7 +19,11 @@ func (c *Catalog) PlanEnchanterBeads(experience, recipeID, cardID int64, count i
 		if i == 0 {
 			beadID = bead.BeadItemID
 			plan.AttemptedOutputs = []RecipeEntry{{ItemID: beadID, Count: int64(count)}}
-			for _, m := range bead.Recipe.Materials {
+			materials := bead.Recipe.BeadCraftMaterials()
+			if len(materials) == 0 {
+				return CompoundPlan{}, ErrRecipeUnavailable
+			}
+			for _, m := range materials {
 				if m.ItemID <= 0 || m.Count <= 0 || m.Count > math.MaxInt64/int64(count) {
 					return CompoundPlan{}, ErrRecipeUnavailable
 				}

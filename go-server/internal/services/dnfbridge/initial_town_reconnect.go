@@ -145,7 +145,7 @@ func (s *Service) sendCurrentChannelReconnectTownEntry(session *gameSession) err
 	if err := s.sendCurrentTagTournamentLobby(session); err != nil {
 		return err
 	}
-	if err := s.sendCurrentExperiencePotionEffects(session); err != nil {
+	if err := s.sendCurrentPotionEffects(session, 0); err != nil {
 		return err
 	}
 	session.channelReconnect = false

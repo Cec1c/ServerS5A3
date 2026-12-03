@@ -17,6 +17,7 @@ const MaximumCashEarned = 20000
 
 var ErrInvalid = errors.New("invalid mileage state or purchase")
 var ErrInsufficient = errors.New("insufficient mileage")
+var ErrPurchaseLimit = errors.New("mileage purchase limit reached")
 var ErrReplay = errors.New("mileage purchase already committed")
 
 type Receipt struct {
@@ -155,8 +156,11 @@ func Redeem(a *r.AccountRecord, character, session string, serial uint64, cart [
 		}
 		cost += int64(p.Price)
 		count := s.Purchases[p.Commodity]
-		if count == math.MaxUint32 || (p.Limit != 0 && count >= p.Limit) {
+		if count == math.MaxUint32 {
 			return ErrInvalid
+		}
+		if p.Limit != 0 && count >= p.Limit {
+			return ErrPurchaseLimit
 		}
 		s.Purchases[p.Commodity] = count + 1
 	}

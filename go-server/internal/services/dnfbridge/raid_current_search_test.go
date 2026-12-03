@@ -127,6 +127,21 @@ func TestCurrentRaidSearchCatalogUses590AndRetainsStarted(t *testing.T) {
 	}
 }
 
+func TestCurrentRaidSearchEmptyPageSkipsPartyProjection(t *testing.T) {
+	s, viewer, conn := prepareCurrentSearchTest(t)
+	s.runtimePartyManager = nil
+	if err := s.handleCurrentRaidSearch(viewer, 831, currentSearchBody(999, 3, true, true, false, "")); err != nil {
+		t.Fatal(err)
+	}
+	packet, _ := splitGameServerUpperPacket(t, conn.write.Bytes())
+	if packet.Header.MsgID != 753 || len(packet.Body) != 12 || binary.LittleEndian.Uint32(packet.Body[4:]) != 35 {
+		t.Fatalf("expected empty page at end of 35 rows, got %x", packet.Body)
+	}
+	if s.runtimePartyManager != nil {
+		t.Fatal("empty page resolved an off-page leader's party")
+	}
+}
+
 func TestCurrentRaidSearchRejectsUnauthorizedStaleAndMalformed(t *testing.T) {
 	for _, kind := range []string{"unauth", "wrong-account", "stale", "mode", "truncated", "control", "bad-encoding", "ordinary-channel"} {
 		t.Run(kind, func(t *testing.T) {

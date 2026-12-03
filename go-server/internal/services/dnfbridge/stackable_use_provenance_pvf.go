@@ -22,6 +22,10 @@ import (
 // 事件日志；领域层拿到 nil 就走改动前的元数据判据。理由是"读不到 PVF"不该把
 // 所有既有能用的药水一起变成不可用——元数据本来就是改动前的证据来源。
 func (s *Service) alignedStackableUseProvenanceResolverForCommand(opcode dnfenum.CmdPacket) alignedcmd.StackableUseProvenanceResolver {
+	return s.alignedStackableUseProvenanceResolverForUse(opcode, false)
+}
+
+func (s *Service) alignedStackableUseProvenanceResolverForUse(opcode dnfenum.CmdPacket, checkTrainingRoom bool) alignedcmd.StackableUseProvenanceResolver {
 	if opcode != dnfenum.CmdPacketUseStackable && opcode != dnfenum.CmdPacketUseSharedEffectItem {
 		return nil
 	}
@@ -39,6 +43,9 @@ func (s *Service) alignedStackableUseProvenanceResolverForCommand(opcode dnfenum
 		return nil
 	}
 	return func(itemID int64) (alignedcmd.StackableUseProvenanceResolution, error) {
+		if checkTrainingRoom {
+			return resolveCurrentStackableUseProvenanceForTraining(catalog, itemID)
+		}
 		return resolveCurrentStackableUseProvenance(catalog, itemID)
 	}
 }
@@ -79,6 +86,48 @@ func resolveCurrentStackableUseProvenance(catalog *pvfDungeonDropCatalog, itemID
 		resolution.TownPotion002, err = resolveTownPotion002(catalog, itemID)
 		if err != nil {
 			return resolution, err
+		}
+	}
+	return resolution, nil
+}
+
+// trainingRoomDisallowedPVFSections 列出在修炼场中绝不允许免除扣减的 PVF 段
+// （非纯本场战斗药水/投掷物：经验加成、公会积分、疲劳恢复、限次使用、特殊动作、封包等）。
+var trainingRoomDisallowedPVFSections = []string{
+	"action type",
+	"exp bonus rate",
+	"quest exp bonus rate",
+	"pc exp bonus rate",
+	"guild member point",
+	"alchemist stamina potion",
+	"usage limit count",
+	"total usable count",
+	"packagable",
+}
+
+func resolveCurrentStackableUseProvenanceForTraining(catalog *pvfDungeonDropCatalog, itemID int64) (alignedcmd.StackableUseProvenanceResolution, error) {
+	resolution, err := resolveCurrentStackableUseProvenance(catalog, itemID)
+	if err != nil || !resolution.Found {
+		return resolution, err
+	}
+	if strings.TrimSpace(resolution.ActionType) != "" {
+		resolution.TrainingRoomConsumableDisallowed = true
+		return resolution, nil
+	}
+	if catalog == nil || catalog.source == nil || strings.TrimSpace(resolution.PVFPath) == "" {
+		resolution.TrainingRoomConsumableDisallowed = true
+		return resolution, nil
+	}
+	doc, parseErr := parseDungeonCardPVFDocument(catalog.source, resolution.PVFPath)
+	if parseErr != nil || doc == nil {
+		// 文档不可验证时对“修炼场免扣” fail-closed（仍允许正常消耗，不免扣）。
+		resolution.TrainingRoomConsumableDisallowed = true
+		return resolution, nil
+	}
+	for _, section := range trainingRoomDisallowedPVFSections {
+		if _, found := doc.Section(section); found {
+			resolution.TrainingRoomConsumableDisallowed = true
+			return resolution, nil
 		}
 	}
 	return resolution, nil

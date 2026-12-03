@@ -18,6 +18,7 @@ func TestGuildPresenceBackgroundSnapshotDefersDuringDungeon(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			s, peers, repos, _ := guildPresenceFixture(t)
+			s.options.guildPresenceRosterPush = true
 			p := peers[0]
 			p.guild.memberListRequested = true
 			conn := p.conn.(*bufferConn)

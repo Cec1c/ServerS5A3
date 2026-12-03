@@ -65,6 +65,7 @@ func containsGuildRosterFrame(t *testing.T, raw []byte) bool {
 func TestP1GuildRosterResponsePrecedesColdPeerPrimeSweep(t *testing.T) {
 	f, repos, viewer := setupP1WeddingGuildRosterFixture(t)
 	s := f.service
+	s.options.guildSameChannelRosterPrime = true
 	ctx := context.Background()
 
 	// This is the ordinary, non-wedding path. The blocked read below is the
@@ -236,6 +237,7 @@ func TestP1GuildRosterPrimeRequiresARosterFrame(t *testing.T) {
 func TestP1GuildRosterPrimeKeepsOneBudgetAcrossWeddingAndSameChannel(t *testing.T) {
 	f, repos, viewer := setupP1WeddingGuildRosterFixture(t)
 	s := f.service
+	s.options.guildSameChannelRosterPrime = true
 	ctx := context.Background()
 	f.target.channel.ID, f.target.connectionTownActorOwnerChannel = 11, 11
 	addP1GuildOnlinePeer(t, s, repos, viewer, 31, "31", "dnf:31", "Peer31", 38, 0)

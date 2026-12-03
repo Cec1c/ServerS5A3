@@ -686,6 +686,8 @@ func (b *FiendWarBattle) Abandon(dungeon int, now time.Time) error {
 		}
 		b.BossWindowDone = [2]bool{}
 		b.set("boss pattern state", 0)
+		b.set(a.Kind+" hp", 0)
+		b.set(a.Kind+" view hp", 0)
 	}
 	return nil
 }

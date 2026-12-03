@@ -295,6 +295,7 @@ func (s *Service) deliverCurrentWeddingDivorceLocked(pin currentWeddingClearTran
 	if e != nil {
 		return e
 	}
+	s.setSessionKnownWeddingPhase(pin.transport, state.Phase)
 	var published error
 	if state.Phase == wedding.Single {
 		published = errors.Join(published, s.sendGameUpperRawClass(pin.transport.session, 1002, []byte{op}, 0), s.writeCurrentWeddingRoom(pin.transport.session, wedding.Room{}), s.sendGameUpperRawClass(pin.transport.session, 1015, make([]byte, 7), 0))

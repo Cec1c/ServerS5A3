@@ -217,10 +217,10 @@ func (s *Service) restoreCurrentRaidRetryReturnOwners(leader *gameSession, owner
 				peer.dungeon.mu.Unlock()
 				return nil
 			}
-			peer.dungeon.runtime = owner.runtime
+			setSessionDungeonRuntimeLocked(peer, owner.runtime)
 			setCurrentAikenSupportTitleProjection(peer, owner.runtime)
 			if !s.currentCompletedDungeonActionReady(peer, owner.runtime) {
-				peer.dungeon.runtime = nil
+				setSessionDungeonRuntimeLocked(peer, nil)
 				setCurrentAikenSupportTitleProjection(peer, nil)
 				peer.dungeon.mu.Unlock()
 				return nil
@@ -238,6 +238,7 @@ func (s *Service) restoreCurrentRaidRetryReturnOwners(leader *gameSession, owner
 			owner.gates.restore(peer)
 			peer.townMu.Unlock()
 			peer.dungeon.mu.Unlock()
+			synchronizeDungeonEntryTownFence(peer)
 			if s.onlinePlayers != nil {
 				s.onlinePlayers.LeaveAreaSession(owner.character, peer)
 			}

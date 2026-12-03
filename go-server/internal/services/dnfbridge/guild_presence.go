@@ -12,14 +12,15 @@ import (
 )
 
 const (
-	guildPresencePersistMinIntervalEnv    = "DNFBRIDGE_GUILD_PRESENCE_PERSIST_MIN_INTERVAL_SEC"
-	maxGuildPresencePersistMinIntervalSec = 3600
+	guildPresencePersistMinIntervalEnv     = "DNFBRIDGE_GUILD_PRESENCE_PERSIST_MIN_INTERVAL_SEC"
+	defaultGuildPresencePersistMinInterval = 180 * time.Second
+	maxGuildPresencePersistMinIntervalSec  = 3600
 )
 
 func readGuildPresencePersistMinInterval() time.Duration {
 	raw := strings.TrimSpace(os.Getenv(guildPresencePersistMinIntervalEnv))
 	if raw == "" {
-		return 0
+		return defaultGuildPresencePersistMinInterval
 	}
 	lower := strings.ToLower(raw)
 	if lower == "0" || lower == "off" || lower == "false" || lower == "none" {
@@ -27,7 +28,7 @@ func readGuildPresencePersistMinInterval() time.Duration {
 	}
 	sec, err := strconv.Atoi(raw)
 	if err != nil || sec < 0 || sec > maxGuildPresencePersistMinIntervalSec {
-		return 0
+		return defaultGuildPresencePersistMinInterval
 	}
 	return time.Duration(sec) * time.Second
 }
@@ -144,11 +145,18 @@ func (s *Service) persistCurrentGuildPresence(observations ...currentGuildPresen
 			return nil
 		}
 		var err error
-		if presenceUOW, ok := repos.Guild.(dnfrepo.GuildPresenceUnitOfWork); ok {
-			err = presenceUOW.WithinGuildPresence(ctx, observation.owner, applyPresence)
-		} else {
-			err = repos.Guild.WithinGuild(ctx, []dnfrepo.GuildOwner{observation.owner}, applyPresence)
-		}
+		func() {
+			endMutation := s.guildMutationGate.Begin()
+			defer endMutation()
+			if presenceUOW, ok := repos.Guild.(dnfrepo.GuildPresenceUnitOfWork); ok {
+				err = presenceUOW.WithinGuildPresence(ctx, observation.owner, applyPresence)
+			} else {
+				err = repos.Guild.WithinGuild(ctx, []dnfrepo.GuildOwner{observation.owner}, applyPresence)
+			}
+			if err == nil && guildID != 0 {
+				s.noteGuildStateMutated(guildID)
+			}
+		}()
 		if err != nil {
 			s.logPacketEvent("game-guild-presence-persist-failed", "char_id", observation.owner.CharacterID, "error", err)
 		} else if guildID != 0 {

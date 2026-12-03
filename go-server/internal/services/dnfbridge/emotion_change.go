@@ -85,9 +85,13 @@ func (s *Service) refreshCurrentEmotionActors(ctx context.Context, identity boun
 	if !found || charID != identity.character || !current() {
 		return nil
 	}
-	for _, peer := range s.onlinePlayers.PeersInSameArea(charID) {
+	for _, peer := range s.onlinePlayers.visualPeers(charID, true, true) {
 		peerIdentity, ok := s.boundGameSessionCharacterSnapshot(peer.Session)
-		if !ok || peerIdentity.character != peer.CharacterID || peer.Session.townSceneReadyCharacterID != peer.CharacterID {
+		if !ok || peerIdentity.character != peer.CharacterID {
+			continue
+		}
+		hasLoop := peer.Session.events != nil && peer.Session.events.loop != nil
+		if !hasLoop && peer.Session.townSceneReadyCharacterID != peer.CharacterID {
 			continue
 		}
 		owner := currentTownRemoteActorOwnerContext(peer.Session, charID)
@@ -95,12 +99,34 @@ func (s *Service) refreshCurrentEmotionActors(ctx context.Context, identity boun
 			continue
 		}
 		body, err := s.buildCurrentSceneObjectListBodyForSessionInContextStrict(ctx, session, charID, name, character, true, owner)
-		if err == nil && current() && s.boundGameSessionCharacterCurrent(peerIdentity) &&
-			peer.Session.townSceneReadyCharacterID == peer.CharacterID && s.onlinePlayers.PeerInSameArea(charID, peer.CharacterID) {
-			err = s.sendGameUpperRawClass(peer.Session, uint16(dnfenum.CmdPacketSetUDPIPPort), body, 0)
-		}
 		if err != nil {
 			s.logGameEvent(session, "game-change-emotion-peer-refresh-failed", "peer_char_id", peer.CharacterID, "reason", err)
+			continue
+		}
+		if !current() || !s.boundGameSessionCharacterCurrent(peerIdentity) || !s.onlinePlayers.visualCurrent(peer.CharacterID, charID, peer.visualVersion, true) {
+			continue
+		}
+		if hasLoop {
+			peer := peer
+			peerBody := append([]byte(nil), body...)
+			valid := func() bool {
+				return s.boundGameSessionCharacterCurrent(identity) &&
+					s.boundGameSessionCharacterCurrent(peerIdentity) &&
+					peer.Session.townSceneReadyCharacterID == peer.CharacterID &&
+					s.onlinePlayers.visualCurrent(peer.CharacterID, charID, peer.visualVersion, true)
+			}
+			s.queueTownPeerDeliveryPolicy(peer, "town_emotion_change_peer_mode0", valid, func() error {
+				if sendErr := s.sendGameUpperRawClass(peer.Session, uint16(dnfenum.CmdPacketSetUDPIPPort), peerBody, 0); sendErr != nil {
+					s.logGameEvent(peer.Session, "game-change-emotion-peer-refresh-failed", "actor_char_id", charID, "peer_char_id", peer.CharacterID, "reason", sendErr)
+				}
+				return nil
+			}, true, nil)
+			continue
+		}
+		if peer.Session.townSceneReadyCharacterID == peer.CharacterID {
+			if err := s.sendGameUpperRawClass(peer.Session, uint16(dnfenum.CmdPacketSetUDPIPPort), body, 0); err != nil {
+				s.logGameEvent(session, "game-change-emotion-peer-refresh-failed", "peer_char_id", peer.CharacterID, "reason", err)
+			}
 		}
 	}
 	return nil

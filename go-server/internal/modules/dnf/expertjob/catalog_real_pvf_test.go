@@ -37,9 +37,54 @@ func TestRealScriptPVFAllExpertJobsCatalog(t *testing.T) {
 	}
 	enchanter, ok := catalog.Enchanter()
 	if !ok || enchanter.MaximumStoreCharge != 10_000 || enchanter.InitialEndurance <= 0 ||
-		enchanter.Recipes.ExtractionBaseConst != 500 || len(enchanter.CardRecipes) < 5 || len(enchanter.Cards) == 0 ||
+		enchanter.Recipes.ExtractionBaseConst != 500 || len(enchanter.CardRecipes) < 6 || len(enchanter.Cards) == 0 ||
 		enchanter.CardRecipes[10015129].RequiredLevel != 1 || enchanter.Cards[3619].Qualification != 0 || enchanter.BeadByCard[3619] != 2600313 {
 		t.Fatalf("enchanter config=%+v found=%t", enchanter, ok)
+	}
+	wantCardRecipes := map[int64]struct {
+		materials     []RecipeEntry
+		beadMaterials []RecipeEntry
+	}{
+		10015129: {
+			materials:     []RecipeEntry{{ItemID: 3166, Count: 20}, {ItemID: 3227, Count: 5}},
+			beadMaterials: []RecipeEntry{{ItemID: 2610039, Count: 3}},
+		},
+		10015130: {
+			materials:     []RecipeEntry{{ItemID: 3167, Count: 10}, {ItemID: 3227, Count: 10}},
+			beadMaterials: []RecipeEntry{{ItemID: 2610040, Count: 3}},
+		},
+		10015131: {
+			materials:     []RecipeEntry{{ItemID: 3167, Count: 20}, {ItemID: 3227, Count: 20}},
+			beadMaterials: []RecipeEntry{{ItemID: 2610040, Count: 5}},
+		},
+		10015132: {
+			materials:     []RecipeEntry{{ItemID: 3167, Count: 40}, {ItemID: 3227, Count: 30}, {ItemID: 3262, Count: 10}},
+			beadMaterials: []RecipeEntry{{ItemID: 2610041, Count: 3}},
+		},
+		10015151: {
+			materials:     []RecipeEntry{{ItemID: 3167, Count: 60}, {ItemID: 3227, Count: 40}, {ItemID: 3262, Count: 20}},
+			beadMaterials: []RecipeEntry{{ItemID: 2610041, Count: 5}},
+		},
+		10159564: {
+			materials:     []RecipeEntry{{ItemID: 3167, Count: 50}, {ItemID: 3227, Count: 35}, {ItemID: 3262, Count: 15}},
+			beadMaterials: []RecipeEntry{{ItemID: 2610041, Count: 4}},
+		},
+	}
+	for recipeID, want := range wantCardRecipes {
+		got, found := enchanter.CardRecipes[recipeID]
+		if !found {
+			t.Fatalf("enchanter card recipe %d missing", recipeID)
+		}
+		if !reflect.DeepEqual(got.Materials, want.materials) {
+			t.Fatalf("recipe %d Materials=%+v want=%+v", recipeID, got.Materials, want.materials)
+		}
+		if !reflect.DeepEqual(got.BeadMaterials, want.beadMaterials) {
+			t.Fatalf("recipe %d BeadMaterials=%+v want=%+v", recipeID, got.BeadMaterials, want.beadMaterials)
+		}
+		wantCombined := append(append([]RecipeEntry(nil), want.materials...), want.beadMaterials...)
+		if !reflect.DeepEqual(got.BeadCraftMaterials(), wantCombined) {
+			t.Fatalf("recipe %d BeadCraftMaterials=%+v want=%+v", recipeID, got.BeadCraftMaterials(), wantCombined)
+		}
 	}
 	disjointer, ok := catalog.Disjointer()
 	if !ok || disjointer.InitialEndurance != 300 || disjointer.MaximumStoreCharge != 10_000 || len(disjointer.GiveUpCosts) == 0 || disjointer.BaseConst != 150 ||

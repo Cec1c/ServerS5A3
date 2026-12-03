@@ -10,6 +10,7 @@ import (
 	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -110,6 +111,10 @@ type guildSessionState struct {
 	sameChannelPrimeIncomplete bool
 	weddingPrimeIncomplete     bool
 	sameChannelPrimeRetryAfter map[uint16]time.Time
+	weddingPhaseKnown          bool
+	weddingPhaseChar           uint16
+	weddingPhaseGen            uint64
+	weddingPhase               byte
 	cargoLoadedGuild           uint32
 	cargoLoadedGeneration      uint64
 	cargoPending               uint32
@@ -176,10 +181,18 @@ func (s *Service) handleCurrentGuildCreate(session *gameSession, body []byte) er
 		if s.options.guildSoloCreate {
 			create = dnfguild.CreateSolo
 		}
+		endMutation := s.guildMutationGate.Begin()
+		defer endMutation()
 		created, err := create(ctx, repos.Guild, req, s.gameplayNow())
 		if err != nil {
 			return dnfguild.CreateResult{}, err
 		}
+		if created.Guild != nil {
+			s.noteGuildStateMutated(created.Guild.ID)
+		} else {
+			s.noteGuildStateMutated(0)
+		}
+		endMutation()
 		session.guild.lastCreate = &req
 		session.guild.createCommitted = true
 		if invite := session.guild.createInvitation; invite != nil {
@@ -240,6 +253,63 @@ func (s *Service) reserveCurrentGuildParticipants(ctx context.Context, identitie
 		held = append(held, r)
 	}
 	return release, nil
+}
+
+// tryReserveCurrentGuildParticipants atomically validates and installs
+// character asset reservations for all identities without waiting. When any
+// participant is already reserved, no partial reservations are installed and
+// busy=true is returned so callers holding an outer lock (such as a viewer
+// wire mutex) can release it before retrying.
+func (s *Service) tryReserveCurrentGuildParticipants(identities []boundGameSessionCharacter) (func(), bool, error) {
+	ordered := append([]boundGameSessionCharacter(nil), identities...)
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i].character < ordered[j].character })
+	accounts := make([]string, len(ordered))
+	for i, identity := range ordered {
+		accounts[i] = s.accountIDForSession(identity.session)
+	}
+	s.mu.Lock()
+	for i, identity := range ordered {
+		if identity.session == nil || identity.character == 0 ||
+			s.gameSessions[identity.character] != identity.session ||
+			identity.session.selectedCharacterID != identity.character ||
+			identity.session.characterGeneration != identity.generation ||
+			strings.TrimSpace(identity.session.accountID) != accounts[i] {
+			s.mu.Unlock()
+			return nil, false, errDungeonWorldMapUnavailable
+		}
+	}
+	for i, identity := range ordered {
+		if i > 0 && ordered[i-1].character == identity.character {
+			continue
+		}
+		if s.characterAssetReservations[identity.character] != nil {
+			s.mu.Unlock()
+			return nil, true, nil
+		}
+	}
+	if s.characterAssetReservations == nil {
+		s.characterAssetReservations = map[uint16]*currentCharacterAssetReservation{}
+	}
+	held := make([]*currentCharacterAssetReservation, 0, len(ordered))
+	for i, identity := range ordered {
+		if i > 0 && ordered[i-1].character == identity.character {
+			continue
+		}
+		r := &currentCharacterAssetReservation{
+			identity: identity,
+			account:  accounts[i],
+			done:     make(chan struct{}),
+		}
+		s.characterAssetReservations[identity.character] = r
+		held = append(held, r)
+	}
+	s.mu.Unlock()
+	release := func() {
+		for i := len(held) - 1; i >= 0; i-- {
+			s.releaseCurrentCharacterAssets(held[i])
+		}
+	}
+	return release, false, nil
 }
 
 func (s *Service) clearCurrentGuildCreateInvitation(invite *currentGuildCreateInvitation) {

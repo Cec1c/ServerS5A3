@@ -118,6 +118,7 @@ func resetCurrentTownEnterSelectSceneLocked(session *gameSession) {
 	if session.townSceneGeneration == 0 {
 		session.townSceneGeneration = 1
 	}
+	session.visualScene.Store(session.townSceneGeneration)
 	session.townEnterSelectDeferred = nil
 }
 
@@ -470,7 +471,7 @@ func (s *Service) retireCompletedDungeonForTownAction(session *gameSession, requ
 	s.cancelCurrentDungeonDeathReturnLocked(session, runtime, "completed_run_retires_into_other_dungeon_selector")
 	s.cancelCurrentCrystalContractTimerLocked(session, runtime, "completed_run_retires_into_other_dungeon_selector")
 	s.cancelCurrentDungeonCardAutoFlipLocked(session, runtime, "completed_run_retires_into_other_dungeon_selector")
-	session.dungeon.runtime = nil
+	setSessionDungeonRuntimeLocked(session, nil)
 	setCurrentAikenSupportTitleProjection(session, nil)
 	retirementSource := "completed_run_other_dungeon_selector"
 	if requireOpenRaidMap {

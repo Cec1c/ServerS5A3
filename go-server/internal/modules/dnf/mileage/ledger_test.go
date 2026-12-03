@@ -39,7 +39,7 @@ func TestMileageSpendRemainderCapAndRedemption(t *testing.T) {
 	if err := Redeem(&a, "19", "nonce", 1, []Product{{Commodity: 2, Price: 1, Count: 1}}); !errors.Is(err, ErrReplay) {
 		t.Fatal(err)
 	}
-	if err := Redeem(&a, "20", "other", 2, []Product{{Commodity: 1, Price: 10, Count: 1, Limit: 1}}); !errors.Is(err, ErrInvalid) {
+	if err := Redeem(&a, "20", "other", 2, []Product{{Commodity: 1, Price: 10, Count: 1, Limit: 1}}); !errors.Is(err, ErrPurchaseLimit) {
 		t.Fatal(err)
 	}
 	if err := Redeem(&a, "20", "other", 2, []Product{{Commodity: 2, Price: 20000, Count: 1}}); !errors.Is(err, ErrInsufficient) {

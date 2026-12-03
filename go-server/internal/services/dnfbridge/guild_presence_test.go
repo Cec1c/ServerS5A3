@@ -151,6 +151,7 @@ func guildPresenceWireRow(t *testing.T, body []byte, target uint32) (byte, uint3
 
 func TestGuildPresenceRosterRefreshAndRestart(t *testing.T) {
 	s, peers, repos, now := guildPresenceFixture(t)
+	s.options.guildPresenceRosterPush = true
 	peers[1].channel.ID = 12
 	guildDispatch(t, s, peers[0], 140, nil)
 	if channel, elapsed := guildPresenceWireRow(t, guildReply(t, peers[0], 140), 2); channel != 12 || elapsed != 0 {

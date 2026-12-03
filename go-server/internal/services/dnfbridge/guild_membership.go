@@ -10,6 +10,11 @@ import (
 	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 )
 
+var (
+	testBeforeGuildMutationTxHook      func()
+	testBeforeGuildMutationGateEndHook func()
+)
+
 // Lookup is advisory; the scoped transaction reloads ownership and the registry
 // and the callback checks the session generation after the SQL locks are held.
 func (s *Service) mutateCurrentGuildForSession(ctx context.Context, session *gameSession, target *dnfrepo.GuildOwner, apply func(dnfrepo.Group, *dnfguild.Registry, dnfrepo.CharacterRecord) error) error {
@@ -31,7 +36,12 @@ func (s *Service) mutateCurrentGuildForSession(ctx context.Context, session *gam
 	if !ok {
 		return dnfguild.ErrRepositoryUnavailable
 	}
-	return dnfguild.Update(ctx, repos.Guild, owners, s.gameplayNow(), func(tx dnfrepo.Group, r *dnfguild.Registry) error {
+	endMutation := s.guildMutationGate.Begin()
+	defer endMutation()
+	if testBeforeGuildMutationTxHook != nil {
+		testBeforeGuildMutationTxHook()
+	}
+	err = dnfguild.Update(ctx, repos.Guild, owners, s.gameplayNow(), func(tx dnfrepo.Group, r *dnfguild.Registry) error {
 		if !s.boundGameSessionCharacterCurrent(identity) {
 			return dnfguild.ErrCharacterNotFound
 		}
@@ -47,6 +57,13 @@ func (s *Service) mutateCurrentGuildForSession(ctx context.Context, session *gam
 		}
 		return apply(tx, r, actor)
 	})
+	if err == nil {
+		if testBeforeGuildMutationGateEndHook != nil {
+			testBeforeGuildMutationGateEndHook()
+		}
+		s.noteGuildStateMutated(0)
+	}
+	return err
 }
 
 func buildCurrentGuildJoinCheckBody(g *dnfguild.Guild) []byte {

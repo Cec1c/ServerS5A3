@@ -110,7 +110,8 @@ func (s *Service) retireCompletedPartyForAction(leader *gameSession, runtime *ru
 			if s.onlinePlayers != nil {
 				character := run.runtime.Character
 				s.onlinePlayers.EnterArea(&onlinePlayerInfo{
-					CharacterID: run.session.selectedCharacterID, AccountID: character.AccountID,
+					visualSuppressed: true,
+					CharacterID:      run.session.selectedCharacterID, AccountID: character.AccountID,
 					Name: character.Name, Job: byte(numericCharacterStat(character.Job)),
 					GrowType: characterGrowTypeByte(character), Level: byte(character.Level),
 					TownID: run.origin.TownID, AreaID: run.origin.AreaID,

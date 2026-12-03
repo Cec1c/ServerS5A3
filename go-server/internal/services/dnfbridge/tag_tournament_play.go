@@ -184,7 +184,7 @@ func (s *Service) sendCurrentTagTournamentCreation(p *gameSession, b *currentTag
 
 func (s *Service) handleCurrentTagTournamentDungeon(p *gameSession, request dungeoncmd.SelectDungeonRequest) error {
 	refuse := func(err error) error {
-		s.logGameEvent(p, "帝国竞技场进图请求已拒绝", "dungeon_id", request.DungeonID, "difficulty", request.Difficulty, "selection_mode", request.SelectionMode, "runtime_state", request.RuntimeState, "error", err)
+		s.logGameEvent(p, "帝国竞技场进图请求已拒绝", "dungeon_id", request.DungeonID, "difficulty", request.Difficulty, "selection_mode", request.SelectionMode, "runtime_state", request.RuntimeState, "stage", "dungeon_select", "rejection", currentEmpireEntryRejection(err), "error", err)
 		return s.sendGameUpperRawClass(p, 16, []byte{0, currentSelectDungeonInvalidSelectionStateReason, 0}, 1)
 	}
 	if p.tagTournamentBattle == nil {

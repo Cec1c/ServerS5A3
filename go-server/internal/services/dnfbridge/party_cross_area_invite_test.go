@@ -194,6 +194,21 @@ func TestCrossAreaGuildRosterPrimesSameChannelPeerMode8AndDeduplicates(t *testin
 		t.Fatal(err)
 	}
 	f.target.channel.ID, f.target.connectionTownActorOwnerChannel = 11, 11
+
+	// By default (DNFBRIDGE_GUILD_SAME_CHANNEL_PRIME=off), ordinary guild roster
+	// opens must NOT bulk-prime same-channel peers; official-24.9 .gprof row
+	// materialization + on-demand op8/op10 handle clicks without a mode=8 storm.
+	f.targetConn.write.Reset()
+	if err := s.handleCurrentGuildMemberListForOpcode(f.target, uint16(dnfenum.CmdPacketGuildAllMemberList)); err != nil {
+		t.Fatalf("default non-wedding guild roster failed: %v", err)
+	}
+	if got := countSilentMode8Frames(t, f.targetConn.write.Bytes()); got != 0 {
+		t.Fatalf("expected 0 silent mode8 primes when opt-in same-channel priming is off, got %d", got)
+	}
+
+	// When explicitly opted in, same-channel peer priming emits once, deduplicates,
+	// and skips peers on other channels.
+	s.options.guildSameChannelRosterPrime = true
 	f.targetConn.write.Reset()
 	if err := s.handleCurrentGuildMemberListForOpcode(f.target, uint16(dnfenum.CmdPacketGuildAllMemberList)); err != nil {
 		t.Fatalf("first non-wedding guild roster failed: %v", err)

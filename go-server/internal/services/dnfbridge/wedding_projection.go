@@ -19,6 +19,9 @@ func (s *Service) publishCurrentWeddingPair(result wedding.PairResult) error {
 			published = errors.Join(published, err)
 			continue
 		}
+		if state, readErr := wedding.Read(character); readErr == nil {
+			s.setLiveSessionsWeddingPhase(uint16(id), character.AccountID, state.Phase)
+		}
 		identity, online := s.onlineGameSessionCharacterSnapshot(uint16(id))
 		if !online || character.AccountID != s.accountIDForSession(identity.session) {
 			continue

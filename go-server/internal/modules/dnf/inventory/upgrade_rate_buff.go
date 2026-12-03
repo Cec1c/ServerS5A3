@@ -8,9 +8,7 @@
 //
 // 这一族药水在 PVF 里是 `[stackable type] [item upgrad buff usual upgrade]`（强化）
 // / `[item upgrad buff amplify upgrade]`（增幅），效果由 `[stat change duration]` 描述
-// （真档 15 件：1800000ms=30 分钟、600000ms=10 分钟、180000ms=3 分钟）。**客户端**靠
-// 它自己算 buff 图标与面板；但 op50 的掷点在服务端，所以服务端必须自己知道"这一刻这个
-// 角色有没有 buff"，否则永远只能按基础成功率掷点。
+// 角色账本同时用于 op50 掷点和 class0/op174 的道具图标与剩余时间。
 //
 // op50 请求体里没有任何 buff 字段（线上 62/62 条 op50 都是 16+nameLen 字节，没有尾随
 // 数据；`ticket=-1` 同理），所以唯一可行的口径是：**op44 使用药水时记账，op50 掷点前读账**。
@@ -19,10 +17,12 @@
 //
 // 角色记录的 `Stats` 映射（`dnf_character_stats` 的"额外键"）：
 //
-//	upgrade_rate_buff_usual_until_unix    强化 buff 到期时间（Unix 秒）
-//	upgrade_rate_buff_usual_bonus         强化 buff 的十万分比加成（10000 = ×1.1）
-//	upgrade_rate_buff_usual_item_id       强化 buff 来自哪件药水（取证用）
+//	upgrade_rate_buff_reinforce_until_unix    强化 buff 到期时间（Unix 秒）
+//	upgrade_rate_buff_reinforce_bonus         强化 buff 的十万分比加成（10000 = ×1.1）
+//	upgrade_rate_buff_reinforce_item_id       强化 buff 来自哪件药水（取证用）
 //	upgrade_rate_buff_amplify_*           增幅侧同形三键
+//
+// 每个来源另存 _source_<itemID>_bonus、_until_unix、_until_ms。旧记录只有秒字段时按原截止点恢复。
 //
 // 为什么不是新表/新 scope：op44 的"消耗药水"与 op50 的"读 buff"都要同一条记录，
 // 而 `Upgrade` 本来就已经 `o.characters.Load` 拿这条记录（金币就在同一个 Stats 里）。
@@ -55,6 +55,7 @@
 package inventory
 
 import (
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -149,7 +150,7 @@ func upgradeRateBuffApplyBonus(resolution alignedcmd.UpgradeRateBuffResolution) 
 // 显式关掉加成（bonus < 0）时仍然刷新到期时间——客户端那边 buff 图标照样会出现，
 // 我们只是不把它算进掷点。
 func recordUpgradeRateBuff(character *dnfrepo.CharacterRecord, resolution alignedcmd.UpgradeRateBuffResolution, itemID int64, now time.Time) (int64, int, bool) {
-	if character == nil || resolution.DurationMillis <= 0 || itemID <= 0 {
+	if character == nil || resolution.DurationMillis <= 0 || itemID <= 0 || itemID > math.MaxUint32 {
 		return 0, 0, false
 	}
 	untilKey, bonusKey, itemKey, ok := upgradeRateBuffKeys(resolution.Mode)
@@ -159,68 +160,145 @@ func recordUpgradeRateBuff(character *dnfrepo.CharacterRecord, resolution aligne
 	if character.Stats == nil {
 		character.Stats = make(map[string]int64)
 	}
-	prefix := upgradeRateBuffUntilKeyPrefix + resolution.Mode + "_source_"
-	// Import the old single-source ledger once, retaining its original expiry.
-	if !hasUpgradeBuffSources(character.Stats, prefix) && character.Stats[untilKey] > now.Unix() {
-		character.Stats[prefix+"legacy_until_unix"] = character.Stats[untilKey]
-		character.Stats[prefix+"legacy_bonus"] = character.Stats[bonusKey]
-	}
-	for key, until := range character.Stats {
-		if strings.HasPrefix(key, prefix) && strings.HasSuffix(key, "_until_unix") && until <= now.Unix() {
-			delete(character.Stats, strings.TrimSuffix(key, "_until_unix")+"_bonus")
-			delete(character.Stats, key)
+	base := strings.TrimSuffix(untilKey, upgradeRateBuffUntilSuffix)
+	stats := character.Stats
+	// Migrate the pre-source ledger before replacing its item_id.
+	sources := upgradePotionSources(stats, base)
+	if len(sources) == 1 && sources[0].key == base && sources[0].end.After(now) {
+		name := "legacy"
+		if id := sources[0].item; id != 0 {
+			name = strconv.FormatUint(uint64(id), 10)
 		}
+		key := base + "_source_" + name
+		stats[key+upgradeRateBuffUntilSuffix] = stats[untilKey]
+		stats[key+upgradeRateBuffBonusSuffix] = stats[bonusKey]
 	}
-	source := prefix + strconv.FormatInt(itemID, 10)
-	character.Stats[source+"_until_unix"] = now.Unix() + resolution.DurationMillis/1000
-	character.Stats[source+"_bonus"] = int64(upgradeRateBuffApplyBonus(resolution))
-	bonus, until := upgradeBuffSourceMaximum(character.Stats, prefix, now.Unix())
-	// Compatibility projection; readers use source expiries when present.
-	character.Stats[untilKey], character.Stats[bonusKey], character.Stats[itemKey] = until, int64(bonus), itemID
-	return until, bonus, true
+	PruneExpiredUpgradePotions(*character, now)
+	source := base + "_source_" + strconv.FormatInt(itemID, 10)
+	end := time.UnixMilli(now.UnixMilli() + resolution.DurationMillis)
+	stats[source+upgradeRateBuffUntilSuffix] = end.Unix()
+	stats[source+"_until_ms"] = end.UnixMilli()
+	stats[source+upgradeRateBuffBonusSuffix] = int64(upgradeRateBuffApplyBonus(resolution))
+	best, _ := strongestUpgradePotion(upgradePotionSources(stats, base), now)
+	stats[untilKey], stats[bonusKey], stats[itemKey] = best.end.Unix(), int64(best.bonus), int64(best.item)
+	return best.end.Unix(), max(0, best.bonus), true
 }
 
-func hasUpgradeBuffSources(stats map[string]int64, prefix string) bool {
-	for key := range stats {
-		if strings.HasPrefix(key, prefix) && strings.HasSuffix(key, "_until_unix") {
-			return true
-		}
-	}
-	return false
+type upgradePotionSource struct {
+	key   string
+	item  uint32
+	bonus int
+	end   time.Time
 }
 
-func upgradeBuffSourceMaximum(stats map[string]int64, prefix string, now int64) (int, int64) {
-	bonus, until := 0, int64(0)
-	for key, expiry := range stats {
-		if !strings.HasPrefix(key, prefix) || !strings.HasSuffix(key, "_until_unix") || expiry <= now {
+// Read both generations of the ledger. A source named "legacy" written by
+// older servers can lack an item identity. It still participates in rolls.
+func upgradePotionSources(stats map[string]int64, base string) []upgradePotionSource {
+	var sources []upgradePotionSource
+	prefix := base + "_source_"
+	for key, unix := range stats {
+		if !strings.HasPrefix(key, prefix) || !strings.HasSuffix(key, upgradeRateBuffUntilSuffix) {
 			continue
 		}
-		value := stats[strings.TrimSuffix(key, "_until_unix")+"_bonus"]
-		if value > int64(bonus) || value == int64(bonus) && expiry > until {
-			bonus, until = int(value), expiry
+		source := strings.TrimSuffix(key, upgradeRateBuffUntilSuffix)
+		id, err := strconv.ParseUint(strings.TrimPrefix(source, prefix), 10, 32)
+		if err != nil {
+			id = 0
+		}
+		end := time.Unix(unix, 0)
+		if ms, ok := stats[source+"_until_ms"]; ok && ms/1000 == unix {
+			end = time.UnixMilli(ms)
+		}
+		sources = append(sources, upgradePotionSource{source, uint32(id), int(stats[source+upgradeRateBuffBonusSuffix]), end})
+	}
+	if len(sources) == 0 {
+		if unix, ok := stats[base+upgradeRateBuffUntilSuffix]; ok {
+			id := stats[base+upgradeRateBuffItemSuffix]
+			if id < 0 || id > math.MaxUint32 {
+				id = 0
+			}
+			sources = append(sources, upgradePotionSource{base, uint32(id), int(stats[base+upgradeRateBuffBonusSuffix]), time.Unix(unix, 0)})
 		}
 	}
-	return min(upgradeSuccessWeightScale, bonus), until
+	return sources
+}
+
+func strongestUpgradePotion(sources []upgradePotionSource, now time.Time) (best upgradePotionSource, expired bool) {
+	for _, source := range sources {
+		if !source.end.After(now) {
+			expired = true
+			continue
+		}
+		if best.key == "" || source.bonus > best.bonus || source.bonus == best.bonus &&
+			(source.end.After(best.end) || source.end.Equal(best.end) && source.item > best.item) {
+			best = source
+		}
+	}
+	return best, expired
+}
+
+// UpgradePotionDeadlines returns the effective source per mode and reports
+// whether a locked reread is needed to remove expired rows.
+func UpgradePotionDeadlines(c dnfrepo.CharacterRecord, now time.Time) (map[uint32]time.Time, bool) {
+	var rows map[uint32]time.Time
+	var stale bool
+	for _, mode := range []string{upgradeRateBuffReinforceMode, upgradeRateBuffAmplifyMode} {
+		best, expired := strongestUpgradePotion(upgradePotionSources(c.Stats, upgradeRateBuffUntilKeyPrefix+mode), now)
+		stale = stale || expired
+		if best.item != 0 {
+			if rows == nil {
+				rows = make(map[uint32]time.Time, 2)
+			}
+			rows[best.item] = best.end
+		}
+	}
+	return rows, stale
+}
+
+// PruneExpiredUpgradePotions must run on a record loaded inside its character
+// transaction. Refresh the compatibility summary from any surviving source.
+func PruneExpiredUpgradePotions(c dnfrepo.CharacterRecord, now time.Time) bool {
+	changed := false
+	for _, mode := range []string{upgradeRateBuffReinforceMode, upgradeRateBuffAmplifyMode} {
+		base := upgradeRateBuffUntilKeyPrefix + mode
+		sources := upgradePotionSources(c.Stats, base)
+		best, expired := strongestUpgradePotion(sources, now)
+		if !expired {
+			continue
+		}
+		changed = true
+		for _, src := range sources {
+			if !src.end.After(now) {
+				delete(c.Stats, src.key+upgradeRateBuffUntilSuffix)
+				delete(c.Stats, src.key+upgradeRateBuffBonusSuffix)
+				delete(c.Stats, src.key+"_until_ms")
+			}
+		}
+		if best.key == "" {
+			delete(c.Stats, base+upgradeRateBuffUntilSuffix)
+			delete(c.Stats, base+upgradeRateBuffBonusSuffix)
+			delete(c.Stats, base+upgradeRateBuffItemSuffix)
+		} else {
+			c.Stats[base+upgradeRateBuffUntilSuffix] = best.end.Unix()
+			c.Stats[base+upgradeRateBuffBonusSuffix] = int64(best.bonus)
+			c.Stats[base+upgradeRateBuffItemSuffix] = int64(best.item)
+		}
+	}
+	return changed
 }
 
 // Highest active source wins. A short potion cannot borrow a long potion's life.
 func upgradeRateBuffActiveBonus(character dnfrepo.CharacterRecord, mode string, now time.Time) (int, int64) {
-	untilKey, bonusKey, _, ok := upgradeRateBuffKeys(mode)
-	if !ok || character.Stats == nil {
+	untilKey, _, _, ok := upgradeRateBuffKeys(mode)
+	if !ok {
 		return 0, 0
 	}
-	prefix := upgradeRateBuffUntilKeyPrefix + mode + "_source_"
-	var bonus int
-	var until int64
-	if hasUpgradeBuffSources(character.Stats, prefix) {
-		bonus, until = upgradeBuffSourceMaximum(character.Stats, prefix, now.Unix())
-	} else {
-		until = character.Stats[untilKey]
-		if until <= now.Unix() {
-			return 0, until
-		}
-		bonus = int(character.Stats[bonusKey])
+	best, _ := strongestUpgradePotion(upgradePotionSources(character.Stats, strings.TrimSuffix(untilKey, upgradeRateBuffUntilSuffix)), now)
+	if best.key == "" {
+		return 0, 0
 	}
+	until := best.end.Unix()
+	bonus := best.bonus
 	if bonus <= 0 {
 		return 0, until
 	}

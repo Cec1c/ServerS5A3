@@ -97,7 +97,7 @@ func (s *Service) resendTownCopresenceAfterTownPostTransition(session *gameSessi
 	if s.sessionHasActiveDungeonRuntime(session) {
 		return
 	}
-	peers := s.onlinePlayers.PeersInSameArea(session.selectedCharacterID)
+	peers := s.onlinePlayers.visualPeers(session.selectedCharacterID, false, false)
 	// 场景重建后重新允许补一次：即使区域与对端集合都没变（本缺陷的现场就是这种），
 	// 这一次也必须能重新投影。
 	s.releaseTownCopresenceActorResend(session)

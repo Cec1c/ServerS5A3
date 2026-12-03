@@ -11,6 +11,14 @@ type EquipmentEntrySubsetReader interface {
 	LoadEquipmentEntrySubset(context.Context, string, []string, []int) (EquipmentEntrySubset, bool, error)
 }
 
+// EquipmentSlotLockedReader reads the parent equipment row plus a single slot
+// (and that slot's extra rows) under the caller's transaction lock semantics,
+// without scanning unrelated worn slots. Callers that use this path must not
+// perform full-container Save/SaveFields overwrites of EquipmentFieldEntries.
+type EquipmentSlotLockedReader interface {
+	LoadEquipmentSlot(context.Context, string, int) (EquipmentRecord, bool, error)
+}
+
 func SelectEquipmentEntrySubset(record EquipmentRecord, keys []string, slots []int) EquipmentEntrySubset {
 	wantedKeys := make(map[string]bool, len(keys))
 	for _, key := range keys {
@@ -52,4 +60,17 @@ func LoadEquipmentEntryKeys(ctx context.Context, store EquipmentRepository, id s
 }
 func LoadEquipmentEntriesBySlots(ctx context.Context, store EquipmentRepository, id string, slots ...int) (EquipmentEntrySubset, bool, error) {
 	return LoadEquipmentEntrySubset(ctx, store, id, nil, slots)
+}
+
+func LoadEquipmentSlot(ctx context.Context, store EquipmentRepository, id string, slot int) (EquipmentRecord, bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return EquipmentRecord{}, false, err
+	}
+	if reader, ok := store.(EquipmentSlotLockedReader); ok {
+		return reader.LoadEquipmentSlot(ctx, id, slot)
+	}
+	return store.Load(ctx, id)
 }

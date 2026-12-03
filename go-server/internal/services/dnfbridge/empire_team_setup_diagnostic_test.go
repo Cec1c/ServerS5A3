@@ -177,3 +177,46 @@ func TestEmpireRosterRejectionDiagnosticIdentifiesFailedValidation(t *testing.T)
 		t.Fatal("unknown error was not redacted")
 	}
 }
+
+func TestEmpireEntryAndDungeonRejectionDiagnostics(t *testing.T) {
+	t.Run("entry_refusal_bounded_without_packet_log", func(t *testing.T) {
+		s, p, _ := tagSkillStateFixture(t)
+		s.packetLog = nil
+		var logs bytes.Buffer
+		s.logger = slog.New(slog.NewJSONHandler(&logs, nil))
+		if err := s.handleCurrentTagTournamentEnter(p, []byte{9}); err != nil {
+			t.Fatal(err)
+		}
+		event := empireTeamSetupDiagnosticEvents(t, &logs)["帝国竞技场挑战请求未入场，本次未扣费"]
+		if event["stage"] != "entry_session" || event["rejection"] != "lobby_state" || event["failed"] != true {
+			t.Fatalf("unexpected entry refusal diagnostic: %v", event)
+		}
+		if _, leaked := event["error"]; leaked {
+			t.Fatalf("entry diagnostic retained raw error: %v", event)
+		}
+	})
+
+	t.Run("dungeon_refusal_whitelisted_and_redacted", func(t *testing.T) {
+		var logs bytes.Buffer
+		service := &Service{logger: slog.New(slog.NewJSONHandler(&logs, nil))}
+		service.logPacketEvent("帝国竞技场进图请求已拒绝",
+			"conn_id", "game-empire-dungeon-refuse",
+			"channel_id", byte(88),
+			"dungeon_id", uint32(10101),
+			"stage", "dungeon_select",
+			"rejection", "dungeon_mismatch",
+			"account", empireTeamSetupDiagnosticPrivate+"_ACCOUNT",
+			"error", errors.New(empireTeamSetupDiagnosticPrivate+"_ERROR"))
+		event := empireTeamSetupDiagnosticEvents(t, &logs)["帝国竞技场进图请求已拒绝"]
+		if event["stage"] != "dungeon_select" || event["rejection"] != "dungeon_mismatch" || event["dungeon_id"] != float64(10101) || event["failed"] != true {
+			t.Fatalf("unexpected dungeon refusal diagnostic: %v", event)
+		}
+		if strings.Contains(logs.String(), empireTeamSetupDiagnosticPrivate) {
+			t.Fatalf("dungeon refusal diagnostic leaked private content: %s", logs.String())
+		}
+	})
+
+	if currentEmpireEntryRejection(errors.New(empireTeamSetupDiagnosticPrivate)) != "other" {
+		t.Fatal("unknown entry error was not redacted")
+	}
+}

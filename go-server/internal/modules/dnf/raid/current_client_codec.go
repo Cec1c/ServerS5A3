@@ -220,35 +220,39 @@ func BuildCurrentInfoReplyBody(info CurrentMetadata, selector byte) ([]byte, err
 	return writer.bytes(), nil
 }
 
+// CurrentDirectoryRow contains only the fields carried by 590/753. The
+// runtime owner validates the leader against the live roster before copying it.
+type CurrentDirectoryRow struct {
+	RaidKey     uint32
+	NameBytes   []byte
+	Route       byte
+	State       byte
+	Phase       byte
+	Field34     uint32
+	Flags       [4]byte
+	Leader      CurrentMemberRecord
+	MemberCount int
+}
+
 // BuildCurrentDirectoryBody is the current NOTI590 callback 0202D870:
 // u32 count, then the 01A5CA60 object and u8 member count for each row.
 // It does not contain the outer raid-key/mode pair used by NOTI591, nor a
 // roster. Entries must come from the actual raid owner, including leader.
-func BuildCurrentDirectoryBody(entries []CurrentMetadata) ([]byte, error) {
+func BuildCurrentDirectoryBody(entries []CurrentDirectoryRow) ([]byte, error) {
 	var writer packetWriter
 	writer.writeUint32(uint32(len(entries)))
 	seen := make(map[uint32]bool, len(entries))
 	for _, entry := range entries {
-		if entry.RaidKey == 0 || seen[entry.RaidKey] || len(entry.Members) == 0 || len(entry.Members) > MaxAttackPartyMembers {
+		if entry.RaidKey == 0 || seen[entry.RaidKey] || entry.MemberCount < 1 || entry.MemberCount > MaxAttackPartyMembers {
 			return nil, fmt.Errorf("invalid current raid directory owner or member count")
 		}
 		seen[entry.RaidKey] = true
-		leaderFound := false
-		members := make(map[uint16]bool, len(entry.Members))
-		for _, member := range entry.Members {
-			if member.Core.CharKey == 0 || members[member.Core.CharKey] {
-				return nil, fmt.Errorf("invalid current raid directory member owner")
-			}
-			members[member.Core.CharKey] = true
-			leaderFound = leaderFound || member.Core.CharKey == entry.Leader.Core.CharKey
-		}
-		if !leaderFound {
-			return nil, fmt.Errorf("current raid directory leader missing from members")
-		}
-		if err := writeCurrentMetadataObject(&writer, entry); err != nil {
+		object := CurrentMetadata{RaidKey: entry.RaidKey, NameBytes: entry.NameBytes, Route: entry.Route,
+			State: entry.State, Phase: entry.Phase, Field34: entry.Field34, Flags: entry.Flags, Leader: entry.Leader}
+		if err := writeCurrentMetadataObject(&writer, object); err != nil {
 			return nil, err
 		}
-		writer.writeByte(byte(len(entry.Members)))
+		writer.writeByte(byte(entry.MemberCount))
 	}
 	return writer.bytes(), nil
 }

@@ -90,6 +90,11 @@ func (s *Service) writeCurrentGuildManagementProjection(session *gameSession, g 
 	return s.writeCurrentGuildManagementProjectionWithOnline(session, g, s.currentGuildOnlineCount(g, session), s.gameplayNow(), notifyMembership)
 }
 
+var (
+	testBeforeGuildManagementProjectionHook      func(*gameSession)
+	testBeforeGuildManagementProjectionAdmitHook func(*gameSession)
+)
+
 func (s *Service) writeCurrentGuildManagementProjectionWithOnline(session *gameSession, g *dnfguild.Guild, onlineCount int, sampledAt time.Time, notifyMembership bool) error {
 	if session.channelExitAcknowledged {
 		return nil
@@ -106,6 +111,9 @@ func (s *Service) writeCurrentGuildManagementProjectionWithOnline(session *gameS
 		if err := s.sendGameUpperRawClass(session, 70, buildCurrentGuildManagementBody(g, onlineCount, sampledAt, grade), 0); err != nil {
 			return err
 		}
+	}
+	if sessionInDungeonNonBlocking(session) {
+		return nil
 	}
 	if notifyMembership {
 		if err := s.sendGameUpperRawClass(session, 127, []byte{grade}, 0); err != nil {
@@ -136,6 +144,9 @@ func (s *Service) sendCurrentGuildManagementProjection(session *gameSession, g *
 }
 
 func (s *Service) sendCurrentGuildManagementProjectionWithOnline(session *gameSession, g *dnfguild.Guild, onlineCount int, sampledAt time.Time, notifyMembership bool) error {
+	if testBeforeGuildManagementProjectionAdmitHook != nil {
+		testBeforeGuildManagementProjectionAdmitHook(session)
+	}
 	if session == nil || !session.townMu.TryLock() {
 		return nil
 	}
@@ -143,7 +154,38 @@ func (s *Service) sendCurrentGuildManagementProjectionWithOnline(session *gameSe
 	if session.townSceneReadyCharacterID != session.selectedCharacterID || session.selectedCharacterID == 0 {
 		return nil
 	}
+	if sessionInDungeonNonBlocking(session) {
+		if !notifyMembership && g != nil {
+			return s.writeCurrentGuildManagementModelOnlyLocked(session, g, onlineCount, sampledAt)
+		}
+		return nil
+	}
 	return s.writeCurrentGuildManagementProjectionWithOnline(session, g, onlineCount, sampledAt, notifyMembership)
+}
+
+// writeCurrentGuildManagementModelOnlyLocked writes only NOTI70 while the
+// caller already holds session.townMu. Safe during active dungeon combat.
+func (s *Service) writeCurrentGuildManagementModelOnlyLocked(session *gameSession, g *dnfguild.Guild, onlineCount int, sampledAt time.Time) error {
+	if session == nil || g == nil || session.channelExitAcknowledged || session.townSceneReadyCharacterID != session.selectedCharacterID || session.selectedCharacterID == 0 {
+		return nil
+	}
+	m, ok := g.Members[strconv.Itoa(int(session.selectedCharacterID))]
+	if !ok || m.AccountID != s.accountIDForSession(session) {
+		return nil
+	}
+	return s.sendGameUpperRawClass(session, 70, buildCurrentGuildManagementBody(g, onlineCount, sampledAt, m.Grade), 0)
+}
+
+// sendCurrentGuildManagementModelOnlyWithOnline sends only NOTI70 (guild UI
+// model metadata: notice, online count, mileage, benefits list) without
+// triggering actor buff rebuilds (op487/op488), expiry timer mutations, or
+// login/membership notifications. Safe during active dungeon combat.
+func (s *Service) sendCurrentGuildManagementModelOnlyWithOnline(session *gameSession, g *dnfguild.Guild, onlineCount int, sampledAt time.Time) error {
+	if session == nil || g == nil || !session.townMu.TryLock() {
+		return nil
+	}
+	defer session.townMu.Unlock()
+	return s.writeCurrentGuildManagementModelOnlyLocked(session, g, onlineCount, sampledAt)
 }
 
 func (s *Service) refreshCurrentGuildMembership(ctx context.Context, session *gameSession, g *dnfguild.Guild) error {
@@ -318,7 +360,7 @@ func (s *Service) handleCurrentGuildMemberListObservedBoundShared(bound boundGam
 	}()
 	s.logInfo("dnfbridge guild roster request", "conn_id", session.connID,
 		"char_id", session.selectedCharacterID, "opcode", opcode)
-	if source == "client" {
+	if source == "client" && !sessionInitialTownLoading(session, bound.character) {
 		s.markCurrentGuildMemberListRequested(session)
 	}
 	if !s.boundGameSessionCharacterCurrent(bound) {
@@ -329,7 +371,20 @@ func (s *Service) handleCurrentGuildMemberListObservedBoundShared(bound boundGam
 	full := opcode == uint16(dnfenum.CmdPacketGuildMemerList) || opcode == uint16(dnfenum.CmdPacketGuildAllMemberList)
 	cursor := opcode == uint16(dnfenum.CmdPacketGuildAllMemberList) || opcode == uint16(dnfenum.CmdPacketGuildAllMemberListNext)
 	readStart := s.performanceStart()
-	g, err := s.readCurrentGuildDisplayShared(ctx, bound, false, full, shared)
+	var (
+		g              *dnfguild.Guild
+		err            error
+		clientCacheVer *dnfguild.GuildReadVersion
+	)
+	if shared == nil && source == "client" && full {
+		var ver dnfguild.GuildReadVersion
+		g, ver, err = s.readCurrentGuildDisplayClientCached(ctx, bound)
+		if err == nil && g != nil {
+			clientCacheVer = &ver
+		}
+	} else {
+		g, err = s.readCurrentGuildDisplayShared(ctx, bound, false, full, shared)
+	}
 	if !readStart.IsZero() {
 		readTime = time.Since(readStart)
 	}
@@ -345,7 +400,7 @@ func (s *Service) handleCurrentGuildMemberListObservedBoundShared(bound boundGam
 	if expectedGuildID != 0 && (g == nil || g.ID != expectedGuildID) {
 		return nil
 	}
-	return s.sendCurrentGuildRosterDisplayShared(ctx, bound, g, opcode, full, cursor, source, false, shared, &buildTime, &writeTime)
+	return s.sendCurrentGuildRosterDisplayWithCache(ctx, bound, g, opcode, full, cursor, source, false, shared, clientCacheVer, &buildTime, &writeTime)
 }
 
 // g is an immutable display snapshot. Only recipient session state is updated.
@@ -354,10 +409,19 @@ func (s *Service) sendCurrentGuildRosterDisplay(ctx context.Context, bound bound
 }
 
 func (s *Service) sendCurrentGuildRosterDisplayShared(ctx context.Context, bound boundGameSessionCharacter, g *dnfguild.Guild, opcode uint16, full, cursor bool, source string, notifyMembership bool, shared *guildPresenceReadCache, buildTime, writeTime *time.Duration) error {
+	return s.sendCurrentGuildRosterDisplayWithCache(ctx, bound, g, opcode, full, cursor, source, notifyMembership, shared, nil, buildTime, writeTime)
+}
+
+func (s *Service) sendCurrentGuildRosterDisplayWithCache(ctx context.Context, bound boundGameSessionCharacter, g *dnfguild.Guild, opcode uint16, full, cursor bool, source string, notifyMembership bool, shared *guildPresenceReadCache, clientCacheVer *dnfguild.GuildReadVersion, buildTime, writeTime *time.Duration) error {
 	session := bound.session
 	if session == nil || !s.boundGameSessionCharacterCurrent(bound) {
 		return nil
 	}
+	// Check dungeon state outside session.townMu to preserve strict lock ordering.
+	// Inside an active dungeon, never inject mode8 auxiliary CUser actors, never
+	// hit LoadCharacterWedding/peer sweeps, and never trigger actor buff rebuilds.
+	inDungeon := sessionInDungeon(session)
+	initialSceneEpoch := sessionDungeonSceneEpoch(session)
 	// channelExitAcknowledged is protected by townMu. Establish that the scene
 	// is still eligible before paying for either priming phase, with a blocking
 	// check for the client's own request and a non-blocking check for optional
@@ -373,7 +437,8 @@ func (s *Service) sendCurrentGuildRosterDisplayShared(ctx context.Context, bound
 		return nil
 	}
 	online, sampledAt := shared.sharedOnlineChannels(s, g)
-	shouldPrime := full || notifyMembership || s.hasIncompleteGuildRosterPrime(bound, g)
+	shouldWeddingPrime := !inDungeon && (full || notifyMembership || s.hasIncompleteWeddingGuildRosterPrime(bound, g))
+	shouldSameChannelPrime := !inDungeon && s.guildSameChannelRosterPrimeEnabled() && (full || notifyMembership || s.hasIncompleteSameChannelGuildRosterPrime(bound, g))
 	primeWriteCtx := ctx
 	if session != nil {
 		// Keep admitted priming socket writes on the independent transport budget
@@ -381,7 +446,7 @@ func (s *Service) sendCurrentGuildRosterDisplayShared(ctx context.Context, bound
 		primeWriteCtx = session.gameTransportContext()
 	}
 	var weddingPrimeSpent time.Duration
-	if shouldPrime {
+	if shouldWeddingPrime {
 		primeStarted := time.Now()
 		primeCtx, primeCancel, primeAllowed := newGuildRosterPrimeContext(ctx, time.Now(), guildSameChannelPrimeMaxDuration, guildSameChannelPrimeMinCtxHeadway)
 		defer primeCancel()
@@ -399,9 +464,25 @@ func (s *Service) sendCurrentGuildRosterDisplayShared(ctx context.Context, bound
 		}
 		weddingPrimeSpent = time.Since(primeStarted)
 	}
+	if testBeforeGuildManagementProjectionHook != nil {
+		testBeforeGuildManagementProjectionHook(session)
+	}
 	if full || notifyMembership {
-		if err := s.sendCurrentGuildManagementProjectionWithOnline(session, g, len(online), sampledAt, notifyMembership); err != nil {
-			return err
+		// Re-check dungeon state right before management projection: a player may
+		// have entered a dungeon during wedding priming or before townMu admission.
+		if !inDungeon {
+			inDungeon = sessionInDungeon(session)
+		}
+		if inDungeon {
+			if full && g != nil {
+				if err := s.sendCurrentGuildManagementModelOnlyWithOnline(session, g, len(online), sampledAt); err != nil {
+					return err
+				}
+			}
+		} else {
+			if err := s.sendCurrentGuildManagementProjectionWithOnline(session, g, len(online), sampledAt, notifyMembership); err != nil {
+				return err
+			}
 		}
 	}
 	members := 0
@@ -414,18 +495,24 @@ func (s *Service) sendCurrentGuildRosterDisplayShared(ctx context.Context, bound
 			"members", members, "online", len(online), "full", full, "cursor", cursor)
 	}
 	buildStart := s.performanceStart()
-	chunks := shared.sharedRosterChunks(s, g, opcode, full, cursor, online, sampledAt, byte(s.channelAdvertiseID()))
+	var chunks []currentGuildPacketChunk
+	if shared != nil {
+		chunks = shared.sharedRosterChunks(s, g, opcode, full, cursor, online, sampledAt, byte(s.channelAdvertiseID()))
+	} else if clientCacheVer != nil && full && g != nil {
+		chunks = s.clientGuildRosterCache.sharedRosterChunks(g, *clientCacheVer, opcode, full, cursor, online, sampledAt, byte(s.channelAdvertiseID()))
+	} else {
+		chunks = buildCurrentGuildMemberListChunks(g, opcode, full, cursor, online, sampledAt, byte(s.channelAdvertiseID()))
+	}
 	s.performanceEnd(perfGuildProjectionBuild, buildStart, nil)
 	if !buildStart.IsZero() && buildTime != nil {
 		*buildTime = time.Since(buildStart)
 	}
-	// Send the roster before the optional same-channel peer cache sweep. That
-	// sweep prepares party-invite/profile metadata and can require a cold read
-	// per online guildmate. Keeping it ahead of this response made roster open
-	// time track the full priming budget instead of the roster read itself. The
-	// current native row path materializes a missing auxiliary actor from the
-	// op140 name/identity/level fields before opening its menu. Wedding roster
-	// priming remains above because its invitation list consumes the link first.
+	// Send the roster before any optional same-channel peer cache sweep. On
+	// official-24.9 the native guild-row hook materializes a missing auxiliary
+	// actor from the op140 row fields before opening its menu, so bulk
+	// same-channel priming is opt-in and never runs inside a dungeon. Wedding
+	// roster priming remains above because its invitation list consumes the
+	// link before the click hook runs.
 	writeRoster := func() (bool, error) {
 		// EXIT and these roster frames share the scene fence, just like NOTI127.
 		if source == "client" {
@@ -456,7 +543,9 @@ func (s *Service) sendCurrentGuildRosterDisplayShared(ctx context.Context, bound
 	if writeErr != nil || !rosterWritten {
 		return writeErr
 	}
-	if shouldPrime {
+	// Re-check sessionInDungeon and sceneEpoch right before post-roster priming
+	// in case the player entered a dungeon while the roster read/write was in flight.
+	if shouldSameChannelPrime && !sessionInDungeon(session) && sessionDungeonSceneEpoch(session) == initialSceneEpoch {
 		// Resume after the roster write while charging only prior priming work,
 		// not the roster transport, against the one shared priming allowance.
 		if guildSameChannelPrimeMaxDuration > 0 && weddingPrimeSpent >= guildSameChannelPrimeMaxDuration {

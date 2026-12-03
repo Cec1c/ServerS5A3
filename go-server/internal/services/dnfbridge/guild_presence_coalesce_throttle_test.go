@@ -34,6 +34,7 @@ func TestGuildMemberListRequestedExpiresAfterWindowAndReopensOnClientRequest(t *
 	}
 	s.guildMemberListActiveWindow = 60 * time.Second
 	s.guildPresenceCoalesceDelay = -1 // 聚焦验证活跃窗口与自动清理，不等待防抖
+	s.options.guildPresenceRosterPush = true
 
 	peer := peers[0]
 	conn := peer.conn.(*bufferConn)

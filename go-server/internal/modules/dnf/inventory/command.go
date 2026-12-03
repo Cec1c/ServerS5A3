@@ -125,6 +125,9 @@ type Command struct {
 	// 由 alignedcmd.Request 透传（见 use_upgrad_buff.go 的"PVF 优先、元数据兜底"判据）。
 	// 为零 = 只用库存元数据判定 = 改动前的行为（所有既有调用方与测试无需改动）。
 	StackableUseProvenanceResolver alignedcmd.StackableUseProvenanceResolver
+	// TrainingRoomConsumablePreserve 仅在 op44 且桥接层确认本角色已落位在
+	// 风振修炼道场（dungeon 5000 + map 36250）时为真。
+	TrainingRoomConsumablePreserve bool
 	// ForgingConfirmation 是 op438 请求尾字节。当前 EXE 把它当发送函数参数传入，
 	// 取值域没有证据（见 Docs/D33_FORGING_20261014.md），因此只做日志、不参与校验。
 	ForgingConfirmation byte
@@ -227,6 +230,7 @@ func NewUseStackableCommand(req alignedcmd.Request, parsed UseStackableRequest) 
 	cmd.ItemTemplateID = parsed.ItemCode
 	cmd.ReservedValue = parsed.Reserved
 	cmd.StackableUseProvenanceResolver = req.StackableUseProvenanceResolver
+	cmd.TrainingRoomConsumablePreserve = req.TrainingRoomConsumablePreserve
 	cmd.ItemUsageResolver = req.ItemUsageResolver
 	cmd.ItemUsageNow = req.ItemUsageNow
 	return cmd

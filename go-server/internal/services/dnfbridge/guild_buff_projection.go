@@ -14,12 +14,17 @@ type guildBuffProjection struct {
 	buffs       [2]guild.Benefit
 }
 
+var testBeforeGuildBuffProjectionHook func(*gameSession)
+
 // V110 class0/487 reads count:u8 and (index,param0,param1,aux):4*u32.
 // Guild_Status / Guild_Status1 use expire_time [0, remaining seconds].
 // Renewal must remove/recreate: 1B52BE0 changes parameters but not the old tick.
 // The caller owns the selected scene/session; no background writer is created.
 func (s *Service) writeCurrentGuildBuffProjection(session *gameSession, g *guild.Guild, force bool) error {
-	if session == nil || session.selectedCharacterID == 0 {
+	if testBeforeGuildBuffProjectionHook != nil {
+		testBeforeGuildBuffProjectionHook(session)
+	}
+	if session == nil || session.selectedCharacterID == 0 || sessionInDungeonNonBlocking(session) {
 		return nil
 	}
 	now := s.gameplayNow()
@@ -35,12 +40,18 @@ func (s *Service) writeCurrentGuildBuffProjection(session *gameSession, g *guild
 			g = nil
 		}
 	}
+	if sessionInDungeonNonBlocking(session) {
+		return nil
+	}
 	if err := s.scheduleCurrentGuildBenefitExpiry(session, g, now); err != nil {
 		return err
 	}
 	state := &session.guildBuffs
 	state.mu.Lock()
 	defer state.mu.Unlock()
+	if sessionInDungeonNonBlocking(session) {
+		return nil
+	}
 	changed := force || state.characterID != session.selectedCharacterID
 	for i := range desired {
 		if desired[i].Value != state.buffs[i].Value || !desired[i].ExpiresAt.Equal(state.buffs[i].ExpiresAt) {

@@ -445,16 +445,16 @@ func TestP1GuildPresencePersistMinIntervalOptionParsing(t *testing.T) {
 		raw  string
 		want time.Duration
 	}{
-		{"", 0},
+		{"", defaultGuildPresencePersistMinInterval},
 		{"0", 0},
 		{"off", 0},
 		{"false", 0},
 		{"none", 0},
 		{"180", 180 * time.Second},
 		{"3600", 3600 * time.Second},
-		{"-1", 0},
-		{"3601", 0},
-		{"invalid", 0},
+		{"-1", defaultGuildPresencePersistMinInterval},
+		{"3601", defaultGuildPresencePersistMinInterval},
+		{"invalid", defaultGuildPresencePersistMinInterval},
 	} {
 		t.Run("raw="+tc.raw, func(t *testing.T) {
 			t.Setenv(guildPresencePersistMinIntervalEnv, tc.raw)
@@ -472,6 +472,7 @@ func TestP1GuildPresencePersistMinIntervalThrottlesSafelyAndRespectsBoundaries(t
 	t0 := time.Date(2026, 11, 16, 5, 59, 0, 0, loc).UTC()
 	s.gameplayTimers = &processGameplayTimeQueue{now: func() time.Time { return t0 }}
 	s.options.guildPresencePersistMinInterval = 180 * time.Second
+	s.options.guildPresenceRosterPush = true
 
 	// 确保成员 "2" 的 JoinedAt 早于 t0。
 	reg, err := dnfguild.Load(context.Background(), repos.Settings)

@@ -253,17 +253,21 @@ func (s *Service) currentTagTournamentBuffSwapBodyForGroup(ctx context.Context, 
 	if err != nil {
 		return nil, buffswap.OwnedProjection{}, err
 	}
+	if len(items) > buffswap.SlotCount {
+		return nil, buffswap.OwnedProjection{}, fmt.Errorf("帝国竞技场Buff换装行数越界")
+	}
 	if state.Skill != 0 {
 		learned := false
 		for _, skill := range row.skills {
 			learned = learned || skill.id == state.Skill
 		}
 		if !learned {
-			return nil, buffswap.OwnedProjection{}, fmt.Errorf("帝国竞技场Buff换装选定技能不在该队员当前页")
+			// 当前技能页未学习所选 Buff 换装技能（如双技能页切换或洗点后未点技能）：
+			// 与技能指令过滤保持一致，不阻断入场，也不改写原 buff_swap_native 存档，
+			// 仅按原生空组（skill=0, count=0）编码下发；source 保留原快照供并发复核。
+			state.Skill = 0
+			items = nil
 		}
-	}
-	if len(items) > buffswap.SlotCount {
-		return nil, buffswap.OwnedProjection{}, fmt.Errorf("帝国竞技场Buff换装行数越界")
 	}
 	var w packetWriter
 	w.writeUint16(state.Skill)

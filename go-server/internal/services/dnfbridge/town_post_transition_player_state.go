@@ -310,7 +310,7 @@ func (s *Service) sendCurrentTownPostTransitionPlayerStateLocked(session *gameSe
 		if err := s.restoreCurrentGuildBuffProjection(session); err != nil {
 			return err
 		}
-		if err := s.sendCurrentExperiencePotionEffects(session); err != nil {
+		if err := s.sendCurrentPotionEffects(session, 0); err != nil {
 			return err
 		}
 		session.townPostTransition.stage = currentTownPostTransitionGuildBuffsSent

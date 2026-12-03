@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -87,8 +88,10 @@ type currentCeraShopPurchaseRequestItem struct {
 }
 
 type currentCeraShopCommitResult struct {
-	CharacterRenamePending   bool
-	Products                 []currentCeraShopProduct
+	CharacterRenamePending bool
+	Products               []currentCeraShopProduct
+	// Rows that crossed a snowman threshold include both static and earned gifts.
+	BonusOverrides           map[int][]currentCeraShopBonusItem
 	Updates                  []currentCeraShopItemUpdate
 	MainInventoryExpansion   uint16
 	PersonalCargoSlotCount   uint16
@@ -149,14 +152,10 @@ type currentCeraShopResolvedPurchase struct {
 }
 
 type currentCeraShopChangedSlot struct {
-	ListType byte
-	Slot     int16
-	Product  currentCeraShopProduct
-	// Bonus marks a slot filled by a one-plus-one IPG gift
-	// (etc/chn_cerashop_multibonus.etc) rather than by the purchased product
-	// itself; Product keeps the parent commodity for provenance while
-	// Product.ItemID is the granted bonus item.
-	Bonus bool
+	ListType    byte
+	Slot        int16
+	Product     currentCeraShopProduct
+	BonusSource string
 }
 
 // currentCeraShopCartSummary renders the client's op64 cart as `commodity:属性`
@@ -302,10 +301,14 @@ func (s *Service) handleCurrentCeraShopPurchase(session *gameSession, body []byt
 			// 顺延档位按新商品计价；ACK仍对应客户端这次请求的商品，结束原购买状态。
 			commodityID = request.Items[index].CommodityID
 		}
+		bonuses := catalog.bonusByCommodity[product.CommodityID]
+		if earned, ok := result.BonusOverrides[index]; ok {
+			bonuses = earned
+		}
 		if err := s.sendGameUpperRawClass(
 			session,
 			uint16(dnfenum.CmdPacketBuyCerashopItem),
-			buildCurrentCeraShopPurchaseSuccessBodyWithCount(commodityID, product.Count, catalog.bonusByCommodity[product.CommodityID]...),
+			buildCurrentCeraShopPurchaseSuccessBodyWithCount(commodityID, product.Count, bonuses...),
 			dnfproto.DefaultChannelClassification,
 		); err != nil {
 			return err
@@ -752,7 +755,8 @@ func (s *Service) commitCurrentCeraShopPurchase(
 			inventoryChanged := false
 			var nameTagActivation *currentNameTagCardActivation
 			premiumNow := checkoutNow
-			for _, purchase := range purchases {
+			var bonusOverrides map[int][]currentCeraShopBonusItem
+			for row, purchase := range purchases {
 				product := purchase.Product
 				if purchase.DiscountCouponItemID != 0 {
 					entry, err := consumeCurrentCeraDiscountCoupon(inventory, purchase.DiscountCouponItemID, purchase.DiscountCouponSlot, checkoutNow)
@@ -925,10 +929,20 @@ func (s *Service) commitCurrentCeraShopPurchase(
 					change := currentCeraShopChangedSlot{ListType: dnfrepo.MainInventoryListType, Slot: int16(slot), Product: product}
 					changedSlots[currentCeraShopInventorySlotKey(change.ListType, change.Slot)] = change
 				}
-				// One-plus-one IPG gifts: absolute per-purchase counts from the
-				// runtime multibonus document, granted into the same container and
-				// transaction as the purchased product.
-				for _, bonus := range catalog.bonusByCommodity[product.CommodityID] {
+				bonuses := catalog.bonusByCommodity[product.CommodityID]
+				goldCount, err := accrueSnowmanBonus(account, product)
+				if err != nil {
+					return dnfcerashop.CheckoutChanges{}, err
+				}
+				staticCount := len(bonuses)
+				if goldCount > 0 {
+					bonuses = append(slices.Clip(bonuses), currentCeraShopBonusItem{goldSnowmanPackage, goldCount})
+					if bonusOverrides == nil {
+						bonusOverrides = make(map[int][]currentCeraShopBonusItem)
+					}
+					bonusOverrides[row] = bonuses
+				}
+				for index, bonus := range bonuses {
 					bonusDefinition, err := catalog.items.ResolveItem(bonus.ItemID)
 					if err != nil {
 						return dnfcerashop.CheckoutChanges{}, fmt.Errorf("%w: commodity=%d bonus item=%d: %v", errCurrentCeraShopProductUnavailable, product.CommodityID, bonus.ItemID, err)
@@ -943,8 +957,12 @@ func (s *Service) commitCurrentCeraShopPurchase(
 					}
 					inventoryChanged = true
 					bonusProduct := currentCeraShopProduct{CommodityID: product.CommodityID, ItemID: bonus.ItemID, Section: product.Section}
+					source := "one_plus_one_ipg"
+					if index >= staticCount {
+						source = "snowman_multibuy"
+					}
 					for _, slot := range bonusSlots {
-						change := currentCeraShopChangedSlot{ListType: dnfrepo.MainInventoryListType, Slot: int16(slot), Product: bonusProduct, Bonus: true}
+						change := currentCeraShopChangedSlot{ListType: dnfrepo.MainInventoryListType, Slot: int16(slot), Product: bonusProduct, BonusSource: source}
 						changedSlots[currentCeraShopInventorySlotKey(change.ListType, change.Slot)] = change
 					}
 				}
@@ -964,8 +982,8 @@ func (s *Service) commitCurrentCeraShopPurchase(
 				stack.Extra["last_grant_source"] = "cera_shop"
 				stack.Extra["last_cera_shop_commodity"] = strconv.FormatUint(uint64(change.Product.CommodityID), 10)
 				stack.Extra["last_cera_shop_section"] = change.Product.Section
-				if change.Bonus {
-					stack.Extra["last_cera_shop_bonus"] = "one_plus_one_ipg"
+				if change.BonusSource != "" {
+					stack.Extra["last_cera_shop_bonus"] = change.BonusSource
 				}
 				if change.Product.DurationDays > 0 {
 					stack.Extra["cera_shop_duration_days"] = strconv.FormatUint(uint64(change.Product.DurationDays), 10)
@@ -992,6 +1010,7 @@ func (s *Service) commitCurrentCeraShopPurchase(
 			result = currentCeraShopCommitResult{
 				CharacterRenamePending:     len(purchases) == 1 && purchases[0].CharacterRenameRules != nil,
 				Products:                   products,
+				BonusOverrides:             bonusOverrides,
 				Updates:                    updates,
 				MainInventoryExpansion:     containerUpgrades.MainInventoryExpansion,
 				PersonalCargoSlotCount:     containerUpgrades.PersonalCargoSlotCount,
