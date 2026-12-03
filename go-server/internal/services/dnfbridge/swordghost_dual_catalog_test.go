@@ -1,8 +1,11 @@
 package dnfbridge
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"testing"
 
@@ -96,6 +99,30 @@ func TestSwordGhostDualCatalogFreeGrantHook(t *testing.T) {
 						t.Fatalf("changed other job=%d branch=%d", job, branch)
 					}
 				}
+			}
+		})
+	}
+}
+
+func TestSwordGhostStartupCapabilityLogWithoutPacketLog(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		t.Run(fmt.Sprint(enabled), func(t *testing.T) {
+			s := swordGhostBridgeCatalogs(t, enabled)
+			var output bytes.Buffer
+			s.logger = slog.New(slog.NewJSONHandler(&output, nil))
+			s.packetLogDisabled.Store(true)
+			if err := s.preloadProfessionProfiles(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			var event struct {
+				Level   string `json:"level"`
+				Enabled *bool  `json:"sword_ghost_enabled"`
+			}
+			if err := json.Unmarshal(output.Bytes(), &event); err != nil {
+				t.Fatal(err)
+			}
+			if event.Level != "INFO" || event.Enabled == nil || *event.Enabled != enabled {
+				t.Fatalf("missing startup capability: %s", output.String())
 			}
 		})
 	}
