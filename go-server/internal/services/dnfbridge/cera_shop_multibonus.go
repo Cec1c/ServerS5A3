@@ -2,9 +2,41 @@ package dnfbridge
 
 import (
 	"fmt"
+	"math"
+	"strconv"
 
 	dnfpvf "longheng.io/server/internal/modules/dnf/pvf"
+	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 )
+
+const (
+	whiteSnowmanPackage = 490703093
+	redSnowmanPackage   = 490703094
+	goldSnowmanPackage  = 490703095
+	snowmanCountKey     = "cera_shop_snowman_units_v1"
+)
+
+// Count delivered units on the transaction-owned account. Only newly crossed
+// multiples of three earn a box, including multiple thresholds in one row.
+func accrueSnowmanBonus(account *dnfrepo.AccountRecord, product currentCeraShopProduct) (uint32, error) {
+	if product.CeraPrice == 0 || (product.ItemID != whiteSnowmanPackage && product.ItemID != redSnowmanPackage) {
+		return 0, nil
+	}
+	var previous uint64
+	if raw, exists := account.Metadata[snowmanCountKey]; exists {
+		n, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil || n > math.MaxUint64-uint64(product.Count) {
+			return 0, fmt.Errorf("invalid snowman purchase count %q", raw)
+		}
+		previous = n
+	}
+	next := previous + uint64(product.Count)
+	if account.Metadata == nil {
+		account.Metadata = make(map[string]string)
+	}
+	account.Metadata[snowmanCountKey] = strconv.FormatUint(next, 10)
+	return uint32(next/3 - previous/3), nil
+}
 
 // currentCeraShopBonusItem is one row inside a runtime
 // etc/chn_cerashop_multibonus.etc [bonus item] block: buying the block's
