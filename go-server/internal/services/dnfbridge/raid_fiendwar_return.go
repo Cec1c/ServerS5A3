@@ -107,15 +107,41 @@ func (s *Service) prepareCurrentFiendWarReturn(p *gameSession, r *runtimeDungeon
 	return currentDungeonTownTransition{TownID: byte(town), AreaID: byte(area), ActorObjectKey: row.ObjectOrResourceKey, PositionX: int16(x), PositionY: int16(y), PositionSource: "超时空PVF区域落点", Body: body}, nil
 }
 
+// Mirror CNTownModule::onEnterModule (0x0370441a -> 0x00b88f90), which wipes
+// [g_FiendWarMgr+0x34] boss symbols on every dungeon->town transition.
+func clearClientWipedFiendWarBossSymbols(p *gameSession) {
+	if p == nil {
+		return
+	}
+	p.raidProjection.mu.Lock()
+	defer p.raidProjection.mu.Unlock()
+	if p.fiendWarProjection.Battle == nil || p.fiendWarProjection.Battle.Symbols == nil {
+		return
+	}
+	for _, key := range []uint32{92, 93, 94, 95, 96, 102, 103, 110, 111} {
+		delete(p.fiendWarProjection.Battle.Symbols, key)
+	}
+	if cfg := p.fiendWarProjection.Battle.Config; cfg != nil {
+		for _, name := range []string{
+			"top boss state", "bot boss state", "boss pattern state",
+			"top boss hp", "bot boss hp", "top boss view hp", "bot boss view hp",
+		} {
+			if key, ok := cfg.Symbols[name]; ok {
+				delete(p.fiendWarProjection.Battle.Symbols, key)
+			}
+		}
+	}
+}
+
 // Called only after the typed op24 was confirmed by a town-side client report.
 func (s *Service) commitCurrentFiendWarReturnLocked(p *gameSession, r *runtimeDungeonState) error {
 	if r == nil || r.raidEntry == nil || r.raidEntry.ChannelType != 42 {
 		return nil
 	}
 	s.raidMu.Lock()
-	defer s.raidMu.Unlock()
 	bstate := s.raids[r.raidEntry.RaidKey]
 	if bstate == nil || bstate.Battle == nil || bstate.Battle.FiendWar == nil || bstate.Battle.InstanceID != r.raidEntry.InstanceID || bstate.Battle.MemberAccounts[p.selectedCharacterID] != s.accountIDForSession(p) {
+		s.raidMu.Unlock()
 		return fmt.Errorf("超时空回城提交归属失效")
 	}
 	b := bstate.Battle
@@ -126,6 +152,8 @@ func (s *Service) commitCurrentFiendWarReturnLocked(p *gameSession, r *runtimeDu
 	}
 	b.FiendWar = next
 	b.ProgressVersion++
+	s.raidMu.Unlock()
+	clearClientWipedFiendWarBossSymbols(p)
 	return nil
 }
 func (s *Service) queueCurrentFiendWarMaintenance() {

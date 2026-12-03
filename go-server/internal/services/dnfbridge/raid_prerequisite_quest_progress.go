@@ -52,8 +52,6 @@ func (s *Service) applyCurrentAntonPrerequisiteQuestResult(session *gameSession,
 	if b.Phase > 1 || b.PhaseCompletedAt.IsZero() || b.PhaseCompletedAt.After(b.Deadline) || !s.currentRaidAuthenticated(session) || b.MemberAccounts[session.selectedCharacterID] != s.accountIDForSession(session) {
 		return fmt.Errorf("Anton prerequisite phase result owner or clock unavailable")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
-	defer cancel()
 	s.initialEquipmentMu.Lock()
 	source, err := s.initialEquipmentArchiveLocked()
 	s.initialEquipmentMu.Unlock()
@@ -64,7 +62,9 @@ func (s *Service) applyCurrentAntonPrerequisiteQuestResult(session *gameSession,
 	if err != nil {
 		return err
 	}
-	catalog, err := s.loadQuestCatalog(ctx)
+	// Populate the read-only PVF quest catalog outside the 5s DB write timeout
+	// so cold PVF parsing never aborts a committed raid terminal result.
+	catalog, err := s.loadQuestCatalog(context.Background())
 	if err != nil {
 		return err
 	}
@@ -75,6 +75,8 @@ func (s *Service) applyCurrentAntonPrerequisiteQuestResult(session *gameSession,
 	if definition, exists := catalog.Find(rule.AntonQuestID); exists && strings.ToLower(strings.Trim(definition.Type, " []\t\r\n")) != "raid phase clear" {
 		return nil
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
+	defer cancel()
 	repos, found := s.repositoryGroupFor(ctx)
 	if !found {
 		return dnfquest.ErrOwnerUnavailable
@@ -100,6 +102,68 @@ func (s *Service) applyCurrentAntonPrerequisiteQuestResult(session *gameSession,
 		return err
 	}
 	if err := s.sendCurrentActiveQuestSnapshotForSession(session, "owned_normal_anton_phase_clear_after_daily_commit"); err != nil {
+		session.raidProjection.failed = true
+		if session.conn != nil {
+			_ = session.conn.Close()
+		}
+		return err
+	}
+	return nil
+}
+
+// Called in the authenticated recipient loop after the exact final weekly
+// receipt gate, while only the recipient projection mutex is held. Advances
+// active Fiend War [raid phase clear] mission quests (e.g. 8643) at most once
+// per service day (UTC+8 06:00) on the dedicated Fiend War channel.
+func (s *Service) applyCurrentFiendWarPhaseClearQuestResult(session *gameSession, state runtimeRaidState) error {
+	b := state.Battle
+	if b == nil || b.FiendWar == nil || b.Single || b.TimedOut || !b.PhaseCompleted || !isCurrentFiendWarChannel(session) {
+		return nil
+	}
+	if b.Phase != 0 || b.PhaseCompletedAt.IsZero() || b.PhaseCompletedAt.After(b.Deadline) || !s.currentRaidAuthenticated(session) || b.MemberAccounts[session.selectedCharacterID] != s.accountIDForSession(session) {
+		return fmt.Errorf("Fiend War phase clear quest result owner or clock unavailable")
+	}
+	// Populate the read-only PVF quest catalog outside the 5s DB write timeout
+	// so cold PVF parsing never aborts a committed Fiend War terminal result.
+	catalog, err := s.loadQuestCatalog(context.Background())
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
+	defer cancel()
+	repos, found := s.repositoryGroupFor(ctx)
+	if !found {
+		return dnfquest.ErrOwnerUnavailable
+	}
+	owner, err := dnfquest.NewOwner(repos)
+	if err != nil {
+		return err
+	}
+	results, err := owner.ApplyFiendWarPhaseClear(ctx, catalog, dnfquest.FiendWarPhaseClear{
+		CharacterID: strconv.FormatUint(uint64(session.selectedCharacterID), 10),
+		AccountID:   b.MemberAccounts[session.selectedCharacterID],
+		InstanceID:  b.InstanceID,
+		CompletedAt: b.PhaseCompletedAt,
+		ResetHour:   6,
+	})
+	if err != nil || len(results) == 0 {
+		return err
+	}
+	for _, result := range results {
+		if !result.Changed {
+			continue
+		}
+		session.clearCurrentSetQuestTriggerReplayForQuest(session.selectedCharacterID, uint16(result.QuestID))
+		request := dnfquest.SetTriggerRequest{QuestID: uint16(result.QuestID), TriggerType: 16}
+		if err := s.sendCurrentSetQuestTriggerSuccess(session, request, dnfquest.PlanResult{QuestID: result.QuestID, Known: true, StateChanged: true, Status: "active", ProgressValue: result.ProgressValue}, "owned_fiendwar_phase_clear_after_weekly_commit"); err != nil {
+			session.raidProjection.failed = true
+			if session.conn != nil {
+				_ = session.conn.Close()
+			}
+			return err
+		}
+	}
+	if err := s.sendCurrentActiveQuestSnapshotForSession(session, "owned_fiendwar_phase_clear_after_weekly_commit"); err != nil {
 		session.raidProjection.failed = true
 		if session.conn != nil {
 			_ = session.conn.Close()
