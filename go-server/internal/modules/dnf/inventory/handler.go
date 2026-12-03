@@ -1921,6 +1921,9 @@ func ownerAppliedUseStackableResult(opcode uint16, cmd Command, result UseStacka
 	if result.UnlimitedUse {
 		reason += " unlimited_use=true"
 	}
+	if result.TrainingRoomPreserved {
+		reason += " training_room_preserved=true"
+	}
 	// 成功率 buff 药水：把这次记账写进同一条日志行的 reason=（复测时
 	// `grep rate_buff=` 就能看出"这次到底记上了没有、加成多少、到什么时候"）。
 	// 用 += 追加，因此不会覆盖上面任何一档的既有文案。

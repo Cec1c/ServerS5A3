@@ -3,7 +3,6 @@ package dnfbridge
 import (
 	"context"
 	"strconv"
-	"strings"
 
 	"longheng.io/server/internal/modules/dnf/onlineevent"
 )
@@ -12,7 +11,7 @@ import (
 const currentAttendanceMarbleEventID uint16 = 145
 
 func currentAttendanceMarbleTrainingRoom(runtime *runtimeDungeonState) bool {
-	return runtime != nil && runtime.Dungeon.ID == 5000 && strings.EqualFold(strings.ReplaceAll(runtime.Dungeon.Path, "\\", "/"), "dungeon/PoongjinTrainingRoom/PoongjinTrainingRoom.dgn")
+	return runtime != nil && currentPoongjinTrainingDungeon(runtime.Dungeon)
 }
 
 func (s *Service) currentAttendanceMarbleAvailable() bool {

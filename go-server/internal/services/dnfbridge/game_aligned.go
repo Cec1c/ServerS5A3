@@ -632,6 +632,8 @@ func (s *Service) handleAlignedGameCommand(session *gameSession, cmd byte, typ u
 		}
 	}
 	raidEntryCostInventoryBefore := s.captureRuntimeRaidEntryCostInventoryBeforeCommand(session, typ)
+	trainingRoomConsumablePreserve := typ == uint16(dnfenum.CmdPacketUseStackable) &&
+		s.currentSessionInCommittedTrainingRoom(session, accountID)
 	session.party.mu.Lock()
 	result, ok, err := gameAlignedRegistry.Route(context.Background(), alignedcmd.Request{
 		Command:                      cmd,
@@ -669,7 +671,8 @@ func (s *Service) handleAlignedGameCommand(session *gameSession, cmd byte, typ u
 		PremiumContractResolver:      premiumContractResolver,
 		// op44/op251 的可用性判据改读运行时 PVF（为零 = 回到库存元数据判据，
 		// 解析器装载失败时这里就是 nil 并已记事件）。见 stackable_use_provenance_pvf.go。
-		StackableUseProvenanceResolver: s.alignedStackableUseProvenanceResolverForCommand(dnfenum.CmdPacket(typ)),
+		StackableUseProvenanceResolver: s.alignedStackableUseProvenanceResolverForUse(dnfenum.CmdPacket(typ), trainingRoomConsumablePreserve),
+		TrainingRoomConsumablePreserve: trainingRoomConsumablePreserve,
 		ItemUsageResolver:              s.alignedItemUsageResolverForCommand(dnfenum.CmdPacket(typ)),
 		ItemUsageNow:                   s.gameplayNow(),
 		DamageFontResolver:             damageFontResolver,
