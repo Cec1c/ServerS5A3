@@ -254,3 +254,66 @@ func TestAwakeningAvatarOptionIgnoresEntryAndUnprovenFrames(t *testing.T) {
 		})
 	}
 }
+
+func TestAwakeningAvatarEquipmentRebuildPreservesOption(t *testing.T) {
+	s, session, conn, _ := testGameOptionFixture(t)
+	s.options.currentClientVersion = "official-24.9"
+	blob := make([]byte, 186)
+	for _, value := range []byte{0, 1, 0} {
+		blob[148] = value
+		if err := s.handleSaveGameOption1(session, testLengthPrefixedBlob(blob)); err != nil {
+			t.Fatal(err)
+		}
+		conn.write.Reset()
+		if err := s.sendSelectedActorMode0AppearanceRefresh(session, "wear_in_town", "test"); err != nil {
+			t.Fatal(err)
+		}
+		packet, _ := splitGameServerUpperPacket(t, conn.write.Bytes())
+		flags, ok := currentSceneObjectTailVisualStateForLog(packet.Body)
+		want := currentSceneNormalTownVisualState | ((1 - value) << 4)
+		if packet.Header.MsgID != 2 || !ok || flags != want {
+			t.Fatalf("saved word74=%d, equipment mode0 visual flags=%#x, want %#x", value, flags, want)
+		}
+	}
+}
+
+func TestAwakeningAvatarTownReselectionUsesAccountChoiceInFirstActor(t *testing.T) {
+	s, session, repos := r62TownHotkeyFixture(t)
+	// The town fixture replaces the character store. Bind the option
+	// transaction to that same store, as in the tutorial-entry fixture.
+	repos.CeraShopAssets = awakeningEntryTestCeraShop{characters: repos.Character, settings: repos.Settings}
+	s.repositoryProvider = func() (dnfrepo.Group, bool) { return repos, true }
+	ctx := context.Background()
+	ch, found, err := repos.Character.Load(ctx, "29")
+	if err != nil || !found {
+		t.Fatalf("load character: found=%v err=%v", found, err)
+	}
+	if err := s.saveAccountGameOptionValues(session, ch.AccountID, map[string]string{
+		"main_game_option_hex": hex.EncodeToString(make([]byte, 186)),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []uint16{29, 30} {
+		if id == 30 {
+			scope44Upper(t, s, session, 7, nil)
+			scope44Upper(t, s, session, 8, nil)
+		}
+		session.conn.(*bufferConn).write.Reset()
+		scope44Select(t, s, session, id)
+		r62DriveTownActorRoute(t, s, session, id)
+		actors := 0
+		for _, packet := range scope44Frames(t, session, "awakening-town-reload") {
+			if packet.Header.Classification != 0 || packet.Header.MsgID != 2 || len(packet.Body) == 0 || packet.Body[0] != 0 {
+				continue
+			}
+			actors++
+			flags, ok := currentSceneObjectTailVisualStateForLog(packet.Body)
+			if !ok || flags != currentSceneNormalTownVisualState|0x10 {
+				t.Fatalf("character %d actor %d visual flags=%#x", id, actors, flags)
+			}
+		}
+		if actors == 0 {
+			t.Fatalf("no town actor for character %d", id)
+		}
+	}
+}

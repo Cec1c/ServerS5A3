@@ -136,14 +136,20 @@ func writeCurrentSceneObjectEntryTailWithCreatureAndAdventureName(writer *packet
 	writer.writeByte(0)                                         // sub_2004E00
 	writer.writeUint16(0)                                       // sub_2004E00
 	writeCurrentHonorExpertState(writer, character)             // sub_2003150 HonorExpert {u32 level, u64 progress EXP}
-	writer.writeByte(currentSceneNormalTownVisualState)         // sub_20042F0 normal-town actor visual state
-	writer.writeUint32(0)                                       // sub_20042F0 后的对象 flag dword
-	writer.writeByte(0)                                         // internal field +197
-	writer.writeUint16(0)                                       // sub_2691CF0/sub_2691B70
-	writer.writeByte(currentSceneActorLocalRosterServer)        // V195 22C628B -> 2961D30, actor+0x3ac
-	writer.writeUint16(0)                                       // sub_20029A0
-	writer.writeByte(0)                                         // sub_20029A0
-	writer.writeUint16(statU16(character, "emotion_index", 0))  // V179 022BE190: actor mood
+	// Native mode0 restores account option 74 from the inverse of bit 4
+	// in this byte (22C61D6). Preserve the other normal-town visual flags.
+	visualState := currentSceneNormalTownVisualState
+	if hasCharacter {
+		visualState |= byte(character.Stats["user_state_bits"] & currentAwakeningAvatarUserStateMask)
+	}
+	writer.writeByte(visualState)
+	writer.writeUint32(0)                                      // sub_20042F0 后的对象 flag dword
+	writer.writeByte(0)                                        // internal field +197
+	writer.writeUint16(0)                                      // sub_2691CF0/sub_2691B70
+	writer.writeByte(currentSceneActorLocalRosterServer)       // V195 22C628B -> 2961D30, actor+0x3ac
+	writer.writeUint16(0)                                      // sub_20029A0
+	writer.writeByte(0)                                        // sub_20029A0
+	writer.writeUint16(statU16(character, "emotion_index", 0)) // V179 022BE190: actor mood
 	// 当前固定EXE 22c6458 -> 22bff00：该字节决定actor+0x5d78的第二页资格。
 	writer.writeByte(currentActorSkillTreeWireIndex(character)) // ff=未购买，0/1=已购买并选中该页
 	// 现用22c645d直接读取此u8并交2961f90写入actor+3c4；
