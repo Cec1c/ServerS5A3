@@ -3,6 +3,7 @@ package dnfbridge
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -24,6 +25,19 @@ type currentMileageCatalog struct {
 
 // ReturnMileageShop reads the first uint32 of the native 9-byte snapshot as its balance.
 const currentMileageStateMsgID uint16 = 427
+
+func currentMileagePurchaseErrorCode(err error) byte {
+	switch {
+	case errors.Is(err, mileage.ErrPurchaseLimit):
+		return currentCeraShopPurchaseErrorPurchaseLimit
+	case errors.Is(err, errDungeonPickupInventoryFull):
+		return currentCeraShopPurchaseErrorInventoryFull
+	case errors.Is(err, mileage.ErrInsufficient):
+		return currentCeraShopPurchaseErrorUnavailable
+	default:
+		return currentCeraShopPurchaseErrorInvalid
+	}
+}
 
 func parseCurrentMileageCatalog(source pvf.Source) (*currentMileageCatalog, error) {
 	d, err := parseDungeonCardPVFDocument(source, "etc/mileageshop_chn.etc")
@@ -146,8 +160,9 @@ func (s *Service) sendCurrentMileageState(session *gameSession) error {
 
 func (s *Service) handleCurrentMileagePurchase(session *gameSession, body []byte, sequences []*uint64) error {
 	fail := func(err error) error {
-		s.logGameEvent(session, "game-mileage-purchase-rejected", "error", err)
-		return s.sendCurrentCeraShopPurchaseFailure(session)
+		errorCode := currentMileagePurchaseErrorCode(err)
+		s.logGameEvent(session, "game-mileage-purchase-rejected", "error", err, "errorCode", errorCode)
+		return s.sendCurrentCeraShopPurchaseFailureCode(session, errorCode)
 	}
 	if !s.options.mileageShopEnabled || session == nil || session.loginRevoked.Load() || !session.loginPacketSeen || len(sequences) == 0 || sequences[0] == nil {
 		return fail(mileage.ErrInvalid)
