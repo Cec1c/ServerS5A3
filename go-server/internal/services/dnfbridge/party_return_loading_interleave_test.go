@@ -113,6 +113,14 @@ func TestPersonalReturnBeforeQueuedLoadingPreparationReleasesSurvivors(t *testin
 			if cycle == nil || !cycle.Released || dispatch == nil {
 				t.Fatal("four actual op37 requests did not reach the shared release")
 			}
+			// Queued callbacks retain their original owner even after retirement
+			// clears the cycle's references. Capture it before dispatch can retire.
+			originalOwners := make(map[uint16]partyDungeonLoadingOwner, len(peers))
+			s.partyDungeonLoadingMu.Lock()
+			for id, owner := range cycle.owners {
+				originalOwners[id] = owner
+			}
+			s.partyDungeonLoadingMu.Unlock()
 			go func() {
 				_ = s.callGameSession(ctx, leaving, "return-loading-gate", func() error {
 					close(started)
@@ -307,7 +315,7 @@ func TestPersonalReturnBeforeQueuedLoadingPreparationReleasesSurvivors(t *testin
 			for _, p := range peers {
 				conn := p.conn.(*partyDungeonSyncConn)
 				before := len(conn.frames())
-				old := cycle.owners[p.selectedCharacterID]
+				old := originalOwners[p.selectedCharacterID]
 				s.releasePartyDungeonLoadingMemberPhase(partyID, cycle, p.selectedCharacterID, old, true, "late-old-room-callback", 1)
 				if len(conn.frames()) != before {
 					t.Fatal("old room callback wrote after next room activation")
