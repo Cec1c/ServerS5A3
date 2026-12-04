@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"longheng.io/server/internal/modules/dnf/dnfenum"
+	"longheng.io/server/internal/modules/dnf/guild"
 	"os"
 	"strconv"
 	"strings"
@@ -414,6 +415,11 @@ func (s *Service) submitCurrentGuildPresenceRefresh(p *currentGuildPresenceRefre
 	}
 	// At most three delayed retries per burst; a later observation can retry an
 	// exhausted dirty token. The timer does no IO and never waits for capacity.
+	s.retryCurrentGuildPresenceRefreshLocked(session, p)
+}
+
+// Caller holds session.guild.mu. Retain the dirty token after bounded retries.
+func (s *Service) retryCurrentGuildPresenceRefreshLocked(session *gameSession, p *currentGuildPresenceRefresh) {
 	if p.retries >= 3 {
 		return
 	}
@@ -431,6 +437,32 @@ func (s *Service) submitCurrentGuildPresenceRefresh(p *currentGuildPresenceRefre
 	})
 }
 
+const maxGuildPresenceRefreshReads = 8
+
+func (s *Service) tryGuildPresenceRefreshRead(ctx context.Context) (func(), bool) {
+	if ctx.Err() != nil {
+		return nil, false
+	}
+	s.mu.Lock()
+	if s.guildPresenceRefreshSem == nil {
+		s.guildPresenceRefreshSem = make(chan struct{}, maxGuildPresenceRefreshReads)
+	}
+	sem := s.guildPresenceRefreshSem
+	s.mu.Unlock()
+	select {
+	case sem <- struct{}{}:
+		if ctx.Err() != nil {
+			<-sem
+			return nil, false
+		}
+		return func() { <-sem }, true
+	case <-ctx.Done():
+		return nil, false
+	default:
+		return nil, false
+	}
+}
+
 func (s *Service) runCurrentGuildPresenceRefresh(p *currentGuildPresenceRefresh) error {
 	session := p.peer.session
 	session.guild.mu.Lock()
@@ -444,6 +476,7 @@ func (s *Service) runCurrentGuildPresenceRefresh(p *currentGuildPresenceRefresh)
 	session.guild.mu.Unlock()
 	s.guildRosterCounter(guildRefreshExecuted, 1)
 	executedRealRefresh := false
+	capacityDeferred := false
 	defer func() {
 		session.guild.mu.Lock()
 		if session.guild.presenceRefresh != p {
@@ -453,6 +486,11 @@ func (s *Service) runCurrentGuildPresenceRefresh(p *currentGuildPresenceRefresh)
 		p.running = false
 		if executedRealRefresh {
 			session.guild.lastPresenceRefreshAt = time.Now()
+		}
+		if capacityDeferred {
+			s.retryCurrentGuildPresenceRefreshLocked(session, p)
+			session.guild.mu.Unlock()
+			return
 		}
 		followup := p.revision != revision
 		submitNow := false
@@ -482,15 +520,31 @@ func (s *Service) runCurrentGuildPresenceRefresh(p *currentGuildPresenceRefresh)
 		s.guildRosterCounter(guildRefreshDeferred, 1)
 		return nil
 	}
-	executedRealRefresh = true
 	ctx, cancel := s.currentGuildContext()
 	defer cancel()
+	if session.ctx != nil {
+		stop := context.AfterFunc(session.ctx, cancel)
+		defer stop()
+		if session.ctx.Err() != nil {
+			return nil
+		}
+	}
 	if !s.boundGameSessionCharacterCurrent(p.peer) {
 		return nil
 	}
 	requested := s.isCurrentGuildMemberListActive(session)
 	rosterPush := requested && s.guildPresenceRosterPushEnabled()
-	g, err := s.readCurrentGuildDisplayShared(ctx, p.peer, false, rosterPush, shared)
+	releaseRead, admitted := s.tryGuildPresenceRefreshRead(ctx)
+	if !admitted {
+		capacityDeferred = ctx.Err() == nil
+		s.guildRosterCounter(guildRefreshDeferred, 1)
+		return nil
+	}
+	executedRealRefresh = true
+	g, err := func() (*guild.Guild, error) {
+		defer releaseRead()
+		return s.readCurrentGuildDisplayShared(ctx, p.peer, false, rosterPush, shared)
+	}()
 	if err != nil {
 		s.guildRosterCounter(guildRefreshFailed, 1)
 		return nil
