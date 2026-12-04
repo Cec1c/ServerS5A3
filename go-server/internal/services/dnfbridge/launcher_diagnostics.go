@@ -10,7 +10,9 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -58,6 +60,7 @@ type launcherDiagnosticEntry struct {
 	current                  string
 	snapshot                 launcherContextSnapshot
 	events                   []launcherContextEvent
+	eventBaseline            launcherContextSnapshot // snapshot immediately before the retained ring
 	lastPoll                 time.Time
 	idleUntil                time.Time
 }
@@ -72,7 +75,147 @@ type launcherDiagnosticBinding struct {
 	generation uint64
 }
 
-var launcherContextKeys = []string{"character_id", "character_name", "character_generation", "connection_id", "channel_id", "party_id", "party_generation", "dungeon_id", "map_id", "room", "instance_id", "settlement_phase", "boss_dead", "town_return_pending", "town_return_req_msg_id", "town_scene_tail_deferred", "business_state", "reason_code"}
+var launcherLegacyV1ContextKeys = []string{"character_id", "character_name", "character_generation", "connection_id", "channel_id", "party_id", "party_generation", "dungeon_id", "map_id", "room", "instance_id", "settlement_phase", "boss_dead", "business_state", "reason_code"}
+var launcherPartyUDPKeys = []string{"party_udp_mode", "party_udp_relay_ready", "party_udp_advertised_port", "party_udp_learned", "party_udp_forwarded_pkts", "party_udp_received_pkts", "party_udp_rejected_source", "party_udp_unlearned_peer"}
+var launcherContextKeys = append(append(append([]string(nil), launcherLegacyV1ContextKeys...), "town_return_pending", "town_return_req_msg_id", "town_scene_tail_deferred"), launcherPartyUDPKeys...)
+var launcherCapabilityToken = regexp.MustCompile(`^[a-z0-9_-]{1,32}$`)
+
+func launcherContextV2(header http.Header) (bool, bool) {
+	values := header.Values("X-PM-Diagnostics-Capabilities")
+	if len(values) == 0 {
+		return false, true
+	}
+	raw := strings.Join(values, ",")
+	if len(raw) > 8*34 {
+		return false, false
+	}
+	tokens := strings.Split(raw, ",")
+	if len(tokens) > 8 {
+		return false, false
+	}
+	v2 := false
+	for _, token := range tokens {
+		token = strings.TrimSpace(token)
+		if !launcherCapabilityToken.MatchString(token) {
+			return false, false
+		}
+		v2 = v2 || token == "context-v2"
+	}
+	return v2, true
+}
+
+// Both maps and value pointers belong exclusively to the reply, even for v2.
+func projectLauncherContext(snapshot launcherContextSnapshot, v2 bool) launcherContextSnapshot {
+	source := snapshot.Fields
+	snapshot.Fields = make(map[string]launcherContextField)
+	copyField := func(key string) {
+		field, ok := source[key]
+		if !ok {
+			field = launcherUnavailable("not_exposed")
+		}
+		if field.Value != nil {
+			value := *field.Value
+			field.Value = &value
+		}
+		snapshot.Fields[key] = field
+	}
+	if v2 {
+		for key := range source {
+			copyField(key)
+		}
+	} else {
+		for _, key := range launcherLegacyV1ContextKeys {
+			copyField(key)
+		}
+	}
+	return snapshot
+}
+
+func legacyLauncherEvent(kind string) bool {
+	switch kind {
+	case "context_changed", "connection_changed", "character_changed", "settlement_changed", "business_disconnect":
+		return true
+	}
+	return false
+}
+
+func launcherPartyUDPChanged(before, after map[string]launcherContextField) bool {
+	for _, key := range launcherPartyUDPKeys {
+		if !reflect.DeepEqual(before[key], after[key]) {
+			return true
+		}
+	}
+	return false
+}
+
+// Only reads locally owned state. Remote traffic counters are not available in
+// the control-channel cache. Multiple directed ports cannot be one scalar port.
+func (s *Service) captureLauncherPartyUDP(f map[string]launcherContextField, partyID int, owner uint16, generation uint64) {
+	for _, key := range launcherPartyUDPKeys {
+		f[key] = launcherUnavailable("not_in_party")
+	}
+	s.mu.Lock()
+	remote, relay := s.partyUDPRelayRemote, s.partyUDPRelay
+	s.mu.Unlock()
+	f["party_udp_mode"] = launcherField("disabled")
+	f["party_udp_relay_ready"] = launcherField("false")
+	ports := make(map[uint16]struct{})
+	if remote != nil {
+		f["party_udp_mode"] = launcherField("remote")
+		remote.mu.Lock()
+		ready := remote.connected && !remote.closed
+		if ready && partyID > 0 && owner != 0 {
+			if matrix := remote.matrices[remote.roomID(uint16(partyID))]; matrix != nil {
+				for key, port := range matrix.ports {
+					if key.owner == owner {
+						ports[port] = struct{}{}
+					}
+				}
+			}
+		}
+		remote.mu.Unlock()
+		f["party_udp_relay_ready"] = launcherField(strconv.FormatBool(ready && len(ports) > 0))
+		for _, key := range launcherPartyUDPKeys[3:] {
+			f[key] = launcherUnavailable("remote_stats_unavailable")
+		}
+	} else if relay != nil {
+		relay.mu.Lock()
+		if relay.enabled {
+			f["party_udp_mode"] = launcherField("embedded")
+		}
+		var received, forwarded, rejected, unlearned uint64
+		learned := true
+		if relay.enabled && !relay.closed && partyID > 0 && owner != 0 {
+			for key, leg := range relay.legs {
+				if key.pvp || int(key.partyID) != partyID || key.ownerID != owner || leg.binding.generation != generation || leg.retired.Load() {
+					continue
+				}
+				stats := leg.relayLegStatsSnapshot()
+				ports[stats.ListenPort] = struct{}{}
+				learned = learned && stats.EndpointKnown
+				received += stats.Received
+				forwarded += stats.Forwarded
+				rejected += stats.RejectedSource
+				unlearned += stats.UnlearnedPeerEndpoint
+			}
+		}
+		relay.mu.Unlock()
+		if len(ports) > 0 {
+			f["party_udp_relay_ready"] = launcherField("true")
+			f["party_udp_learned"] = launcherField(strconv.FormatBool(learned))
+			for key, count := range map[string]uint64{"party_udp_received_pkts": received, "party_udp_forwarded_pkts": forwarded, "party_udp_rejected_source": rejected, "party_udp_unlearned_peer": unlearned} {
+				f[key] = launcherField(strconv.FormatUint(count, 10))
+			}
+		}
+	}
+	if len(ports) == 1 {
+		for port := range ports {
+			f["party_udp_advertised_port"] = launcherField(strconv.Itoa(int(port)))
+		}
+	} else if len(ports) > 1 {
+		f["party_udp_advertised_port"] = launcherUnavailable("multiple_directed_ports")
+	}
+}
 
 func setLauncherDiagnosticReasonCode(session *gameSession, code string) {
 	if session == nil {
@@ -133,6 +276,7 @@ func (d *launcherDiagnosticStore) issue(gameToken, correlation string, now time.
 		fields[k] = launcherUnavailable("not_connected")
 	}
 	e.snapshot = launcherContextSnapshot{CorrelationID: correlation, ServerInstance: d.instance, ObservedUTC: now.UTC().Format(time.RFC3339Nano), Source: "authenticated_game_session", Status: "waiting", Fields: fields}
+	e.eventBaseline = e.snapshot
 	d.launches[sha256.Sum256([]byte(gameToken))] = e
 	d.readers[e.readHash] = e
 	return &launcherDiagnosticGrant{1, correlation, secret, e.expires.UTC().Format(time.RFC3339Nano)}
@@ -221,6 +365,7 @@ func (s *Service) captureLauncherContext(session *gameSession, disconnected bool
 	}
 	session.dungeon.mu.Unlock()
 	session.townMu.Unlock()
+	s.captureLauncherPartyUDP(f, party.PartyID, id, generation)
 	status := "current"
 	if disconnected {
 		status = "last_known"
@@ -269,6 +414,8 @@ func (s *Service) captureLauncherContext(session *gameSession, disconnected bool
 		kind = "character_changed"
 	} else if !reflect.DeepEqual(e.snapshot.Fields["settlement_phase"], f["settlement_phase"]) {
 		kind = "settlement_changed"
+	} else if launcherPartyUDPChanged(e.snapshot.Fields, f) && reflect.DeepEqual(projectLauncherContext(e.snapshot, false).Fields, projectLauncherContext(next, false).Fields) {
+		kind = "party_udp_changed"
 	}
 	changed := e.current != session.connID || e.snapshot.Status != status || !reflect.DeepEqual(e.snapshot.Fields, f)
 	e.current = session.connID
@@ -277,6 +424,7 @@ func (s *Service) captureLauncherContext(session *gameSession, disconnected bool
 		e.sequence++
 		e.events = append(e.events, launcherContextEvent{e.sequence, kind, next})
 		if len(e.events) > 64 {
+			e.eventBaseline = e.events[len(e.events)-65].Snapshot
 			e.events = append([]launcherContextEvent(nil), e.events[len(e.events)-64:]...)
 		}
 	}
@@ -288,6 +436,11 @@ func (a *accountAPIServer) handleLauncherDiagnostics(w http.ResponseWriter, r *h
 	w.Header().Set("Content-Type", "application/json")
 	if r.Method != http.MethodPost || r.URL.RawQuery != "" || a.service.options.playerStrict && a.clientIP(r) == "" {
 		http.NotFound(w, r)
+		return
+	}
+	v2, validCapabilities := launcherContextV2(r.Header)
+	if !validCapabilities {
+		http.Error(w, "invalid capabilities", http.StatusBadRequest)
 		return
 	}
 	var request struct {
@@ -322,9 +475,19 @@ func (a *accountAPIServer) handleLauncherDiagnostics(w http.ResponseWriter, r *h
 	}
 	e.lastPoll = received
 	e.idleUntil = received.Add(10 * time.Minute)
-	out := launcherContextReply{Version: 1, CorrelationID: e.correlation, ServerReceivedUTC: received.Format(time.RFC3339Nano), LastSequence: e.sequence, Snapshot: e.snapshot, Events: []launcherContextEvent{}}
+	out := launcherContextReply{Version: 1, CorrelationID: e.correlation, ServerReceivedUTC: received.Format(time.RFC3339Nano), LastSequence: e.sequence, Snapshot: projectLauncherContext(e.snapshot, v2), Events: []launcherContextEvent{}}
 	out.EventsLost = len(e.events) > 0 && request.After < e.events[0].Sequence-1
+	previous := projectLauncherContext(e.eventBaseline, v2)
 	for _, event := range e.events {
+		event.Snapshot = projectLauncherContext(event.Snapshot, v2)
+		oldFieldsChanged := !reflect.DeepEqual(previous.Fields, event.Snapshot.Fields)
+		previous = event.Snapshot
+		if !v2 && !legacyLauncherEvent(event.Kind) {
+			if !oldFieldsChanged {
+				continue
+			}
+			event.Kind = "context_changed"
+		}
 		if event.Sequence > request.After {
 			out.Events = append(out.Events, event)
 		}

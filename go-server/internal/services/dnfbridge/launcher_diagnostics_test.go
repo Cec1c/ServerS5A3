@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -106,7 +107,11 @@ func TestLauncherContextConcurrentReadAndLimits(t *testing.T) {
 	}()
 	for i := 0; i < 100; i++ {
 		w := httptest.NewRecorder()
-		api.handleLauncherDiagnostics(w, httptest.NewRequest("POST", "/api/diagnostics/context", strings.NewReader(body)))
+		req := httptest.NewRequest("POST", "/api/diagnostics/context", strings.NewReader(body))
+		if i%2 == 0 {
+			req.Header.Set("X-PM-Diagnostics-Capabilities", "context-v2")
+		}
+		api.handleLauncherDiagnostics(w, req)
 		if w.Code != 200 && w.Code != 429 {
 			t.Fatalf("read status %d", w.Code)
 		}
@@ -132,6 +137,158 @@ func TestLauncherContextConcurrentReadAndLimits(t *testing.T) {
 	}
 	if s.launcherDiagnostics.issue("overflow", strings.Repeat("b", 32), time.Now()) != nil {
 		t.Fatal("subscriber limit exceeded")
+	}
+}
+
+func TestLauncherContextProjectionContract(t *testing.T) {
+	s := &Service{}
+	grant := s.launcherDiagnostics.issue("projection-game", strings.Repeat("c", 32), time.Now())
+	game := &gameSession{connID: "projection-connection"}
+	s.bindLauncherDiagnostics(game, "projection-game")
+	s.captureLauncherContext(game, false)
+	e := game.launcherDiagnostic.entry
+	first := projectLauncherContext(e.snapshot, true)
+	second := projectLauncherContext(first, true)
+	second.Fields["party_udp_mode"] = launcherField("remote")
+	third := projectLauncherContext(second, true)
+	third.Fields["reason_code"] = launcherField("fixture_changed")
+	e.snapshot = third
+	e.events = []launcherContextEvent{{1, "connection_changed", first}, {2, "party_udp_changed", second}, {3, "future_event", third}}
+	e.sequence = 3
+	sharedState := func() []byte {
+		data, err := json.Marshal(struct {
+			Snapshot launcherContextSnapshot
+			Events   []launcherContextEvent
+			Baseline launcherContextSnapshot
+		}{e.snapshot, e.events, e.eventBaseline})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	before := sharedState()
+	api := &accountAPIServer{service: s}
+	for _, test := range []struct {
+		header        string
+		count, events int
+		after         uint64
+	}{{"", 15, 2, 0}, {"unknown", 15, 2, 0}, {"context-v2", 26, 3, 0}, {"extra, context-v2", 26, 2, 1}, {"", 15, 1, 1}} {
+		t.Run(test.header+strconv.FormatUint(test.after, 10), func(t *testing.T) {
+			e.lastPoll = time.Time{}
+			body := `{"read_token":"` + grant.ReadToken + `","correlation_id":"` + grant.CorrelationID + `","after":` + strconv.FormatUint(test.after, 10) + `}`
+			r := httptest.NewRequest("POST", "/api/diagnostics/context", strings.NewReader(body))
+			if test.header != "" {
+				r.Header.Set("X-PM-Diagnostics-Capabilities", test.header)
+			}
+			w := httptest.NewRecorder()
+			api.handleLauncherDiagnostics(w, r)
+			var reply launcherContextReply
+			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &reply) != nil {
+				t.Fatalf("response %d %s", w.Code, w.Body.String())
+			}
+			if len(reply.Snapshot.Fields) != test.count || len(reply.Events) != test.events || reply.LastSequence != 3 {
+				t.Fatalf("wrong projection: %+v", reply)
+			}
+			last := test.after
+			for _, event := range reply.Events {
+				if len(event.Snapshot.Fields) != test.count || event.Sequence <= last || event.Sequence > reply.LastSequence {
+					t.Fatal("historical projection/cursor")
+				}
+				if test.count == 15 && !legacyLauncherEvent(event.Kind) {
+					t.Fatal("extended event leaked")
+				}
+				last = event.Sequence
+			}
+			if test.count == 15 && reply.Events[len(reply.Events)-1].Kind != "context_changed" {
+				t.Fatal("legacy change lost")
+			}
+		})
+	}
+	after := sharedState()
+	if string(before) != string(after) {
+		t.Fatal("projection mutated shared state")
+	}
+	for _, v2 := range []bool{false, true} {
+		copy := projectLauncherContext(e.snapshot, v2)
+		*copy.Fields["reason_code"].Value = "mutated"
+		delete(copy.Fields, "character_id")
+		if *e.snapshot.Fields["reason_code"].Value != "fixture_changed" || len(e.snapshot.Fields) != 26 {
+			t.Fatal("map or pointer alias")
+		}
+	}
+}
+
+func TestLauncherContextCapabilities(t *testing.T) {
+	for _, raw := range []string{"Context-v2", "context-v2,", "context-v2, bad!", strings.Repeat("x", 33), strings.Repeat("a,", 8) + "context-v2"} {
+		r := httptest.NewRequest("POST", "/api/diagnostics/context", strings.NewReader("{}"))
+		r.Header.Set("X-PM-Diagnostics-Capabilities", raw)
+		w := httptest.NewRecorder()
+		(&accountAPIServer{service: &Service{}}).handleLauncherDiagnostics(w, r)
+		if w.Code != 400 {
+			t.Fatalf("accepted invalid capabilities %q", raw)
+		}
+	}
+	r := httptest.NewRequest("POST", "/", nil)
+	r.Header.Add("X-PM-Diagnostics-Capabilities", strings.Repeat("a,", 7)+"a")
+	r.Header.Add("X-PM-Diagnostics-Capabilities", "context-v2")
+	if _, ok := launcherContextV2(r.Header); ok {
+		t.Fatal("multiple headers bypassed limit")
+	}
+}
+
+func TestLauncherContextRingProjection(t *testing.T) {
+	s := &Service{}
+	grant := s.launcherDiagnostics.issue("ring", strings.Repeat("a", 32), time.Now())
+	game := &gameSession{connID: "ring"}
+	s.bindLauncherDiagnostics(game, "ring")
+	for i := 0; i < 70; i++ {
+		game.launcherLastReasonCode = strconv.Itoa(i)
+		s.captureLauncherContext(game, false)
+	}
+	e := game.launcherDiagnostic.entry
+	if len(e.events) != 64 || e.eventBaseline.Fields["reason_code"].Value == nil || *e.eventBaseline.Fields["reason_code"].Value != "5" {
+		t.Fatal("ring baseline lost")
+	}
+	// Oldest retained event changes only an extended field, compared to the
+	// evicted predecessor. It must be suppressed even when the cursor is lost.
+	e.events[0].Kind = "party_udp_changed"
+	e.events[0].Snapshot = projectLauncherContext(e.eventBaseline, true)
+	e.events[0].Snapshot.Fields["party_udp_received_pkts"] = launcherField("1")
+	w := httptest.NewRecorder()
+	(&accountAPIServer{service: s}).handleLauncherDiagnostics(w, httptest.NewRequest("POST", "/api/diagnostics/context", strings.NewReader(`{"read_token":"`+grant.ReadToken+`","correlation_id":"`+grant.CorrelationID+`"}`)))
+	var reply launcherContextReply
+	_ = json.Unmarshal(w.Body.Bytes(), &reply)
+	if w.Code != 200 || !reply.EventsLost || len(reply.Events) != 63 || reply.Events[0].Sequence != 8 || reply.LastSequence != 70 {
+		t.Fatalf("lost cursor projection: %+v", reply)
+	}
+}
+
+func TestLauncherContextPartyUDPReadOnly(t *testing.T) {
+	key := currentPartyUDPRelayLegKey{partyID: 2, ownerID: 7, peerID: 8}
+	leg := &currentPartyUDPRelayLeg{key: key, port: 30000, binding: currentPartyUDPRelayBinding{generation: 3}, received: 9, forwarded: 4, rejectedSource: 2, unlearnedPeerEndpoint: 1}
+	leg.learnedPort.Store(45000)
+	relay := &currentPartyUDPRelay{enabled: true, legs: map[currentPartyUDPRelayLegKey]*currentPartyUDPRelayLeg{key: leg}}
+	s := &Service{partyUDPRelay: relay}
+	f := map[string]launcherContextField{}
+	s.captureLauncherPartyUDP(f, 2, 7, 3)
+	for key, want := range map[string]string{"party_udp_mode": "embedded", "party_udp_relay_ready": "true", "party_udp_received_pkts": "9", "party_udp_forwarded_pkts": "4", "party_udp_rejected_source": "2", "party_udp_unlearned_peer": "1", "party_udp_advertised_port": "30000", "party_udp_learned": "true"} {
+		if f[key].Value == nil || *f[key].Value != want {
+			t.Fatalf("%s = %+v", key, f[key])
+		}
+	}
+	s.captureLauncherPartyUDP(f, 2, 7, 4)
+	if f["party_udp_received_pkts"].Value != nil {
+		t.Fatal("retired character generation counters")
+	}
+	s.partyUDPRelayRemote = &currentPartyUDPRelayRemote{connected: true, roomBase: 100, matrices: map[uint32]*partyUDPRelayRemoteMatrix{102: {ports: map[partyUDPRelayRemoteLegKey]uint16{{owner: 7, peer: 8}: 32001}}}}
+	s.captureLauncherPartyUDP(f, 2, 7, 3)
+	if *f["party_udp_mode"].Value != "remote" || *f["party_udp_relay_ready"].Value != "true" || !reflect.DeepEqual(f["party_udp_received_pkts"], launcherUnavailable("remote_stats_unavailable")) {
+		t.Fatal("remote cache semantics")
+	}
+	s.partyUDPRelayRemote.matrices[102].ports[partyUDPRelayRemoteLegKey{owner: 7, peer: 9}] = 32002
+	s.captureLauncherPartyUDP(f, 2, 7, 3)
+	if f["party_udp_advertised_port"].Value != nil || f["party_udp_advertised_port"].Reason != "multiple_directed_ports" {
+		t.Fatal("ambiguous port")
 	}
 }
 
