@@ -72,6 +72,7 @@ type accountAPIServer struct {
 	dsn     string
 	db      *sql.DB
 	http    *http.Server
+	udpEcho *launcherUDPEcho
 
 	rateMu   sync.Mutex
 	rateHits map[string][]time.Time
@@ -105,6 +106,9 @@ type accountAPIResponse struct {
 
 // startAccountAPI 按配置启动公网账号 API；未配置监听地址时直接跳过。
 func (s *Service) startAccountAPI(ctx context.Context) error {
+	if err := s.validateLauncherUDPEchoPort(); err != nil {
+		return err
+	}
 	if s.options.gmEditProtection && !s.options.accountAPILoginToken {
 		return errors.New("GM edit protection requires launcher token authentication")
 	}
@@ -159,6 +163,7 @@ func (s *Service) startAccountAPI(ctx context.Context) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/status", api.handleStatus)
 	mux.HandleFunc("/api/diagnostics/context", api.handleLauncherDiagnostics)
+	mux.HandleFunc("/api/diagnostics/netcheck", api.handleLauncherNetcheck)
 	mux.HandleFunc("/api/account/register", api.handleRegister)
 	mux.HandleFunc("/api/account/login", api.handleLogin)
 	mux.HandleFunc("/api/account/binding-code", api.handleAccountSecurity)
@@ -196,6 +201,14 @@ func (s *Service) startAccountAPI(ctx context.Context) error {
 		_ = db.Close()
 		return fmt.Errorf("listen account API %s: %w", listen, err)
 	}
+	if s.options.diagUDPEchoPort != 0 {
+		api.udpEcho = newLauncherUDPEcho(s, s.options.diagUDPEchoPort)
+		if err := api.udpEcho.start(ctx, s.options.gameListenHost); err != nil {
+			_ = listener.Close()
+			_ = db.Close()
+			return err
+		}
+	}
 	s.mu.Lock()
 	s.accountAPI = api
 	s.mu.Unlock()
@@ -203,6 +216,7 @@ func (s *Service) startAccountAPI(ctx context.Context) error {
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
+		defer api.udpEcho.close()
 		s.logInfo("dnfbridge account API listening",
 			"addr", listen,
 			"table", table,
@@ -222,6 +236,7 @@ func (s *Service) stopAccountAPI() error {
 	if api == nil {
 		return nil
 	}
+	api.udpEcho.close()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), accountAPIShutdownGracePeriod)
 	defer cancel()
 	var err error
