@@ -149,6 +149,11 @@ func (s *Service) prepareCurrentFinishLoadingCharacterStateSnapshot(session *gam
 			return nil, channelErr
 		}
 		skill, found, err := repositories.Skill.Load(ctx, character.CharacterID)
+		err = retryPacketReadDeadline(ctx, session, err, func(retryCtx context.Context) error {
+			var retryErr error
+			skill, found, retryErr = repositories.Skill.Load(retryCtx, character.CharacterID)
+			return retryErr
+		})
 		if err != nil {
 			return nil, fmt.Errorf("load finish-loading skill points for character %s: %w", character.CharacterID, err)
 		}
