@@ -130,6 +130,8 @@ func TestLeaderHandoffAfterCompletedRunKeepsUDPBothWaysBothRounds(t *testing.T) 
 
 	bindDungeonSelectorOriginForTestAt(t, f.service, oldLeader, 38, 1, 450, 234)
 	bindDungeonSelectorOriginForTestAt(t, f.service, newLeader, 38, 1, 450, 234)
+	acknowledgeCompletedTownLandingForTest(t, f.service, oldLeader)
+	acknowledgeCompletedTownLandingForTest(t, f.service, newLeader)
 	leaderHandoffRequireParty(t, f.service, oldLeader, inviteAcceptLeaderCharacterID, partyID)
 	if err := f.service.handleOnlineChangePartyHost(oldLeader, []byte{1}); err != nil {
 		t.Fatalf("change host through selected slot 1: %v", err)

@@ -32,12 +32,12 @@ func TestBattlePassPremiumMultiWalletPriority(t *testing.T) {
 		before, after      cerashop.Wallet
 		happy, token, cera uint32
 	}{
-		{"欢乐代币券优先", cerashop.Wallet{10000, 20000, 100}, cerashop.Wallet{10000, 20000, 0}, 100, 0, 0},
-		{"两种代币券够用不扣点券", cerashop.Wallet{30000, 60, 40}, cerashop.Wallet{30000, 0, 0}, 40, 60, 0},
-		{"仅普通代币券100可购买", cerashop.Wallet{0, 100, 0}, cerashop.Wallet{}, 0, 100, 0},
-		{"三钱包合付", cerashop.Wallet{80, 10, 10}, cerashop.Wallet{}, 10, 10, 80},
-		{"仅点券100可购买", cerashop.Wallet{100, 0, 0}, cerashop.Wallet{}, 0, 0, 100},
-		{"极大余额不溢出", cerashop.Wallet{math.MaxInt64, math.MaxInt64, math.MaxInt64}, cerashop.Wallet{math.MaxInt64, math.MaxInt64, math.MaxInt64 - 100}, 100, 0, 0},
+		{"欢乐代币券优先", cerashop.Wallet{Cera: 10000, TokenCera: 20000, HappyTokenCera: 100}, cerashop.Wallet{Cera: 10000, TokenCera: 20000, HappyTokenCera: 0}, 100, 0, 0},
+		{"两种代币券够用不扣点券", cerashop.Wallet{Cera: 30000, TokenCera: 60, HappyTokenCera: 40}, cerashop.Wallet{Cera: 30000, TokenCera: 0, HappyTokenCera: 0}, 40, 60, 0},
+		{"仅普通代币券100可购买", cerashop.Wallet{Cera: 0, TokenCera: 100, HappyTokenCera: 0}, cerashop.Wallet{}, 0, 100, 0},
+		{"三钱包合付", cerashop.Wallet{Cera: 80, TokenCera: 10, HappyTokenCera: 10}, cerashop.Wallet{}, 10, 10, 80},
+		{"仅点券100可购买", cerashop.Wallet{Cera: 100, TokenCera: 0, HappyTokenCera: 0}, cerashop.Wallet{}, 0, 0, 100},
+		{"极大余额不溢出", cerashop.Wallet{Cera: math.MaxInt64, TokenCera: math.MaxInt64, HappyTokenCera: math.MaxInt64}, cerashop.Wallet{Cera: math.MaxInt64, TokenCera: math.MaxInt64, HappyTokenCera: math.MaxInt64 - 100}, 100, 0, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g, c, p, cmd := premiumFixture(t, 0)
@@ -56,10 +56,10 @@ func TestBattlePassPremiumMultiWalletPriority(t *testing.T) {
 }
 func TestBattlePassPremiumWalletChangeRequiresNewConfirmation(t *testing.T) {
 	g, c, p, cmd := premiumFixture(t, 0)
-	shown := cerashop.Wallet{0, 100, 0}
+	shown := cerashop.Wallet{Cera: 0, TokenCera: 100, HappyTokenCera: 0}
 	battleWallet(t, g, shown)
 	cmd = walletQuote(cmd, shown)
-	changed := cerashop.Wallet{100, 90, 0}
+	changed := cerashop.Wallet{Cera: 100, TokenCera: 90, HappyTokenCera: 0}
 	battleWallet(t, g, changed)
 	if _, e := Execute(nil, g, c, p, cmd); !errors.Is(e, ErrQuote) {
 		t.Fatal("报价后代币券减少，应重新确认而不多扣点券", e)
@@ -75,14 +75,14 @@ func TestBattlePassPremiumWalletChangeRequiresNewConfirmation(t *testing.T) {
 			t.Fatal("异常扣款分配", e)
 		}
 	}
-	battleWallet(t, g, cerashop.Wallet{1, 97, 1})
+	battleWallet(t, g, cerashop.Wallet{Cera: 1, TokenCera: 97, HappyTokenCera: 1})
 	cmd.QuoteHappy, cmd.QuoteToken = 1, 97
 	if _, e := Execute(nil, g, c, p, cmd); !errors.Is(e, ErrFunds) {
 		t.Fatal("合计不足仍购买", e)
 	}
 }
 func TestBattlePassPremiumMultiWalletRollbackAndConcurrency(t *testing.T) {
-	initial := cerashop.Wallet{100, 10, 20}
+	initial := cerashop.Wallet{Cera: 100, TokenCera: 10, HappyTokenCera: 20}
 	for _, failWrite := range []bool{false, true} {
 		g, c, p, cmd := premiumFixture(t, 0)
 		battleWallet(t, g, initial)

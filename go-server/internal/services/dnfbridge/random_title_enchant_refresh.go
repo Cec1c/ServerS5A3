@@ -7,7 +7,12 @@ import (
 )
 
 func (r *csharpLegacyUserInfoReader) ownsCurrentTitleEnchantProjection() bool {
-	return r != nil && r.session != nil && r.session.selectedCharacterID != 0 && r.characterID == strconv.Itoa(int(r.session.selectedCharacterID))
+	if r == nil {
+		return false
+	}
+	_, peerProjection := dungeonPartyPeerSkillPageTarget(r.ctx)
+	// A peer's mode1 build runs on the receiver's loop, not the actor's.
+	return !peerProjection && r.session != nil && r.session.selectedCharacterID != 0 && r.characterID == strconv.Itoa(int(r.session.selectedCharacterID))
 }
 func (r *csharpLegacyUserInfoReader) resetCurrentRandomTitleEnchantRow() {
 	if !r.ownsCurrentTitleEnchantProjection() {

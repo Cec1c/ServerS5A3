@@ -142,6 +142,10 @@ func runFourPeerHandoffLifecycle(t *testing.T, townReformations int) {
 				t.Fatalf("town reformation %d retained old relay leg %+v", cycle, leg)
 			}
 		}
+		if legs := r132RelayLegCount(relay); legs != 0 {
+			t.Fatalf("dissolved party retained %d live legs", legs)
+		}
+		expireRelayQuarantineForTest(t, relay)
 		f.formPartyThroughClientAccept(t)
 		for _, id := range []uint16{101, 102} {
 			fourPeerInviteAccept(t, f.service, 99, sessions[id])
@@ -247,6 +251,7 @@ func runFourPeerHandoffLifecycle(t *testing.T, townReformations int) {
 				t.Fatalf("round %d returned char %d: instance members=%d want=%d", round+1, id, got, 3-index)
 			}
 			bindDungeonSelectorOriginForTestAt(t, f.service, sessions[id], 38, 1, 450, 234)
+			acknowledgeCompletedTownLandingForTest(t, f.service, sessions[id])
 		}
 		if got := f.service.partyDungeonInstanceCount(); got != 0 {
 			t.Fatalf("round %d retained %d dungeon instances", round+1, got)

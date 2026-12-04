@@ -476,7 +476,7 @@ func (s *Service) sendCurrentPostStartMapPlayerPlacement(
 	partyState := runtimePartyStateSnapshot(session)
 	_, partyMemberIndexed := runtimePartyMemberIndex(charID, partyState)
 	if partyMemberIndexed {
-		if err := s.sendRuntimePartyRealtimeInfoLocal(session, partyState); err != nil {
+		if err := s.sendPartyLoadingRealtimeInfo(session, partyState); err != nil {
 			return err
 		}
 		// 本开关按**相位**收口"进图那一次提交里同一个 actor 被声明两条 kind0 槽位表"：
@@ -486,7 +486,7 @@ func (s *Service) sendCurrentPostStartMapPlayerPlacement(
 		// 实时信息（msg 153）无论哪一档都照发：它不是触发点（抑制 11+153 不减退队），
 		// 而且队伍框的血条/槽位列要它。
 		if !s.suppressPostStartMapLegacyPartyFrame(session, source+"_post_start_map") {
-			frameSent, err := s.sendCurrentPartyFrameProjection(session, partyState, source+"_post_start_map")
+			frameSent, err := s.sendPartyLoadingFrameProjection(session, partyState, source+"_post_start_map")
 			if err != nil {
 				return err
 			}

@@ -12,9 +12,9 @@ import (
 )
 
 func TestR195FiendWarPortPreservesOrdinaryCapacityAndTown48(t *testing.T) {
-	for _, route := range []byte{0, 1} {
+	for route, groups := range map[byte]int{0: 10, 1: 5} {
 		s := runtimeRaidState{RouteOrRaidType: route}
-		if currentRaidMemberMaximum(s) != 20 || currentRaidGroupMaximum(s) != runtimeRaidMaxGroups || currentRaidGroupCapacity(s) != runtimeRaidGroupSize {
+		if currentRaidMemberMaximum(s) != 20 || int(currentRaidGroupMaximum(s)) != groups || currentRaidGroupCapacity(s) != runtimeRaidGroupSize {
 			t.Fatal("ordinary raid inherited FiendWar seat rules", route)
 		}
 	}

@@ -7,6 +7,9 @@ import (
 	"testing"
 	"time"
 
+	dnfmail "longheng.io/server/internal/modules/dnf/mail"
+	repo "longheng.io/server/internal/modules/dnf/repository"
+	"longheng.io/server/internal/modules/dnf/repository/memory"
 	"longheng.io/server/internal/platform/db"
 )
 
@@ -29,9 +32,9 @@ func TestMailboxUnreadHeadersSQLProjectionAndShard(t *testing.T) {
 	expires := created.Add(24 * time.Hour)
 
 	sqlDB := &fakeSQLDB{rowsets: []fakeSQLRows{{rows: []fakeSQLRow{
-		{values: []any{"1", false, false, created, expires, nil}},
-		{values: []any{"2", true, false, created, expires, "  TRUE  "}},
-		{values: []any{"3", false, true, nil, nil, "yes"}},
+		{values: []any{"1", false, false, created, expires, nil, nil}},
+		{values: []any{"2", true, false, created, expires, "  TRUE  ", "true"}},
+		{values: []any{"3", false, true, nil, nil, "yes", nil}},
 	}}}}
 	store := &mysqlMailboxStore{mysqlStoreBase: mysqlStoreBase{router: mysqlRouter{
 		db:          sqlDB,
@@ -49,7 +52,7 @@ func TestMailboxUnreadHeadersSQLProjectionAndShard(t *testing.T) {
 		headers[0].MailboxSaved != "" || !headers[0].CreatedAt.Equal(created) || !headers[0].ExpireAt.Equal(expires) {
 		t.Fatalf("row0=%+v", headers[0])
 	}
-	if headers[1].MailID != "2" || !headers[1].Read || headers[1].MailboxSaved != "  TRUE  " {
+	if headers[1].MailID != "2" || !headers[1].Read || headers[1].MailboxSaved != "  TRUE  " || headers[1].Unlimited != "true" {
 		t.Fatalf("row1=%+v", headers[1])
 	}
 	if headers[2].MailID != "3" || !headers[2].Deleted || headers[2].MailboxSaved != "yes" ||
@@ -69,6 +72,8 @@ func TestMailboxUnreadHeadersSQLProjectionAndShard(t *testing.T) {
 		"FROM " + mailsTable + " m",
 		"LEFT JOIN " + metadataTable + " md",
 		"BINARY md.metadata_key = 'mailbox_saved'",
+		"LEFT JOIN " + metadataTable + " unlimited",
+		"BINARY unlimited.metadata_key = 'unlimited'",
 		"WHERE m.character_id = ?",
 	} {
 		if !strings.Contains(call.Query, want) {
@@ -157,7 +162,7 @@ func TestMailboxUnreadHeadersMissingAndErrors(t *testing.T) {
 
 func TestMailboxUnreadCountCanonicalSavedValueReachesGo(t *testing.T) {
 	sqlDB := &fakeSQLDB{rowsets: []fakeSQLRows{{rows: []fakeSQLRow{
-		{values: []any{"saved", false, false, nil, nil, " \tTrUe\n "}},
+		{values: []any{"saved", false, false, nil, nil, " \tTrUe\n ", " \tTrUe\n "}},
 	}}}}
 	store := &mysqlMailboxStore{mysqlStoreBase: mysqlStoreBase{router: mysqlRouter{
 		db:       sqlDB,
@@ -173,5 +178,45 @@ func TestMailboxUnreadCountCanonicalSavedValueReachesGo(t *testing.T) {
 		strings.Contains(sqlDB.execs[0].Query, "LOWER(") ||
 		strings.Contains(sqlDB.execs[0].Query, "UPPER(") {
 		t.Fatalf("saved value compared in SQL instead of Go: %s", sqlDB.execs[0].Query)
+	}
+}
+
+func TestMailboxUnreadMySQLMatchesMemoryAcrossExpiry(t *testing.T) {
+	created := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
+	for _, age := range []time.Duration{15*24*time.Hour - time.Second, 15 * 24 * time.Hour, 15*24*time.Hour + time.Second, 366 * 24 * time.Hour} {
+		t.Run(age.String(), func(t *testing.T) {
+			ctx := context.Background()
+			mails := map[string]repo.MailRecord{
+				"ordinary": {MailID: "ordinary", CreatedAt: created},
+				"system":   {MailID: "system", CreatedAt: created, Metadata: map[string]string{"unlimited": " TrUe "}},
+				"explicit": {MailID: "explicit", CreatedAt: created, ExpireAt: created.Add(15 * 24 * time.Hour), Metadata: map[string]string{"unlimited": "true"}},
+				"read":     {MailID: "read", Read: true, CreatedAt: created, Metadata: map[string]string{"unlimited": "true"}},
+				"deleted":  {MailID: "deleted", Deleted: true, CreatedAt: created, Metadata: map[string]string{"unlimited": "true"}},
+			}
+			var rows []fakeSQLRow
+			for _, m := range mails {
+				var expiry any
+				if !m.ExpireAt.IsZero() {
+					expiry = m.ExpireAt
+				}
+				rows = append(rows, fakeSQLRow{values: []any{m.MailID, m.Read, m.Deleted, m.CreatedAt, expiry, nil, m.Metadata["unlimited"]}})
+			}
+			sqlDB := &fakeSQLDB{rowsets: []fakeSQLRows{{rows: rows}}}
+			store := &mysqlMailboxStore{mysqlStoreBase: mysqlStoreBase{router: mysqlRouter{db: sqlDB, readDBs: []string{"read_a"}, writeDBs: []string{"write_a"}, now: time.Now}}}
+			group := memory.NewMemoryGroup()
+			if err := group.Mailbox.Save(ctx, repo.MailboxRecord{CharacterID: "77", Mails: mails}); err != nil {
+				t.Fatal(err)
+			}
+			want := 1
+			if age <= 15*24*time.Hour {
+				want = 3
+			}
+			for name, repos := range map[string]repo.Group{"memory": group, "mysql": {Mailbox: store}} {
+				got, err := dnfmail.UnreadCount(ctx, repos, "77", created.Add(age))
+				if err != nil || got != want {
+					t.Fatalf("%s count=%d want=%d err=%v", name, got, want, err)
+				}
+			}
+		})
 	}
 }

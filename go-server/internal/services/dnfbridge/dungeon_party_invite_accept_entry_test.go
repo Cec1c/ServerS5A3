@@ -273,6 +273,7 @@ func TestInviteAcceptThenLeaderDungeonSelectFromReplacementSessionKeepsParty(t *
 		channel:         fixture.channel,
 		residentChannel: fixture.channel,
 	}
+	fixture.service.registerLiveGameSession(auxiliary)
 	fixture.service.bindGameSessionCharacter(auxiliary, inviteAcceptLeaderCharacterID)
 	if canonical, ok := fixture.service.onlineGameSession(inviteAcceptLeaderCharacterID); !ok || canonical != fixture.leader {
 		t.Fatalf("auxiliary bind stole the character directory: got=%p want=%p", canonical, fixture.leader)

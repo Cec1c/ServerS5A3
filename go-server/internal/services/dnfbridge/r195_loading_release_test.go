@@ -49,7 +49,7 @@ func r195RegisterLoadingCycle(t *testing.T, service *Service, partyID uint16, se
 	for _, session := range sessions {
 		id := session.selectedCharacterID
 		members = append(members, id)
-		owners[id] = snapshotPartyDungeonLoadingOwner(session)
+		owners[id] = service.capturePartyDungeonLoadingOwner(session)
 		ready[id] = true
 	}
 	cycle := &partyDungeonLoadingCycle{PartyID: partyID, Cycle: 1, Ready: ready, owners: owners, membersAt: members}
@@ -95,7 +95,7 @@ func TestR195LoadingReleaseRunsMembersOnTheirOwnLoops(t *testing.T) {
 		}
 	}
 
-	partyID := uint16(4211)
+	partyID := uint16(runtimePartyStateSnapshot(leader).PartyID)
 	cycle := r195RegisterLoadingCycle(t, service, partyID, leader, follower)
 	members := []uint16{leader.selectedCharacterID, follower.selectedCharacterID}
 
@@ -183,7 +183,7 @@ func TestR195LoadingReleaseStaleCycleDoesNotRelease(t *testing.T) {
 	leaderConn.write.Reset()
 	followerConn.write.Reset()
 
-	partyID := uint16(4212)
+	partyID := uint16(runtimePartyStateSnapshot(leader).PartyID)
 	cycle := r195RegisterLoadingCycle(t, service, partyID, leader, follower)
 	stale := &partyDungeonLoadingCycle{PartyID: partyID, Cycle: 0, owners: cycle.owners}
 	members := []uint16{leader.selectedCharacterID, follower.selectedCharacterID}
@@ -211,7 +211,7 @@ func TestR195LoadingReleaseStaleOwnerIsNotReleased(t *testing.T) {
 	leaderConn.write.Reset()
 	followerConn.write.Reset()
 
-	partyID := uint16(4213)
+	partyID := uint16(runtimePartyStateSnapshot(leader).PartyID)
 	cycle := r195RegisterLoadingCycle(t, service, partyID, leader, follower)
 	leader.dungeon.mu.Lock()
 	leader.dungeon.runToken++

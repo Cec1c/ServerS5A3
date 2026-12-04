@@ -1410,7 +1410,8 @@ func mailExpired(mail dnfrepo.MailRecord, now time.Time) bool {
 		return false
 	}
 	expiresAt := mail.ExpireAt
-	if expiresAt.IsZero() && !mail.CreatedAt.IsZero() {
+	// An explicit deadline still applies to an unlimited system envelope.
+	if expiresAt.IsZero() && !strings.EqualFold(strings.TrimSpace(mail.Metadata["unlimited"]), "true") && !mail.CreatedAt.IsZero() {
 		expiresAt = mail.CreatedAt.Add(mailboxNormalLifetime)
 	}
 	return !expiresAt.IsZero() && now.After(expiresAt)

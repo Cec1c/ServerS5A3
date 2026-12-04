@@ -68,6 +68,8 @@ func TestLeaderHandoffAfterCompletedRunKeepsPartyAndFixedSlots(t *testing.T) {
 	// the next op16. This is the same setup convention as the completion tests.
 	bindDungeonSelectorOriginForTestAt(t, f.service, oldLeader, 38, 1, 450, 234)
 	bindDungeonSelectorOriginForTestAt(t, f.service, newLeader, 38, 1, 450, 234)
+	acknowledgeCompletedTownLandingForTest(t, f.service, oldLeader)
+	acknowledgeCompletedTownLandingForTest(t, f.service, newLeader)
 	leaderHandoffRequireParty(t, f.service, oldLeader, inviteAcceptLeaderCharacterID, partyID)
 
 	// Slot 1 belongs to synthetic char 100 before and after the transfer.
@@ -354,4 +356,42 @@ func leaderHandoffAssertRuntimeMemberSlots(members []party.RuntimePartyMember) e
 		seen[member.UserID] = true
 	}
 	return nil
+}
+
+func acknowledgeCompletedTownLandingForTest(t *testing.T, s *Service, session *gameSession) {
+	t.Helper()
+	if !currentCompletedTownReturnPendingSettlement(session) {
+		t.Fatal("completed town return has no pending landing")
+	}
+	if ready, reason := s.currentTownEnterSelectReady(session); ready {
+		t.Fatalf("selector opened before landing ACK: %s", reason)
+	}
+	acknowledgeTownLandingForTest(t, s, session)
+}
+
+func acknowledgeTownLandingForTest(t *testing.T, s *Service, session *gameSession) {
+	t.Helper()
+	if sessionHasActiveDungeonRuntime(session) {
+		session.dungeon.mu.Lock()
+		runtime := session.dungeon.runtime
+		pending := runtime != nil && runtime.townReturnPending && runtime.townReturnOp24Sent
+		transition := runtime.townReturnTransition
+		session.dungeon.mu.Unlock()
+		if !pending {
+			t.Fatal("town landing has no written return transition")
+		}
+		// Active returns first need the real op35 coordinates matching op24.
+		if err := s.handleTownSetUserPosition(session, buildTownPositionRequest(uint16(transition.PositionX), uint16(transition.PositionY), transition.Direction, 0)); err != nil {
+			t.Fatal(err)
+		}
+		if sessionHasActiveDungeonRuntime(session) {
+			t.Fatal("town op35 did not retire the pending dungeon")
+		}
+	}
+	if err := s.sendFinishLoadingStatus(session, make([]byte, currentFinishLoadingLegacyRequestBodySize)); err != nil {
+		t.Fatal(err)
+	}
+	if currentCompletedTownReturnPendingSettlement(session) {
+		t.Fatal("real town op37 did not settle completed return")
+	}
 }

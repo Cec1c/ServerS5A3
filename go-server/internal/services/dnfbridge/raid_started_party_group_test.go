@@ -42,7 +42,7 @@ func TestStartedRaidFreePartyIgnoresSoloSeatsAndPreservesOtherParty(t *testing.T
 
 func TestStartedRaidFreePartyDoesNotStealOccupiedGroup(t *testing.T) {
 	raid := runtimeRaidState{Started: true, CurrentLayout: true, Members: []runtimeRaidMemberState{{CharID: 1, GroupIndex: 1}, {CharID: 2, GroupIndex: 2}}}
-	for group := byte(1); group <= 5; group++ {
+	for group := byte(1); group <= 10; group++ {
 		raid.Members = append(raid.Members, runtimeRaidMemberState{CharID: uint16(10 + group), GroupIndex: group})
 	}
 	party := alignedcmd.PartyState{PartyID: 7, UserID: 1, Members: []alignedcmd.PartyMemberState{{UserID: 1}, {UserID: 2}}}

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"longheng.io/server/internal/modules/dnf/channelcatalog"
-	"longheng.io/server/internal/modules/dnf/dnfenum"
 	"longheng.io/server/internal/modules/dnf/dungeoncmd"
 	dnfproto "longheng.io/server/internal/modules/dnf/protocol"
 	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
@@ -459,14 +458,11 @@ func TestCurrentDungeonNonEpicPieceStillEntersTheBag(t *testing.T) {
 		t.Fatal(err)
 	}
 	pickupPacket, rest := splitGameServerUpperPacket(t, connection.write.Bytes())
-	itemUpdate, trailing := splitGameServerUpperPacket(t, rest)
 	if pickupPacket.Header.MsgID != currentDungeonPickupResultOpcode ||
-		binary.LittleEndian.Uint16(pickupPacket.Body[16:18]) == currentEpicPiecePickupEffectSlot ||
-		itemUpdate.Header.MsgID != uint16(dnfenum.CmdPacketWalkoutPartyMember) ||
-		len(trailing) != 0 {
-		t.Fatalf("non-epic pickup header=%+v body=%x update=%+v trailing=%x",
-			pickupPacket.Header, pickupPacket.Body, itemUpdate.Header, trailing)
+		binary.LittleEndian.Uint16(pickupPacket.Body[16:18]) == currentEpicPiecePickupEffectSlot || len(rest) != 0 {
+		t.Fatalf("non-epic pickup header=%+v body=%x trailing=%x", pickupPacket.Header, pickupPacket.Body, rest)
 	}
+
 	inventory, found, err := repositories.Inventory.Load(context.Background(), "99")
 	if err != nil || !found || len(inventory.Slots) != 1 {
 		t.Fatalf("non-epic material must still reach the bag: found=%t slots=%+v err=%v", found, inventory.Slots, err)
@@ -500,14 +496,11 @@ func TestCurrentDungeonEpicPiecePickupHonoursOptOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	pickupPacket, rest := splitGameServerUpperPacket(t, connection.write.Bytes())
-	itemUpdate, trailing := splitGameServerUpperPacket(t, rest)
 	if pickupPacket.Header.MsgID != currentDungeonPickupResultOpcode ||
-		binary.LittleEndian.Uint16(pickupPacket.Body[16:18]) == currentEpicPiecePickupEffectSlot ||
-		itemUpdate.Header.MsgID == currentEpicPieceBalanceSyncOpcode ||
-		len(trailing) != 0 {
-		t.Fatalf("opt-out pickup header=%+v body=%x update=%+v trailing=%x",
-			pickupPacket.Header, pickupPacket.Body, itemUpdate.Header, trailing)
+		binary.LittleEndian.Uint16(pickupPacket.Body[16:18]) == currentEpicPiecePickupEffectSlot || len(rest) != 0 {
+		t.Fatalf("opt-out pickup header=%+v body=%x trailing=%x", pickupPacket.Header, pickupPacket.Body, rest)
 	}
+
 	inventory, found, err := repositories.Inventory.Load(context.Background(), "99")
 	if err != nil || !found || len(inventory.Slots) != 1 {
 		t.Fatalf("opt-out must restore the legacy bag behavior: found=%t slots=%+v err=%v", found, inventory.Slots, err)

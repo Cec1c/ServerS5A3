@@ -189,9 +189,8 @@ func TestR195LukeMapProjectionFailedSendDoesNotCommitCache(t *testing.T) {
 	}
 }
 
-// The native state-3 prompt is proven on the Luke controller only; Anton keeps
-// the historical full-map publication.
-func TestR195AntonMapProjectionKeepsFullMap(t *testing.T) {
+// Anton uses the same row delta and resubscription contract as Luke.
+func TestR195AntonMapProjectionUsesDeltaAndResubscribe(t *testing.T) {
 	f := newR195MapProjectionFixture(t, 1)
 	b := f.state.Battle
 	b.Dungeons = []raid.DungeonState{{ID: 210, State: 3}, {ID: 211, State: 0}}
@@ -201,7 +200,17 @@ func TestR195AntonMapProjectionKeepsFullMap(t *testing.T) {
 	b.ProgressVersion++
 	f.project(t, false, false)
 	maps := r195Map585(f.drain(t))
-	if len(maps) != 1 || maps[0][1] != 2 {
-		t.Fatalf("mode1 maps=%v want the full map", maps)
+	if len(maps) != 0 {
+		t.Fatalf("unchanged Anton rows repeated: %v", maps)
+	}
+	b.Dungeons[1].State = 1
+	b.ProgressVersion++
+	f.project(t, false, false)
+	if maps := r195Map585(f.drain(t)); len(maps) != 1 || maps[0][1] != 1 {
+		t.Fatalf("changed Anton row missing: %v", maps)
+	}
+	f.project(t, false, true)
+	if maps := r195Map585(f.drain(t)); len(maps) != 1 || maps[0][1] != 2 {
+		t.Fatalf("Anton resubscription not full: %v", maps)
 	}
 }

@@ -209,8 +209,8 @@ func TestReturnSelectLeaderACKDoesNotWaitForBlockedSurvivorWire(t *testing.T) {
 		t.Fatalf("leader is still in the runtime party after the ACK: %+v", snapshot)
 	}
 	rebuilt, found := manager.SnapshotByUser(1002, 0)
-	if !found || rebuilt.ID == h.partyID || rebuilt.Leader != 1002 || len(rebuilt.Members) != 1 || rebuilt.Members[0].UserID != 1002 {
-		t.Fatalf("survivor rebuild = found:%t snapshot:%+v; want a new party led by 1002", found, rebuilt)
+	if !found || rebuilt.ID != h.partyID || rebuilt.Leader != 1002 || len(rebuilt.Members) != 1 || rebuilt.Members[0].UserID != 1002 || rebuilt.Members[0].Slot != 1 {
+		t.Fatalf("survivor rebuild = found:%t snapshot:%+v; want the retained party led by 1002 in fixed slot 1", found, rebuilt)
 	}
 	if state := runtimePartyStateSnapshot(h.leader); state.PartyID != 0 {
 		t.Fatalf("leader client projection was not cleared before the ACK: %+v", state)

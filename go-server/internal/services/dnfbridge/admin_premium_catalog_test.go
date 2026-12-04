@@ -106,18 +106,21 @@ func TestAdminMembershipRelogProjectionBoundary(t *testing.T) {
 	if result.ExpireAt != now.Unix()+30*86400 {
 		t.Fatal(result)
 	}
+	if premium.ExpireAt(account, 17) != result.ExpireAt {
+		t.Fatal("persisted membership type 17 lost")
+	}
 	body := premium.SelectAckEntries(account, now)
 	found := false
 	for off := 1; off+9 <= len(body); off += 9 {
-		if body[off] == 17 {
+		if body[off] == 56 {
 			if int64(binary.LittleEndian.Uint64(body[off+1:])) != 30*86400 {
-				t.Fatalf("wrong 17 duration: %x", body)
+				t.Fatalf("wrong wire type 56 duration: %x", body)
 			}
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("no 17 in select body: %x", body)
+		t.Fatalf("no wire type 56 in select body: %x", body)
 	}
 	replay, err := premium.GrantAdminContract(&account, "candidate-character", 17, 30, "candidate-membership-17", now)
 	if err != nil || !replay.Replayed || replay.ExpireAt != result.ExpireAt {
