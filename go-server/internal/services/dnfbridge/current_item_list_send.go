@@ -240,7 +240,7 @@ func (s *Service) sendSelectedIncrementalItemSlotRefreshes(
 			// list 7 slot 191）客户端在库存界面模块 0x23082D3 直接闪退；同一批次里
 			// list 0 的爆竹行完全正常。这里改成延迟整容器下发（登录引导用的同一条
 			// list 7 容器包，已在 7:189/7:190 上验证），既保住宠物栏归属又不触发创建路径。
-			s.scheduleDeferredPetInventoryRefresh(session, operation, len(entries))
+			s.scheduleDeferredPetInventoryRefresh(session, operation, len(entries), false)
 			continue
 		}
 		if _, err := s.applyCurrentAvatarPVFTimeToEntries(ctx, entries); err != nil {
@@ -280,11 +280,12 @@ const currentPetInventoryRefreshDelay = 1500 * time.Millisecond
 // 注：2026-09-28 曾把同样的"整容器下发"推广到"领取邮件附件"后的 list 0，用来规避
 // 同址闪退；实机 A/B 证明**无效**（改走 msg_id=13 整容器之后客户端照崩），故已回退，
 // 详见 changlog.md 里该次实验的结论。领取邮件附件闪退的成因不在服务端下行形状。
-func (s *Service) scheduleDeferredPetInventoryRefresh(session *gameSession, operation string, entryCount int) {
+func (s *Service) scheduleDeferredPetInventoryRefresh(session *gameSession, operation string, entryCount int, refreshCreatureState bool) {
 	if s == nil || session == nil || session.connID == "" {
 		return
 	}
 	characterID := session.selectedCharacterID
+	generation := session.characterGeneration
 	if characterID == 0 {
 		return
 	}
@@ -300,6 +301,10 @@ func (s *Service) scheduleDeferredPetInventoryRefresh(session *gameSession, oper
 		return
 	}
 	name := fmt.Sprintf("pet-inventory-refresh-%s", session.connID)
+	if refreshCreatureState {
+		// 新宠物的状态刷新不能被一次普通宠物消耗品刷新覆盖。
+		name += "-creature-state"
+	}
 	s.logPacketEvent("game-pet-inventory-refresh-deferred",
 		"conn_id", session.connID,
 		"operation", operation,
@@ -309,7 +314,7 @@ func (s *Service) scheduleDeferredPetInventoryRefresh(session *gameSession, oper
 		"delay_ms", currentPetInventoryRefreshDelay.Milliseconds(),
 		"reason", "list7_op14_row_creation_crashes_client")
 	queue.ScheduleAfter(name, currentPetInventoryRefreshDelay, func(time.Time) {
-		if session.selectedCharacterID != characterID {
+		if session.selectedCharacterID != characterID || session.characterGeneration != generation {
 			return
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), currentRepositorySnapshotTimeout)
@@ -321,6 +326,13 @@ func (s *Service) scheduleDeferredPetInventoryRefresh(session *gameSession, oper
 				"operation", operation,
 				"char_id", characterID)
 			return
+		}
+		if refreshCreatureState {
+			if err := s.sendSelectedCreatureStateTableWithRefresh(session, operation, true); err != nil {
+				s.logWarn("dnfbridge pet state deferred send failed", "conn_id", session.connID,
+					"operation", operation, "char_id", characterID, "error", err)
+				return
+			}
 		}
 		if err := s.sendCurrentSceneItemList(session, uint16(dnfenum.CmdPacketLeaveParty), body); err != nil {
 			s.logWarn("dnfbridge pet inventory refresh deferred send failed",

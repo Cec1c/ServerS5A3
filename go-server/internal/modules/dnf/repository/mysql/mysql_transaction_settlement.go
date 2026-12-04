@@ -156,6 +156,7 @@ func (u *mysqlCharacterSettlementUnitOfWork) withinSettlement(ctx context.Contex
 		Skill:     &characterSettlementScopedSkillRepository{characterID: characterID, base: base.Skill},
 		Inventory: &characterSettlementScopedInventoryRepository{characterID: characterID, base: base.Inventory},
 		Equipment: &characterSettlementScopedEquipmentRepository{characterID: characterID, base: base.Equipment},
+		Pet:       &characterPetScopedPetRepository{characterID: characterID, base: base.Pet},
 	}
 	if owner != nil {
 		txGroup.Settings = repository.GuildSettlementSettings(base.Settings, receiptScope)

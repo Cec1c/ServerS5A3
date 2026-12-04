@@ -21,6 +21,58 @@ CAVE_VA = 0x072E8000
 CAVE_MAX = 0x8000
 STATE_VA = 0x072FCE00
 STATE_SIZE = 0x100
+WNDPROC_VA = 0x023E1850
+
+
+def executable_offset(raw: bytes, pe: pefile.PE, va: int, size: int = 1) -> int:
+    """Require file-backed executable bytes, rather than PE zero-fill or headers."""
+    rva = va - pe.OPTIONAL_HEADER.ImageBase
+    section = pe.get_section_by_rva(rva)
+    if section is None or not section.Characteristics & 0x20000000:
+        raise ValueError(f"Address 0x{va:08X} is not in an executable section")
+    delta = rva - section.VirtualAddress
+    if delta < 0 or delta + size > section.SizeOfRawData:
+        raise ValueError(f"Address 0x{va:08X} is not backed by executable file bytes")
+    offset = section.PointerToRawData + delta
+    if offset < 0 or offset + size > len(raw):
+        raise ValueError(f"Truncated executable bytes at 0x{va:08X}")
+    return offset
+
+
+def decode_wndproc_jump(preimage: bytes) -> int:
+    if len(preimage) != 5 or preimage[0] != 0xE9:
+        raise ValueError("WndProc entry must contain an existing E9 rel32 jump")
+    target = WNDPROC_VA + 5 + struct.unpack_from("<i", preimage, 1)[0]
+    if not 0 < target <= 0xFFFFFFFF:
+        raise ValueError("WndProc jump target is outside the 32-bit address space")
+    overwritten = [(WNDPROC_VA, 5), (CAVE_VA, CAVE_MAX), (STATE_VA, STATE_SIZE),
+                   (0x0385B7E0, 5), (0x0385E8B0, 5), (0x038285A0, 5)]
+    if any(start <= target < start + size for start, size in overwritten):
+        raise ValueError("WndProc target overlaps an ImeFix patch or state region")
+    return target
+
+
+def read_original_wndproc(raw: bytes, pe: pefile.PE, expected: int | None = None) -> tuple[int, bytes]:
+    if pe.FILE_HEADER.Machine != 0x14C or pe.OPTIONAL_HEADER.Magic != 0x10B:
+        raise ValueError("ImeFix requires an x86 PE32 input")
+    offset = executable_offset(raw, pe, WNDPROC_VA, 5)
+    preimage = raw[offset:offset + 5]
+    target = decode_wndproc_jump(preimage)
+    executable_offset(raw, pe, target)
+    if expected is not None and target != expected:
+        raise ValueError(f"WndProc target 0x{target:08X} differs from --orig-wndproc 0x{expected:08X}")
+    return target, preimage
+
+
+def receipt_original_wndproc(receipt: dict) -> int:
+    """Read new receipts and older receipts that recorded the original E9 bytes."""
+    edits = [edit for edit in receipt["edits"] if edit["name"] == "WndProc_entry"]
+    if len(edits) != 1 or int(edits[0]["va"], 16) != WNDPROC_VA:
+        raise ValueError("Receipt must contain one WndProc entry preimage")
+    target = decode_wndproc_jump(bytes.fromhex(edits[0]["before"]))
+    if "original_wndproc" in receipt and int(receipt["original_wndproc"], 16) != target:
+        raise ValueError("Receipt original WndProc differs from its entry preimage")
+    return target
 
 
 def sha256_bytes(b: bytes) -> str:
@@ -75,6 +127,7 @@ def compile_carrier(
     cl_path: pathlib.Path,
     link_path: pathlib.Path,
     includes: list[str],
+    original_wndproc: int,
 ) -> tuple[bytes, dict[str, int]]:
     env = dict(os.environ, TEMP=str(work_dir), TMP=str(work_dir))
     if includes:
@@ -100,6 +153,7 @@ def compile_carrier(
             "/Zl",
             "/EHs-c-",
             "/utf-8",
+            f"/DIMEFIX_ORIG_WNDPROC=0x{original_wndproc:08X}",
             "/c",
             str(source_path),
             f"/Fo{obj_path}",
@@ -183,6 +237,8 @@ def main() -> None:
     parser.add_argument("--msvc-dir", type=pathlib.Path, default=None, help="MSVC toolset directory (e.g. .../MSVC/14.44.35207)")
     parser.add_argument("--ucrt-include", type=pathlib.Path, default=None, help="Windows Kits ucrt include directory")
     parser.add_argument("--expected-base-sha256", default="", help="Optional strict SHA-256 check on --input")
+    parser.add_argument("--orig-wndproc", type=lambda value: int(value, 0), default=None,
+                        help="Assert the original WndProc target (default: decode the input E9 jump)")
     args = parser.parse_args()
 
     base_exe = args.input.resolve(strict=True)
@@ -198,9 +254,11 @@ def main() -> None:
     if args.expected_base_sha256 and base_sha.lower() != args.expected_base_sha256.lower():
         raise RuntimeError(f"Unexpected base EXE SHA-256: {base_sha} != {args.expected_base_sha256}")
 
+    pe = pefile.PE(data=raw, fast_load=True)
+    original_wndproc, wndproc_preimage = read_original_wndproc(raw, pe, args.orig_wndproc)
     cl_path, link_path, includes = resolve_toolchain(args.msvc_dir, args.ucrt_include)
     with tempfile.TemporaryDirectory(prefix="imefix-build-") as tmp_name:
-        payload, syms = compile_carrier(source_path, pathlib.Path(tmp_name), cl_path, link_path, includes)
+        payload, syms = compile_carrier(source_path, pathlib.Path(tmp_name), cl_path, link_path, includes, original_wndproc)
 
     wndproc_va = syms["_ImeFixWndProc@16"]
     hook_single_va = syms["_HookSingleEditProcess"]
@@ -213,7 +271,6 @@ def main() -> None:
     print(f"  HookMultiEditProcess  = 0x{hook_multi_va:08X}")
     print(f"  HookControlDestroy    = 0x{hook_dtor_va:08X}")
 
-    pe = pefile.PE(data=raw, fast_load=True)
     ib = pe.OPTIONAL_HEADER.ImageBase
     out = bytearray(raw)
     edits = []
@@ -266,9 +323,9 @@ def main() -> None:
     # 1. Write carrier into .fix101 zero RX cave @ 0x072E8000
     patch_va("imefix_carrier_payload", CAVE_VA, bytes(len(payload)), payload)
 
-    # 2. Hook WndProc 0x023E1850 (currently jmp 0x072E5880) -> jmp ImeFixWndProc
-    rel_wnd = wndproc_va - (0x023E1850 + 5)
-    patch_va("WndProc_entry", 0x023E1850, bytes.fromhex("e92b40f004"), struct.pack("<Bi", 0xE9, rel_wnd))
+    # 2. Preserve the input's existing WndProc chain as the carrier's tail target.
+    rel_wnd = wndproc_va - (WNDPROC_VA + 5)
+    patch_va("WndProc_entry", WNDPROC_VA, wndproc_preimage, struct.pack("<Bi", 0xE9, rel_wnd))
 
     # 3. Hook CEdit::Process 0x0385B7E0 -> jmp HookSingleEditProcess
     rel_s = hook_single_va - (0x0385B7E0 + 5)
@@ -300,6 +357,7 @@ def main() -> None:
         "cave_va": hex(CAVE_VA),
         "state_va": hex(STATE_VA),
         "carrier_size": len(payload),
+        "original_wndproc": hex(original_wndproc),
         "symbols": {k: hex(v) for k, v in syms.items()},
         "edits": edits,
     }

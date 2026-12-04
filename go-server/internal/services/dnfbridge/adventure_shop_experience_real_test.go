@@ -93,7 +93,7 @@ func TestRealPVFAdventureShopExperienceSynchronizesAcrossCapsules(t *testing.T) 
 	for _, frame := range splitAllCurrentGameServerUpperPackets(t, p.conn.(*bufferConn).write.Bytes()) {
 		if frame.Header.MsgID == 1339 {
 			pushes++
-			assertInfo(frame.Body, wantGrowth, 1_000_000)
+			assertInfo(frame.Body, wantGrowth, 10_000_000)
 		}
 	}
 	if pushes != 0 || !r.monsterAdventureInfoPending || wantGrowth%config.Capsule.MaximumExperience == 0 {
@@ -108,7 +108,7 @@ func TestRealPVFAdventureShopExperienceSynchronizesAcrossCapsules(t *testing.T) 
 	if len(frames) != 1 || frames[0].Header.MsgID != 1401 || frames[0].Body[0] != 1 {
 		t.Fatal("战斗中打开冒险团失败")
 	}
-	assertInfo(frames[0].Body[1:], wantGrowth, 1_000_000)
+	assertInfo(frames[0].Body[1:], wantGrowth, 10_000_000)
 	// 同账号的68级角色重新打开页面，检查账号累计不依赖当前满级角色快照。
 	c, _, err := repos.Character.Load(ctx, "99")
 	if err != nil {
@@ -137,40 +137,34 @@ func TestRealPVFAdventureShopExperienceSynchronizesAcrossCapsules(t *testing.T) 
 	if len(frames) != 1 || frames[0].Header.MsgID != 1401 || frames[0].Body[0] != 1 {
 		t.Fatal("未满级角色打开冒险团失败")
 	}
-	assertInfo(frames[0].Body[1:], wantGrowth, 1_000_000)
+	assertInfo(frames[0].Body[1:], wantGrowth, 10_000_000)
 	p.conn.(*bufferConn).write.Reset()
 	if err := s.handleCurrentAdventureGrowthCapsule(p, nil); err != nil {
 		t.Fatal(err)
 	}
 	c, _, _ = repos.Character.Load(ctx, "100")
-	if c.Stats["exp"] != int64(config.Capsule.GrantedExperience) {
+	if c.Stats["exp"] != 10_000_000 {
 		t.Fatalf("未满级角色领取经验失败：%+v", c)
 	}
 	pushes = 0
 	for _, frame := range splitAllCurrentGameServerUpperPackets(t, p.conn.(*bufferConn).write.Bytes()) {
 		if frame.Header.MsgID == 1339 {
 			pushes++
-			assertInfo(frame.Body, wantGrowth-config.Capsule.MinimumExperience, 1_000_000)
+			assertInfo(frame.Body, wantGrowth-config.Capsule.MaximumExperience, 0)
 		}
 	}
 	if pushes != 1 {
 		t.Fatal("领取后未同步账号剩余经验及实际领取经验")
 	}
-	// 一次领取的页面经验必须与实际奖励一致；领完所有完整档位后显示0。
-	for i := 0; i < 9; i++ {
-		p.conn.(*bufferConn).write.Reset()
-		if err := s.handleCurrentAdventureGrowthCapsule(p, nil); err != nil {
-			t.Fatal(err)
-		}
-	}
-	remaining := wantGrowth - config.Capsule.MinimumExperience*10
+	// 一次领取整颗后，只保留三次击杀尚不足一档的余数。
+	remaining := wantGrowth - config.Capsule.MaximumExperience
 	account, _, err := repos.Account.Load(ctx, "account-1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	loaded, err := adventuregroup.ParseRuntimeState(account, config, s.gameplayNow())
 	if err != nil || loaded.GrowthExperience != remaining {
-		t.Fatalf("领完十档余额错误：%+v %v", loaded, err)
+		t.Fatalf("领取整颗后余额错误：%+v %v", loaded, err)
 	}
 	for _, frame := range splitAllCurrentGameServerUpperPackets(t, p.conn.(*bufferConn).write.Bytes()) {
 		if frame.Header.MsgID == 1339 {
@@ -184,5 +178,5 @@ func TestRealPVFAdventureShopExperienceSynchronizesAcrossCapsules(t *testing.T) 
 	if after.Metadata[adventuregroup.RuntimeStateMetadataKey] != account.Metadata[adventuregroup.RuntimeStateMetadataKey] {
 		t.Fatal("不足一档时仍扣除了胶囊经验")
 	}
-	t.Logf("真实PVF：单格%d、十格总量%d；三怪累计%d，骁勇余数%d；68级角色按页面预告领取1,000,000经验，剩余累计扣除一档后仍可继续领取", config.Capsule.MaximumExperience, adventuregroup.CapsuleTotalCapacity(config.Capsule), wantGrowth, wantBrave)
+	t.Logf("真实PVF：单格%d、十格总量%d；三怪累计%d，骁勇余数%d；68级角色按页面预告领取10,000,000经验，扣除整颗并保留不足一档的余数", config.Capsule.MaximumExperience, adventuregroup.CapsuleTotalCapacity(config.Capsule), wantGrowth, wantBrave)
 }

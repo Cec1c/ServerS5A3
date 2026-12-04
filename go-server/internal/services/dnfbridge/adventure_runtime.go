@@ -672,7 +672,9 @@ func (s *Service) handleCurrentAdventureGrowthCapsule(session *gameSession, body
 		tables,
 		state.Character.Level,
 		uint32(preAwardExperience),
-		state.Config.Capsule.GrantedExperience,
+		// Preload for the maximum single claim; the transaction below derives
+		// its actual award from the fresh account balance.
+		adventuregroup.CapsuleClaimExperience(state.Config.Capsule, state.Config.Capsule.MaximumExperience),
 	)
 	if err != nil {
 		return s.sendGameUpperFailure(session, currentAdventureGrowthCapsuleMsgID, currentAdventureGenericFailureCode)
@@ -706,7 +708,11 @@ func (s *Service) handleCurrentAdventureGrowthCapsule(session *gameSession, body
 			return errCurrentAdventureRequestInvalid
 		}
 		runtime, err := adventuregroup.ParseRuntimeState(account, state.Config, now)
-		if err != nil || !runtime.ConsumeCapsule(state.Config) {
+		if err != nil {
+			return errCurrentAdventureRequestInvalid
+		}
+		grantedExperience := adventuregroup.CapsuleClaimExperience(capsule, runtime.GrowthExperience)
+		if !runtime.ConsumeCapsule(state.Config) {
 			return errCurrentAdventureRequestInvalid
 		}
 		currentExperience := character.Stats["exp"]
@@ -717,7 +723,7 @@ func (s *Service) handleCurrentAdventureGrowthCapsule(session *gameSession, body
 			tables,
 			character.Level,
 			uint32(currentExperience),
-			capsule.GrantedExperience,
+			grantedExperience,
 			skill.Points,
 			currentAdventureCharacterLevelCap,
 		)
@@ -728,7 +734,7 @@ func (s *Service) handleCurrentAdventureGrowthCapsule(session *gameSession, body
 			tables,
 			character.Level,
 			uint32(currentExperience),
-			capsule.GrantedExperience,
+			grantedExperience,
 		)
 		if err != nil {
 			return err

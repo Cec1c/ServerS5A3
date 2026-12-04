@@ -111,7 +111,7 @@ func TestParseReadsGrowtypeMaximumLevelAndLevelInterval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	definition, err := parseSkill(0, 77, "skill/test.skl", document)
+	definition, err := parseSkill(0, 77, "skill/test.skl", document, false)
 	if err != nil {
 		t.Fatal(err)
 	}

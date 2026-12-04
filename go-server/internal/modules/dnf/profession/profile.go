@@ -17,7 +17,7 @@ import (
 	"longheng.io/server/internal/modules/dnf/skillcmd"
 )
 
-const DefaultCharacterList = "character/character.lst"
+const DefaultCharacterList = dnfpvf.CharacterList
 
 var (
 	ErrSourceRequired = errors.New("dnf profession PVF source is required")
@@ -42,13 +42,14 @@ type Grant struct {
 }
 
 type jobProfile struct {
-	initial            []Grant
-	grow               map[byte][]Grant
-	growSupported      map[byte]bool
-	awakening          map[byte]map[byte][]Grant
-	awakeningSupported map[byte]map[byte]bool
-	displayNames       map[byte]string
-	awakeningNames     map[byte]map[byte]string
+	fifthBranchDeclared bool
+	initial             []Grant
+	grow                map[byte][]Grant
+	growSupported       map[byte]bool
+	awakening           map[byte]map[byte][]Grant
+	awakeningSupported  map[byte]map[byte]bool
+	displayNames        map[byte]string
+	awakeningNames      map[byte]map[byte]string
 }
 
 type Profiles struct {
@@ -101,6 +102,10 @@ func LoadProfiles(ctx context.Context, source Source, catalog *dnfskill.Table) (
 		if err != nil {
 			return nil, fmt.Errorf("parse profession profile job=%d path=%s: %w", job, charPath, err)
 		}
+		if job == 0 && !profile.fifthBranchDeclared {
+			delete(profile.growSupported, 5)
+			delete(profile.awakeningSupported, 5)
+		}
 		profiles.missingSkillGrants += countMissingProfileSkills(catalog, job, profile)
 		profiles.jobs[job] = profile
 	}
@@ -127,6 +132,12 @@ func (p *Profiles) Snapshot() Snapshot {
 		}
 	}
 	return out
+}
+
+// SwordGhostEnabled uses the same parsed CHR grant signature as skill and quest.
+func (p *Profiles) SwordGhostEnabled() bool {
+	profile, ok := p.profile(0)
+	return ok && profile.fifthBranchDeclared
 }
 
 func (p *Profiles) Initial(job byte) ([]Grant, bool) {
@@ -268,6 +279,7 @@ func grantsAtCharacterLevel(catalog *dnfskill.Table, job byte, characterLevel in
 // PlanTransition applies one detached quest reward to the transaction's
 // current packed grow_type. Section presence in character/*.chr is the source
 // of truth, including branch-zero awakenings whose free-grant lists are empty.
+// Job 0 branch 5 additionally requires the Sword Ghost grant signature.
 func (p *Profiles) PlanTransition(job byte, current byte, request Request) (Transition, error) {
 	profile, ok := p.profile(job)
 	if !ok {
@@ -322,6 +334,12 @@ func parseJobProfile(text string) (jobProfile, error) {
 	if err != nil {
 		return jobProfile{}, err
 	}
+	profile.fifthBranchDeclared = doc.HasSwordGhostBranch()
+	for n := 1; n <= 16; n++ {
+		if _, ok := doc.Section("growtype " + strconv.Itoa(n)); ok {
+			profile.growSupported[byte(n-1)] = true
+		}
+	}
 	for index, name := range doc.Texts("growtype name") {
 		if index > math.MaxUint8 {
 			break
@@ -342,7 +360,6 @@ func parseJobProfile(text string) (jobProfile, error) {
 			continue
 		}
 		firstGrowType := byte(n - 1)
-		profile.growSupported[firstGrowType] = true
 		segmentEnd := len(text)
 		if index+1 < len(growMatches) {
 			segmentEnd = growMatches[index+1][0]

@@ -60,6 +60,10 @@ func (s *Service) loadOrBackfillCurrentSceneSkillRecord(ctx context.Context, rep
 		if err != nil {
 			return dnfrepo.SkillRecord{}, false, err
 		}
+		record, err = s.repairCurrentSwordGhostFreeGrants(ctx, repos, character, job, record)
+		if err != nil {
+			return dnfrepo.SkillRecord{}, false, err
+		}
 		record, err = s.repairCurrentSceneSkillLevelCaps(ctx, repos, character, record)
 		if err != nil {
 			return dnfrepo.SkillRecord{}, false, err

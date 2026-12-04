@@ -23,6 +23,7 @@ type memoryCharacterSettlementUnitOfWork struct {
 	skills           repository.SkillRepository
 	settings         repository.SettingsRepository
 	mailbox          repository.MailboxRepository
+	pets             repository.PetRepository
 }
 
 func (u *memoryCharacterSettlementUnitOfWork) WithinCharacterSettlement(
@@ -195,6 +196,17 @@ func (u *memoryCharacterSettlementUnitOfWork) withinSettlement(ctx context.Conte
 		Equipment:        equipmentTx,
 		Skill:            skillTx,
 	}
+	var pet repository.PetRecord
+	var petExists bool
+	var petTx *memoryPetTransaction
+	if u.pets != nil {
+		pet, petExists, err = u.pets.Load(ctx, characterID)
+		if err != nil {
+			return err
+		}
+		petTx = &memoryPetTransaction{characterID: characterID, record: repository.ClonePet(pet), exists: petExists}
+		txGroup.Pet = petTx
+	}
 	if owner != nil {
 		txGroup.Settings = guildSettingsSet
 		if mailboxTx != nil {
@@ -264,6 +276,14 @@ func (u *memoryCharacterSettlementUnitOfWork) withinSettlement(ctx context.Conte
 			dirty         bool
 			save, restore func() error
 		}{accountTx.dirty, func() error { return u.account.Save(ctx, accountTx.record) }, func() error { return restoreAccountRecord(u.account, accountID, account, accountExists, true) }})
+	}
+	if petTx != nil {
+		writes = append(writes, struct {
+			dirty         bool
+			save, restore func() error
+		}{petTx.dirty, func() error { return u.pets.Save(ctx, petTx.record) }, func() error {
+			return restorePetRecordIfDirty(u.pets, characterID, pet, petExists, true)
+		}})
 	}
 	for _, w := range writes {
 		if !w.dirty {

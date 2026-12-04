@@ -36,7 +36,10 @@ static constexpr WPARAM kIMN_CLOSECANDIDATE     = 0x0004;
 static constexpr DWORD  kNI_CLOSECANDIDATE      = 0x0011;
 
 // 90-client verified addresses
-static constexpr uintptr_t kOrigWndProcChain       = 0x072E5880;
+#ifndef IMEFIX_ORIG_WNDPROC
+#error IMEFIX_ORIG_WNDPROC must be decoded from the input EXE by the build script
+#endif
+static constexpr uintptr_t kOrigWndProcChain       = IMEFIX_ORIG_WNDPROC;
 static constexpr uintptr_t kImeStateObject         = 0x0568DCB0;
 static constexpr uintptr_t kImeMessageDispatch     = 0x03860EE0;
 static constexpr uintptr_t kImeHideCandidate       = 0x0385F970;

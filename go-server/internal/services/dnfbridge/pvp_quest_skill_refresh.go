@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	pvp "longheng.io/server/internal/modules/dnf/pvp"
+	"longheng.io/server/internal/modules/dnf/quest"
 	repo "longheng.io/server/internal/modules/dnf/repository"
 	"longheng.io/server/internal/modules/dnf/skillcmd"
 )
@@ -12,7 +13,8 @@ import (
 // 任务奖励的普通技能快照不能覆盖仍在使用的道场技能。2674的原生领奖
 // 会清理训练状态，因此在玩家作出复制/还原选择前恢复已持久化的模式0。
 // 已收到1266模式1/2时不重开教学模式；PK频道仍投影PK两页，不能把关闭当作同意复制。
-func (s *Service) sendCurrentPVPDojoQuestSkillRefresh(session *gameSession, character repo.CharacterRecord) (bool, error) {
+func (s *Service) sendCurrentPVPDojoQuestSkillRefresh(session *gameSession, result quest.FinishCommitResult) (bool, error) {
+	character := result.PostCommitCharacter
 	dojo := currentPVPDojoScene(session) && pvp.DojoSkillMode(character) == 0
 	if !dojo && (session == nil || !isPVPChannel(session.channel)) {
 		return false, nil
@@ -27,18 +29,28 @@ func (s *Service) sendCurrentPVPDojoQuestSkillRefresh(session *gameSession, char
 	if err != nil {
 		return true, err
 	}
-	record, _, err = s.syncCurrentSceneSkillPointLedger(ctx, skillcmd.DojoRepositories(repos, session.accountID, character.CharacterID), character, record)
-	if err != nil {
-		return true, err
-	}
-	backup, err := buildCurrentPVPDojoSkills(record)
-	if err != nil {
-		return true, err
-	}
-	commands := s.loadSkillCommandProjection(ctx, repos, character.CharacterID)
-	body, _, err := buildCurrentSceneSkillInfoBody(record, record.Layouts[repo.ActiveSkillTree(record)], commands)
-	if err != nil {
-		return true, err
+	// 剑影完成普通道场阶段时，荣誉经验更新只需角色状态。技能页在
+	// 进道场时已初始化。实际改变点数的 2674 领奖仍恢复道场技能。
+	s.questCatalogMu.Lock()
+	swordGhostTraining := s.questCatalog.IsSwordGhostPVPTrainingQuest(character, result.QuestID)
+	s.questCatalogMu.Unlock()
+	stateOnly := dojo && swordGhostTraining &&
+		result.NewLevel == result.PreviousLevel && result.SPDelta == 0 && result.TPDelta == 0 && !result.HasExpertJob
+	var backup, body []byte
+	if !stateOnly {
+		record, _, err = s.syncCurrentSceneSkillPointLedger(ctx, skillcmd.DojoRepositories(repos, session.accountID, character.CharacterID), character, record)
+		if err != nil {
+			return true, err
+		}
+		backup, err = buildCurrentPVPDojoSkills(record)
+		if err != nil {
+			return true, err
+		}
+		commands := s.loadSkillCommandProjection(ctx, repos, character.CharacterID)
+		body, _, err = buildCurrentSceneSkillInfoBody(record, record.Layouts[repo.ActiveSkillTree(record)], commands)
+		if err != nil {
+			return true, err
+		}
 	}
 	state := buildCurrentFinishLoadingCharacterStateBody(character, record.Points)
 	if len(state) != currentFinishLoadingCharacterStateBodySize {
@@ -46,6 +58,9 @@ func (s *Service) sendCurrentPVPDojoQuestSkillRefresh(session *gameSession, char
 	}
 	if err := s.sendGameUpperRawClass(session, currentDungeonCharacterStateMsgID, state, 0); err != nil {
 		return true, err
+	}
+	if stateOnly {
+		return true, nil
 	}
 	if dojo {
 		if err := s.sendGameUpperRawClass(session, currentPVPDojoSkillStateMsgID, []byte{0}, 0); err != nil {

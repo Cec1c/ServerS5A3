@@ -9,7 +9,8 @@ import (
 
 func pvpTrainingInitialTrigger(d Definition) (uint32, bool) {
 	switch d.Path {
-	case "n_quest/pvp/pvp_tookuk_03.qst", "n_quest/pvp/pvp_tookuk_04.qst", "n_quest/pvp/pvp_tookuk_05.qst":
+	case "n_quest/pvp/pvp_tookuk_03.qst", "n_quest/pvp/pvp_tookuk_04.qst", "n_quest/pvp/pvp_tookuk_05.qst",
+		"n_quest/pvp/pvp_poonwoona_02.qst", "n_quest/pvp/pvp_poonwoona_03.qst", "n_quest/pvp/pvp_poonwoona_04.qst":
 	default:
 		return 0, false
 	}

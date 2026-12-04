@@ -8,7 +8,7 @@
 
 面向 `official-24.9` 客户端的 DNF90 Go 游戏服务端：在 Linux 容器环境中运行游戏服务与 MariaDB 存档，支持 Windows 玩家通过登录器连接。
 
-[构建与部署指南](Docs/BUILD_AND_DEPLOY.md) ｜ [Docker 运行配置包必读](Docs/DOCKER_RUNTIME_REFERENCE.md) ｜ [常见假 BUG 速查](#常见假-bug-与运行开关速查) ｜ [120 频道表必读](Docs/CHANNEL_TABLE_DEPLOYMENT.md) ｜ [PVF 与配套客户端](https://github.com/Cec1c/ServerS5A3/releases)
+[构建与部署指南](Docs/BUILD_AND_DEPLOY.md) ｜ [Docker 运行配置包必读](Docs/DOCKER_RUNTIME_REFERENCE.md) ｜ [常见假 BUG 速查](#常见假-bug-与运行开关速查) ｜ [120 频道表必读](Docs/CHANNEL_TABLE_DEPLOYMENT.md) ｜ [V218 公开双版本导入包（2026-12-04）](https://github.com/Cec1c/ServerS5A3/releases/tag/client-v218-public-dual-release-20261204)
 
 [PurpleMagic 登录器与 GM](https://github.com/Cec1c/PurpleMagic) ｜ [报告问题](https://github.com/Cec1c/ServerS5A3/issues/new/choose) ｜ [参与贡献](CONTRIBUTING.md)
 
@@ -36,7 +36,7 @@
 
 ## 快速开始：使用 Docker 运行配置包
 
-先按[累计公开功能搭建入口](Docs/PUBLIC_FEATURE_DEPLOYMENT_20261123.md)下载并核验完整配套包，再把其中 `DNF.exe` 与 `Script.pvf` 交给搭建入口。累计包已经包含此前分散配方；V212、V215、V216 原版缺少后续功能，不能替代当前累计包。
+最新推荐配套为 [V218 公开双版本导入包（2026-12-04）](https://github.com/Cec1c/ServerS5A3/releases/tag/client-v218-public-dual-release-20261204)。先在完整 `official-24.9` 客户端上安装并核验 [V217 覆盖底包](https://github.com/Cec1c/ServerS5A3/releases/tag/client-v217-public-native-cumulative-20261123)，再二选一覆盖无剑影 Pack A 或含剑影 Pack B。两包共用同一份最新 `master` 服务端，将所选同包的 `DNF.exe` 与 `Script.pvf` 交给搭建入口；步骤与摘要见 [V218 双版本客户端导入包与切换说明](Docs/PUBLIC_DUAL_CLIENT_RELEASE_20261204.md)。
 
 ### 方式一：把仓库和配置包交给编程 Agent 自动部署（推荐）
 
@@ -48,7 +48,7 @@
 服务器连接信息和 Windows 客户端目录由我提供。
 
 要求：
-1. 按 Docs/PUBLIC_FEATURE_DEPLOYMENT_20261123.md 准备累计六项配套资源，核对目标机器、源码提交、数据库容量及 EXE/PVF 摘要。Docker prepare 用 --client-dir 指向服务端可读取的配套 DNF.exe 目录。
+1. 按 Docs/PUBLIC_DUAL_CLIENT_RELEASE_20261204.md 先安装 V217 底包，再二选一覆盖 V218 Pack A 或 Pack B；两包共用最新 master 服务端。核对目标机器、源码提交、数据库容量及同包 EXE/PVF 摘要。Docker prepare 用 --client-dir 指向服务端可读取的配套 DNF.exe 目录，并保留 V217 所需 DLL。
 2. 使用 deploy/docker/manage.sh 构建镜像并执行首次 prepare，默认使用 go-server/internal/services/dnfbridge/testdata/channel_info.etc（统一120频道外部表）；显式指定的表须匹配同一摘要，不能提取PVF目录代替。
 3. 配套新实例自动应用推荐配置，赛马 2365 默认关闭。旧配套实例可用 prepare --apply-recommended 补缺，检查 2365 的旧数据库保存值。公网搭建另设 --public-host，核对玩家通告地址、端口转发及登录器入口。
 4. 启动容器后，按 Docs/DOCKER_RUNTIME_REFERENCE.md 读取实际 DNF90Server 进程的 /proc/<pid>/environ 与活动生效状态核对无误。
@@ -91,9 +91,11 @@ curl http://127.0.0.1:17002/api/status
 
 ## 下载配套 PVF 与客户端 EXE
 
-当前开箱即用的完整配套包为 [2026-11-23 累计配套包](https://github.com/Cec1c/ServerS5A3/releases/tag/client-v217-public-native-cumulative-20261123)（V217），包含 `DNF.exe`、`Script.pvf`、三个 DLL 与界面 NPK。按[累计搭建说明](Docs/PUBLIC_FEATURE_DEPLOYMENT_20261123.md)核验清单、安装资源并检查新旧实例配置。
+当前推荐配套为 [V218 公开双版本导入包（2026-12-04）](https://github.com/Cec1c/ServerS5A3/releases/tag/client-v218-public-dual-release-20261204)：**Pack A 无剑影纯净版 / Pack B 含剑影完整版，二选一，共用同一份最新 `master` 服务端与 Docker 镜像**。服务端按实际 PVF 自动识别剑影能力。完整内容、安装步骤与 SHA-256 见 [V218 双版本客户端导入包与切换说明](Docs/PUBLIC_DUAL_CLIENT_RELEASE_20261204.md)。
 
-后续 [2026-11-27 选定公开批次](Docs/SELECTED_PUBLICATION_20261127.md)（武器幻化与皮肤仓库、追忆天空 14 选项与职业映射清理、组队黑屏与 D3D 恢复）目前以**服务端源码 + 资源配方 + [武器外观 5 个 NPK](https://github.com/Cec1c/ServerS5A3/releases/tag/selected-resources-20261127)** 形式公开，尚未打包成替换 V217 的新完整客户端 EXE 成品；如需开启武器幻化或客户端黑屏恢复，请先阅读 [2026-11-27 公开范围与边界](Docs/SELECTED_PUBLICATION_20261127.md) 了解前驱客户端依赖。
+[V217 累计配套包](https://github.com/Cec1c/ServerS5A3/releases/tag/client-v217-public-native-cumulative-20261123)保留为两包共同的覆盖底包，包含 `DNF.exe`、`Script.pvf`、三个 DLL 与界面 NPK；先按 [V217 搭建说明](Docs/PUBLIC_FEATURE_DEPLOYMENT_20261123.md)核验并安装，再覆盖所选 V218 包。V217 和 V218 都基于已有完整 `official-24.9` 客户端，V218 不替换底包 DLL，A/B 不能混装。
+
+V218 两包已累计 [11-27 公开批次](Docs/SELECTED_PUBLICATION_20261127.md)的武器幻化及后续 IME V217、N01–N23、罗什 v3、城镇 FPS、账号统计 V2 和成长胶囊确认修复；Pack B 另含完整纯剑影与配套帧率、二觉黑屏、换图崩溃修复。旧独立配方和 [武器外观 NPK Release](https://github.com/Cec1c/ServerS5A3/releases/tag/selected-resources-20261127)保留作历史与重建依据。
 
 旧 V212/V215/V216 及历次资源 Release 保留作历史和配方输入。它们不包含全部后续公开修复，不能仅凭 Releases 的 Latest 标记选作当前完整交付。[GitGud](https://gitgud.io/16ww/servers5a3/-/releases)是异步镜像，权威源码和本批下载以 GitHub 的明确版本及摘要为准。
 

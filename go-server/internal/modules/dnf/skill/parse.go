@@ -9,7 +9,7 @@ import (
 	dnfpvf "longheng.io/server/internal/modules/dnf/pvf"
 )
 
-func parseSkill(job byte, id uint16, skillPath string, doc *dnfpvf.Document) (Skill, error) {
+func parseSkill(job byte, id uint16, skillPath string, doc *dnfpvf.Document, swordGhostEnabled bool) (Skill, error) {
 	kind := firstText(doc, "skill type", "type", "kind")
 	fixedLevelBase, fixedLevelSkill := doc.Int("fixed level skill")
 	// The real QA PVF uses a container with no integer after its header.
@@ -42,7 +42,7 @@ func parseSkill(job byte, id uint16, skillPath string, doc *dnfpvf.Document) (Sk
 		MaximumLevel:                firstIntValue(doc, "maximum level", "max level"),
 		GrowtypeMaximumLevels:       intValues(doc, "growtype maximum level"),
 		SecondGrowtypeMaximumLevels: intValues(doc, "second growtype maximum level"),
-		LevelInterval:               firstIntValue(doc, "level interval"),
+		LevelInterval:               importedSwordmanLevelInterval(job, id, doc, swordGhostEnabled),
 		FixedLevelSkill:             fixedLevelSkill,
 		FixedLevelBase:              int(fixedLevelBase),
 		FixedLevelInterval:          fixedLevelInterval,
@@ -65,6 +65,23 @@ func parseSkill(job byte, id uint16, skillPath string, doc *dnfpvf.Document) (Sk
 		definition.Name = definition.Path
 	}
 	return definition, nil
+}
+
+// importedSwordmanLevelInterval只适配新增剑影281—317的来源字段。
+// 全局改用required level range会影响既有技能的登录等级修复，留待独立核对；
+// 本轮保持旧职业/旧技能解析。显式level interval（含0或空段）始终优先。
+func importedSwordmanLevelInterval(job byte, id uint16, doc *dnfpvf.Document, swordGhostEnabled bool) int {
+	if _, present := doc.Section("level interval"); present {
+		return firstIntValue(doc, "level interval")
+	}
+	if !swordGhostEnabled || job != 0 || id < 281 || id > 317 {
+		return 0
+	}
+	values := doc.Ints("required level range")
+	if len(values) == 1 && values[0] > 0 {
+		return int(values[0])
+	}
+	return 0
 }
 
 func parsePrerequisites(doc *dnfpvf.Document) ([]Prerequisite, error) {

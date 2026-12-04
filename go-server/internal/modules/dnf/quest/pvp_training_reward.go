@@ -105,46 +105,10 @@ func (o *Owner) ApplyPVPTrainingReward(ctx context.Context, catalog *Catalog, ac
 		if !known || !isActiveQuestStatus(state.Status) || state.Extra["pvf_path"] != d.Path || (state.ProgressValue != 1<<18 && state.ProgressValue != 0) {
 			return ErrPVPTrainingRewardNotReady
 		}
-		inventory, found, err := tx.Inventory.Load(ctx, characterID)
-		if err != nil {
+		result, err = o.ensurePVPTrainingBook(ctx, tx, character, d, &state, now, allocate)
+		if err != nil || !result.Granted {
 			return err
 		}
-		if !found {
-			inventory = repo.InventoryRecord{CharacterID: characterID}
-		}
-		if inventory.CharacterID != characterID {
-			return ErrOwnerUnavailable
-		}
-		inventory = repo.CloneInventory(inventory)
-		itemID := d.SubReward[0]
-		for key, stack := range inventory.Slots {
-			slot, main := parseFinishMainInventorySlotKey(key)
-			if main && !repo.IsAccountSharedInventorySlot(repo.MainInventoryListType, int16(slot)) && stack.ItemID == itemID && stack.Count > 0 {
-				result = PVPTrainingRewardResult{ItemID: itemID, Inventory: inventory}
-				return nil
-			}
-		}
-		// 角色级账本跨放弃/重接保留；物品转出或丢弃后不能靠重放领取刷物品。
-		if character.Stats[pvpTrainingRewardLedger] != 0 || state.Extra["pvp_training_sub_reward"] != "" || state.ProgressValue != 1<<18 {
-			return ErrPVPTrainingRewardNotReady
-		}
-		if err := repo.BindInventoryContainerState(ctx, o.repositories.Settings, &inventory); err != nil {
-			return err
-		}
-		items, err := allocateFinishRewardItems(&inventory, []RewardItemRule{{ItemID: itemID, Count: 1}}, allocate, FinishItemGrantRequest{
-			QuestID: d.ID, CompletionKey: fmt.Sprintf("pvp-training-sub-reward/%s/%d", characterID, d.ID), Source: "quest_pvf:" + d.Path + "[sub reward]",
-		})
-		if err != nil {
-			return err
-		}
-		if len(items) != 1 || items[0].ItemID != itemID || items[0].Delta != 1 {
-			return ErrQuestRewardMalformed
-		}
-		inventory.UpdatedAt = now
-		if state.Extra == nil {
-			state.Extra = map[string]string{}
-		}
-		state.Extra["pvp_training_sub_reward"] = "granted"
 		state.UpdatedAt = now
 		if field == repo.QuestFieldStates {
 			quests.States[d.ID] = state
@@ -152,25 +116,69 @@ func (o *Owner) ApplyPVPTrainingReward(ctx context.Context, catalog *Catalog, ac
 			quests.Progress[d.ID] = state
 		}
 		quests.UpdatedAt = now
-		character = repo.CloneCharacter(character)
-		if character.Stats == nil {
-			character.Stats = map[string]int64{}
-		}
-		character.Stats[pvpTrainingRewardLedger] = itemID
-		if err := repo.SaveInventoryFields(ctx, tx.Inventory, inventory, repo.InventoryFieldSlots); err != nil {
-			return err
-		}
-		if err := repo.SaveQuestFields(ctx, tx.Quest, quests, field); err != nil {
-			return err
-		}
-		if err := repo.SaveCharacterFields(ctx, tx.Character, character, repo.CharacterFieldStats); err != nil {
-			return err
-		}
-		result = PVPTrainingRewardResult{ItemID: itemID, Granted: true, Inventory: repo.CloneInventory(inventory)}
-		return nil
+		return repo.SaveQuestFields(ctx, tx.Quest, quests, field)
 	})
 	if err != nil {
 		return PVPTrainingRewardResult{}, err
 	}
 	return result, nil
+}
+
+// ensurePVPTrainingBook 由已持有角色结算事务的调用方使用。发放与任务进度同事务提交。
+func (o *Owner) ensurePVPTrainingBook(
+	ctx context.Context, tx repo.Group, character repo.CharacterRecord, d Definition, state *repo.QuestState,
+	now time.Time, allocate FinishItemAllocator,
+) (PVPTrainingRewardResult, error) {
+	characterID := character.CharacterID
+	inventory, found, err := tx.Inventory.Load(ctx, characterID)
+	if err != nil {
+		return PVPTrainingRewardResult{}, err
+	}
+	if !found {
+		inventory = repo.InventoryRecord{CharacterID: characterID}
+	}
+	if inventory.CharacterID != characterID {
+		return PVPTrainingRewardResult{}, ErrOwnerUnavailable
+	}
+	inventory = repo.CloneInventory(inventory)
+	itemID := d.SubReward[0]
+	for key, stack := range inventory.Slots {
+		slot, main := parseFinishMainInventorySlotKey(key)
+		if main && !repo.IsAccountSharedInventorySlot(repo.MainInventoryListType, int16(slot)) && stack.ItemID == itemID && stack.Count > 0 {
+			return PVPTrainingRewardResult{ItemID: itemID, Inventory: inventory}, nil
+		}
+	}
+	// 角色级账本跨放弃/重接保留。
+	if character.Stats[pvpTrainingRewardLedger] != 0 || state.Extra["pvp_training_sub_reward"] != "" || state.ProgressValue != 1<<18 {
+		return PVPTrainingRewardResult{}, ErrPVPTrainingRewardNotReady
+	}
+	if err := repo.BindInventoryContainerState(ctx, o.repositories.Settings, &inventory); err != nil {
+		return PVPTrainingRewardResult{}, err
+	}
+	items, err := allocateFinishRewardItems(&inventory, []RewardItemRule{{ItemID: itemID, Count: 1}}, allocate, FinishItemGrantRequest{
+		QuestID: d.ID, CompletionKey: fmt.Sprintf("pvp-training-sub-reward/%s/%d", characterID, d.ID), Source: "quest_pvf:" + d.Path + "[sub reward]",
+	})
+	if err != nil {
+		return PVPTrainingRewardResult{}, err
+	}
+	if len(items) != 1 || items[0].ItemID != itemID || items[0].Delta != 1 {
+		return PVPTrainingRewardResult{}, ErrQuestRewardMalformed
+	}
+	inventory.UpdatedAt = now
+	if state.Extra == nil {
+		state.Extra = map[string]string{}
+	}
+	state.Extra["pvp_training_sub_reward"] = "granted"
+	character = repo.CloneCharacter(character)
+	if character.Stats == nil {
+		character.Stats = map[string]int64{}
+	}
+	character.Stats[pvpTrainingRewardLedger] = itemID
+	if err := repo.SaveInventoryFields(ctx, tx.Inventory, inventory, repo.InventoryFieldSlots); err != nil {
+		return PVPTrainingRewardResult{}, err
+	}
+	if err := repo.SaveCharacterFields(ctx, tx.Character, character, repo.CharacterFieldStats); err != nil {
+		return PVPTrainingRewardResult{}, err
+	}
+	return PVPTrainingRewardResult{ItemID: itemID, Granted: true, Inventory: inventory}, nil
 }

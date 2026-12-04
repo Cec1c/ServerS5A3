@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"longheng.io/server/internal/modules/dnf/creaturestate"
 	"longheng.io/server/internal/modules/dnf/experiencebuff"
 	dnfhonor "longheng.io/server/internal/modules/dnf/honor"
 	"longheng.io/server/internal/modules/dnf/jobmap"
@@ -65,6 +66,7 @@ type FinishItemGrantRequest struct {
 // deep copy of the current 0x77 inventory row after the grant was applied.
 type FinishCommittedItem struct {
 	SlotKey     string `json:"slot_key"`
+	ListType    byte   `json:"list_type,omitempty"`
 	SlotIndex   uint16 `json:"slot_index"`
 	ItemID      int64  `json:"item_id"`
 	Delta       int64  `json:"delta"`
@@ -707,6 +709,22 @@ func (o *Owner) ApplyFinishSettlement(
 		if err := dnfrepo.SaveInventoryFields(ctx, tx.Inventory, inventory, dnfrepo.InventoryFieldSlots); err != nil {
 			return err
 		}
+		for _, item := range items {
+			if item.ListType == dnfrepo.PetInventoryListType {
+				if _, err := creaturestate.ReconcileInventory(ctx, input.CharacterID, tx.Inventory, tx.Equipment, tx.Pet); err != nil {
+					return err
+				}
+				updatedInventory, found, err := tx.Inventory.Load(ctx, input.CharacterID)
+				if err != nil {
+					return err
+				}
+				if !found {
+					return creaturestate.ErrInventoryNotFound
+				}
+				inventory = updatedInventory
+				break
+			}
+		}
 		if finishConsumedAccountSharedItems(consumedItems) {
 			if err := tx.AccountInventory.Save(ctx, accountInventory); err != nil {
 				return err
@@ -923,7 +941,7 @@ func coalesceFinishGrantedItems(items []FinishCommittedItem) ([]FinishCommittedI
 			previous := out[index]
 			// Only stackable additions can share a slot. The ACK quantity must
 			// contain every grant; the raw entry comes from the final addition.
-			if previous.ItemID != item.ItemID || previous.SlotIndex != item.SlotIndex ||
+			if previous.ItemID != item.ItemID || previous.SlotIndex != item.SlotIndex || previous.ListType != item.ListType ||
 				previous.Delta != int64(previous.CountOrSeed) || item.Delta != int64(item.CountOrSeed) ||
 				previous.Delta > math.MaxUint32-item.Delta {
 				return nil, fmt.Errorf("%w: incompatible reward grants in slot %s", ErrQuestRewardMalformed, item.SlotKey)

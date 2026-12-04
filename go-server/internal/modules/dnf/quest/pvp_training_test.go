@@ -17,6 +17,9 @@ func TestPVPTrainingInitialObjectivesUseThreeIndependentChannels(t *testing.T) {
 		{"n_quest/pvp/pvp_tookuk_03.qst", []int64{1, 1, 1, 0}, 1 | 1<<9 | 1<<18},
 		{"n_quest/pvp/pvp_tookuk_04.qst", []int64{1, 0, 0, 2}, 1},
 		{"n_quest/pvp/pvp_tookuk_05.qst", []int64{1, 1, 1, 1}, 1 | 1<<9 | 1<<18},
+		{"n_quest/pvp/pvp_poonwoona_02.qst", []int64{1, 1, 1, 0}, 1 | 1<<9 | 1<<18},
+		{"n_quest/pvp/pvp_poonwoona_03.qst", []int64{1, 0, 0, 2}, 1},
+		{"n_quest/pvp/pvp_poonwoona_04.qst", []int64{1, 1, 1, 0}, 1 | 1<<9 | 1<<18},
 		{"n_quest/other.qst", []int64{1, 1, 1, 0}, 1},
 	} {
 		d := Definition{Path: tc.path, Type: "[custom multi condition]", IntData: tc.data}
@@ -51,8 +54,8 @@ func TestPVPTrainingRepairOnlyUnprogressedOwnedActiveRecord(t *testing.T) {
 	if err := r.Character.Save(ctx, repo.CharacterRecord{CharacterID: "1", AccountID: "owner"}); err != nil {
 		t.Fatal(err)
 	}
-	d := Definition{ID: 2672, Path: "n_quest/pvp/pvp_tookuk_03.qst", Type: "[custom multi condition]", IntData: []int64{1, 1, 1, 0}}
-	catalog := &Catalog{byID: map[int64]Definition{2672: d}}
+	d := Definition{ID: 2676, Path: "n_quest/pvp/pvp_poonwoona_02.qst", Type: "[custom multi condition]", IntData: []int64{1, 1, 1, 0}}
+	catalog := &Catalog{byID: map[int64]Definition{d.ID: d}}
 	owner, err := NewOwner(r)
 	if err != nil {
 		t.Fatal(err)
@@ -72,15 +75,15 @@ func TestPVPTrainingRepairOnlyUnprogressedOwnedActiveRecord(t *testing.T) {
 			if tc.observed {
 				state.Extra["last_set_trigger_type"] = "16"
 			}
-			if err := r.Quest.Save(ctx, repo.QuestRecord{CharacterID: "1", States: map[int64]repo.QuestState{2672: state}}); err != nil {
+			if err := r.Quest.Save(ctx, repo.QuestRecord{CharacterID: "1", States: map[int64]repo.QuestState{d.ID: state}}); err != nil {
 				t.Fatal(err)
 			}
 			got, changed, err := owner.RepairUnprogressedPVPTraining(ctx, catalog, "owner", "1", now)
-			if err != nil || got.States[2672].ProgressValue != tc.want || changed != (tc.want != tc.progress) {
+			if err != nil || got.States[d.ID].ProgressValue != tc.want || changed != (tc.want != tc.progress) {
 				t.Fatalf("修炼修复 %+v，改变 %t，错误 %v", got, changed, err)
 			}
 			again, changed, err := owner.RepairUnprogressedPVPTraining(ctx, catalog, "owner", "1", now.Add(time.Second))
-			if err != nil || changed || again.States[2672].ProgressValue != tc.want {
+			if err != nil || changed || again.States[d.ID].ProgressValue != tc.want {
 				t.Fatal("重复修复改变任务进度")
 			}
 		})

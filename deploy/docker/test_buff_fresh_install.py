@@ -80,6 +80,34 @@ class FreshBuffConfiguration(unittest.TestCase):
             self.assertIn("DNFBRIDGE_MILEAGE_SHOP_ENABLED=off\n", env)
             self.assertIn("DNFBRIDGE_TAG_BUFF_GROUP_SYNC=off\n", env)
 
+    def test_v218_dual_packs_and_v217_prepare_keep_paired_protocols(self):
+        identities = {
+            "V218 Pack A": "1b457d1e7e77a844279529adf25158eb236caaaf924a08b560e3076e48f3b400",
+            "V218 Pack B": "670f9d2309e7fff918e0e88846f9c34a19c40851bf0d9d10084febb6bf279e77",
+            "V217": "19233532acda5b6cea91e70662157a34dac769f6a5755222fe04fbd8cd41019f",
+        }
+        for label, reviewed in identities.items():
+            with self.subTest(client=label), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                pvf = root / "fixture.pvf"
+                pvf.write_bytes(b"isolated mocked PVF")
+                executable = root / "DNF.exe"
+                executable.write_bytes(b"isolated reviewed identity fixture")
+                digest = manage.digest
+                with patch.object(manage, "digest", side_effect=lambda path: reviewed if Path(path) == executable else digest(path)):
+                    runtime = self.prepare(root, self.args(pvf, str(root)))
+                config = json.loads((runtime / "instance.json").read_text())
+                self.assertEqual(config["client_exe_sha256"], reviewed)
+                self.assertEqual(config["buff_group_sync"], "on")
+                env = (runtime / "server.env").read_text()
+                for name in ("BUFF_GROUP_SYNC", "TAG_BUFF_GROUP_SYNC", "BLACK_DIAMOND_SECRET_SHOP",
+                             "BUFF_SWAP_REAPPLY", "MILEAGE_SHOP_ENABLED"):
+                    self.assertIn("DNFBRIDGE_" + name + "=on\n", env)
+                selected = manage.selected_client_protocol_env(
+                    config | {"tag_buff_group_sync": "on", "wedding_gender_policy": "deny_male_male"}, "on")
+                self.assertEqual(selected["DNFBRIDGE_WEDDING_GENDER_POLICY"], "deny_male_male")
+                self.assertEqual(selected["DNFBRIDGE_TAG_BUFF_GROUP_SYNC"], "on")
+
     def test_existing_recommended_opt_in_keeps_explicit_values(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

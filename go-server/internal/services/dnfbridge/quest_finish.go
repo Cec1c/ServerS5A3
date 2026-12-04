@@ -517,7 +517,7 @@ func (s *Service) sendCurrentFinishQuestPostCommitSnapshots(session *gameSession
 			"ex_equip_slot_stat", result.PostCommitCharacter.Stats["ex_equip_slot_stat"])
 	}
 	if result.NewLevel != result.PreviousLevel || result.SPDelta != 0 || result.TPDelta != 0 || result.HasExpertJob || result.HonorExpertGain != 0 {
-		dojo, err := s.sendCurrentPVPDojoQuestSkillRefresh(session, result.PostCommitCharacter)
+		dojo, err := s.sendCurrentPVPDojoQuestSkillRefresh(session, result)
 		if err != nil {
 			return err
 		}
@@ -679,31 +679,48 @@ func (s *Service) sendCurrentFinishQuestRewardItemUpdate(session *gameSession, r
 		entry = currentItemListEntryFromStack(dnfrepo.MainInventoryListType, int16(consumed.SlotIndex), stack)
 		entries = append(entries, entry)
 	}
+	petRewards := 0
 	for _, item := range result.Items {
 		if len(item.RawEntry) != currentItemListEntryWireSize ||
 			binary.LittleEndian.Uint16(item.RawEntry[0:2]) != item.SlotIndex ||
 			binary.LittleEndian.Uint32(item.RawEntry[2:6]) != uint32(item.ItemID) {
 			return errCurrentFinishQuestAckShape
 		}
+		switch item.ListType {
+		case currentPetInventoryListType:
+			petRewards++
+			continue
+		case dnfrepo.MainInventoryListType:
+		default:
+			return errCurrentFinishQuestAckShape
+		}
 		var entry currentItemListEntry
 		copy(entry.data[:], item.RawEntry)
 		entries = append(entries, entry)
 	}
-	body := buildCurrentItemUpdateBody(0, entries)
-	s.logGameEvent(session, "game-upper-finish-quest-reward-item-update-send",
-		"quest_id", result.QuestID,
-		"completion_key", result.CompletionKey,
-		"msg_id", uint16(dnfenum.CmdPacketWalkoutPartyMember),
-		"classification", 0,
-		"list_type", 0,
-		"entry_count", len(entries),
-		"item_count", len(result.Items),
-		"consumed_count", len(result.ConsumedItems),
-		"currency_count", len(result.Currency),
-		"entry_size", currentItemListEntryWireSize,
-		"body_len", len(body),
-		"body_source", "committed_pvf_finish_reward_consumed_material_inventory_and_gold_op14_raw77")
-	return s.sendGameUpperRawClass(session, uint16(dnfenum.CmdPacketWalkoutPartyMember), body, 0)
+	if len(entries) != 0 {
+		body := buildCurrentItemUpdateBody(dnfrepo.MainInventoryListType, entries)
+		s.logGameEvent(session, "game-upper-finish-quest-reward-item-update-send",
+			"quest_id", result.QuestID,
+			"completion_key", result.CompletionKey,
+			"msg_id", uint16(dnfenum.CmdPacketWalkoutPartyMember),
+			"classification", 0,
+			"list_type", dnfrepo.MainInventoryListType,
+			"entry_count", len(entries),
+			"item_count", len(result.Items)-petRewards,
+			"consumed_count", len(result.ConsumedItems),
+			"currency_count", len(result.Currency),
+			"entry_size", currentItemListEntryWireSize,
+			"body_len", len(body),
+			"body_source", "committed_pvf_finish_reward_consumed_material_inventory_and_gold_op14_raw77")
+		if err := s.sendGameUpperRawClass(session, uint16(dnfenum.CmdPacketWalkoutPartyMember), body, 0); err != nil {
+			return err
+		}
+	}
+	if petRewards != 0 {
+		s.scheduleDeferredPetInventoryRefresh(session, "quest_finish_pet_reward", petRewards, true)
+	}
+	return nil
 }
 
 func (s *Service) currentQuestFinishResources(ctx context.Context) (*progression.Tables, *pvfDungeonDropCatalog, error) {
@@ -758,22 +775,36 @@ func currentQuestFinishItemAllocator(catalog *pvfDungeonDropCatalog) dnfquest.Fi
 			}
 			instances, quantity = request.Count, 1
 		}
+		listType := dnfrepo.MainInventoryListType
+		if definition.Kind == dungeonDropItemEquipment && normalizeEquipmentPlacementPVFType(definition.EquipmentType) == "[creature]" {
+			listType = currentPetInventoryListType
+		}
 		items := make([]dnfquest.FinishCommittedItem, 0, int(instances))
 		for instance := int64(0); instance < instances; instance++ {
 			occupied := make(map[string]struct{}, len(record.Slots))
 			for key := range record.Slots {
 				occupied[key] = struct{}{}
 			}
-			slot, err := addCurrentDungeonPickupToInventory(record, definition, uint32(quantity))
-			if err != nil {
-				return nil, err
+			var slot uint16
+			if listType == currentPetInventoryListType {
+				petSlot, err := grantCurrentCeraShopPet(record, definition)
+				if err != nil {
+					return nil, errDungeonPickupInventoryFull
+				}
+				slot = uint16(petSlot)
+			} else {
+				var err error
+				slot, err = addCurrentDungeonPickupToInventory(record, definition, uint32(quantity))
+				if err != nil {
+					return nil, err
+				}
 			}
-			key := currentDungeonPickupMainSlotKey(int16(slot))
+			key := currentCeraShopInventorySlotKey(listType, int16(slot))
 			stack, found := record.Slots[key]
 			if !found || stack.ItemID != request.ItemID || stack.Count < quantity {
 				return nil, errDungeonPickupItemInvalid
 			}
-			entry := currentItemListEntryFromStack(0, int16(slot), stack)
+			entry := currentItemListEntryFromStack(listType, int16(slot), stack)
 			stack.RawEntry = append([]byte(nil), entry.data[:]...)
 			if stack.Extra == nil {
 				stack.Extra = make(map[string]string, 6)
@@ -787,11 +818,11 @@ func currentQuestFinishItemAllocator(catalog *pvfDungeonDropCatalog) dnfquest.Fi
 			stack.Extra["last_grant_pvf_source"] = request.Source
 			record.Slots[key] = stack
 			countOrSeed := uint32(quantity)
-			if definition.Kind == dungeonDropItemEquipment {
+			if definition.Kind == dungeonDropItemEquipment && listType == dnfrepo.MainInventoryListType {
 				countOrSeed = binary.LittleEndian.Uint32(entry.data[0x06:0x0a])
 			}
 			items = append(items, dnfquest.FinishCommittedItem{
-				SlotKey: key, SlotIndex: slot, ItemID: request.ItemID,
+				SlotKey: key, ListType: listType, SlotIndex: slot, ItemID: request.ItemID,
 				Delta: quantity, PostCount: stack.Count, CountOrSeed: countOrSeed,
 				RawEntry: append([]byte(nil), entry.data[:]...),
 			})
@@ -870,9 +901,20 @@ func buildCurrentFinishQuestSuccessBody(result dnfquest.FinishCommitResult) ([]b
 		// mode1 actor snapshot, so finish uses the ordinary empty chain.
 	}
 	writer.writeByte(0) // chainType=0: ordinary PVF item reward.
-	writer.writeByte(byte(len(result.Items)))
+	// op34 的奖励行只有槽号。宠物由 list 7 整栏通知发布，不能当成主背包奖励行。
+	ordinaryCount := len(result.Items)
 	for _, item := range result.Items {
-		if item.ItemID <= 0 || item.ItemID > math.MaxUint32 || item.CountOrSeed == 0 || len(item.RawEntry) != currentItemListEntryWireSize ||
+		if item.ListType == currentPetInventoryListType {
+			ordinaryCount--
+		}
+	}
+	writer.writeByte(byte(ordinaryCount))
+	for _, item := range result.Items {
+		if item.ListType == currentPetInventoryListType {
+			continue
+		}
+		if item.ListType != dnfrepo.MainInventoryListType || item.ItemID <= 0 || item.ItemID > math.MaxUint32 ||
+			item.CountOrSeed == 0 || len(item.RawEntry) != currentItemListEntryWireSize ||
 			binary.LittleEndian.Uint16(item.RawEntry[0:2]) != item.SlotIndex ||
 			binary.LittleEndian.Uint32(item.RawEntry[2:6]) != uint32(item.ItemID) {
 			return nil, errCurrentFinishQuestAckShape

@@ -174,6 +174,7 @@ type Definition struct {
 }
 
 type Catalog struct {
+	swordGhostEnabled    bool
 	monsterMaterialIndex map[int64][]monsterMaterialScope
 	ordered              []Definition
 	byID                 map[int64]Definition
@@ -253,8 +254,9 @@ func Load(ctx context.Context, index *dnfpvf.Index) (*Catalog, error) {
 		return nil, ErrCatalogEmpty
 	}
 	catalog := &Catalog{
-		ordered: make([]Definition, 0, len(entries)),
-		byID:    make(map[int64]Definition, len(entries)),
+		swordGhostEnabled: index.HasCharacterBranch(0, 5),
+		ordered:           make([]Definition, 0, len(entries)),
+		byID:              make(map[int64]Definition, len(entries)),
 	}
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {
@@ -1273,13 +1275,19 @@ func (c *Catalog) definitionAcceptable(definition Definition, character Characte
 		normalizeQuestTag(definition.RewardType) == "grow type" {
 		return false
 	}
+	// The current swordman UI uses the forest family. Keep old definitions
+	// for profession books and existing active work, but offer only its real
+	// forest replacement for a new transfer.
+	if !alreadyActive && c.legacySwordmanTransferReplacedByForest(definition, character) {
+		return false
+	}
 	// A completed successor proves the character already passed this branch,
 	// even when the older-generation branch never recorded that as a collision.
 	// This is the renewal-forest / legacy-transfer overlap: 3155 consumes any
 	// one of the level-15 forest variants, while the legacy 转职 quests (for
-	// example 12757) hang off 3155. Offering a forest node again after 3155 is
-	// complete produces two initial-transfer choices for the same character.
-	if !alreadyActive && c.initialClassChangeSuperseded(definition, completed) {
+	// example 12757) hang off 3155. The current untransferred swordman choices
+	// have the narrow exception below; other obsolete branches stay hidden.
+	if !alreadyActive && c.initialClassChangeSuperseded(definition, character, completed) {
 		return false
 	}
 	if !definitionMatchesCharacter(definition, character) {
@@ -1327,6 +1335,9 @@ func (c *Catalog) definitionAcceptable(definition Definition, character Characte
 		if _, exists := completed[collision]; exists {
 			return false
 		}
+	}
+	if !c.swordmanAwakeningEntryAcceptable(definition, character, record, completed, active) {
+		return false
 	}
 	return true
 }
@@ -1387,15 +1398,19 @@ func awakeningRewardAcceptable(definition Definition, character CharacterEligibi
 // initialClassChangeSuperseded rejects an older initial-transfer branch when a
 // completed quest directly names it in [pre required quest]. PVF 3155 is the
 // common successor of every level-15 "守护森林的战斗" variant, so its completed
-// row proves that the character has already chosen one of those branches. The
-// rule is deliberately limited to [job change quest] 1 and does not alter the
-// visibility of ordinary prerequisites or active work.
-func (c *Catalog) initialClassChangeSuperseded(definition Definition, completed map[int64]struct{}) bool {
+// row normally proves that the character already passed that branch. The current
+// swordman UI still selects a forest transfer while grow_type is zero, however;
+// a historical completed 3155 alone must not suppress its real grow rewards.
+// Other successors, collision checks and active-family exclusion remain in force.
+func (c *Catalog) initialClassChangeSuperseded(definition Definition, character CharacterEligibility, completed map[int64]struct{}) bool {
 	if definition.JobChangeQuest != 1 {
 		return false
 	}
 	for completedID := range completed {
 		if completedID == definition.ID {
+			continue
+		}
+		if c.SwordGhostEnabled() && completedID == 3155 && swordmanForestTransferAllowsCompleted3155(definition, character) {
 			continue
 		}
 		successor, known := c.byID[completedID]
@@ -1411,6 +1426,71 @@ func (c *Catalog) initialClassChangeSuperseded(definition Definition, completed 
 		}
 	}
 	return false
+}
+
+// swordmanForestTransferAllowsCompleted3155 recognizes only the five real
+// forest choices verified in the current PVF. Item-reward placeholders, dummy
+// entries and other jobs retain the original successor policy.
+func swordmanForestTransferAllowsCompleted3155(definition Definition, character CharacterEligibility) bool {
+	if character.Job != 0 || character.GrowType != 0 || definition.JobChangeQuest != 1 ||
+		normalizeQuestTag(definition.Grade) != "epic" {
+		return false
+	}
+	var expected byte
+	switch definition.ID {
+	case 6931, 6932, 6933, 6934:
+		expected = byte(definition.ID - 6930)
+	case 7104:
+		expected = 5
+	default:
+		return false
+	}
+	request, valid := classChangeRequest(definition)
+	if !valid || request.GrowNumber != expected || len(definition.PreRequiredGroups) != 1 ||
+		len(definition.PreRequiredGroups[0]) != 1 || definition.PreRequiredGroups[0][0] != 3153 ||
+		len(definition.TargetCharacterRules) != 1 {
+		return false
+	}
+	target := definition.TargetCharacterRules[0]
+	return normalizeQuestTag(target.JobTag) == "swordman" && target.FirstGrowType == 0 && target.AwakeningStage == -1
+}
+
+// legacySwordmanTransferReplacedByForest filters only new acceptance. Its
+// counterpart lookup checks immutable definitions, never list/accept planning,
+// so it cannot recurse into definitionAcceptable or alter profession rewards.
+func (c *Catalog) legacySwordmanTransferReplacedByForest(definition Definition, character CharacterEligibility) bool {
+	if !c.SwordGhostEnabled() || character.Job != 0 || character.GrowType != 0 || definition.JobChangeQuest != 1 ||
+		normalizeQuestTag(definition.Grade) != "common unique" || normalizeQuestTag(definition.Job) != "swordman" ||
+		len(definition.PreRequiredGroups) != 1 || len(definition.PreRequiredGroups[0]) != 1 ||
+		definition.PreRequiredGroups[0][0] != 3155 {
+		return false
+	}
+	var counterpart int64
+	var expected byte
+	switch definition.ID {
+	case 7803:
+		counterpart, expected = 6931, 1
+	case 7807:
+		counterpart, expected = 6932, 2
+	case 7810:
+		counterpart, expected = 6933, 3
+	case 7814:
+		counterpart, expected = 6934, 4
+	case 5151:
+		counterpart, expected = 7104, 5
+	default:
+		return false
+	}
+	request, valid := classChangeRequest(definition)
+	if !valid || request.GrowNumber != expected {
+		return false
+	}
+	forest, found := c.Find(counterpart)
+	if !found || !swordmanForestTransferAllowsCompleted3155(forest, character) {
+		return false
+	}
+	forestReward, valid := classChangeRequest(forest)
+	return valid && forestReward.GrowNumber == expected
 }
 
 // activeClassChangeConflict rejects a second unsettled initial-transfer task
