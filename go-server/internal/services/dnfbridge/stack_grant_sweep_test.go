@@ -63,7 +63,7 @@ var stackGrantRoutes = []stackGrantRoute{
 	{name: "random_reward_box", file: "internal/modules/dnf/inventory/owner.go",
 		fn: "grantRandomRewardItem", token: "CanMergeItemStack"},
 	{name: "magic_box_reward", file: "internal/modules/dnf/packageitem/owner.go",
-		fn: "grantMagicBoxReward", token: "CanMergeItemStack"},
+		fn: "grantMagicBoxRewardWithChanges", token: "CanMergeItemStack"},
 	{name: "online_event_spend_time", file: "internal/services/dnfbridge/online_event_spend_time.go",
 		fn: "currentSpendTimeItemAllocator", token: "addCurrentDungeonPickupToInventory"},
 

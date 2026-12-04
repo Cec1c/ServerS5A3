@@ -118,7 +118,7 @@ func TestPartyUDPRelayCapacityFeedback512(t *testing.T) {
 		return
 	}
 
-	t.Run("closeparty_releases_capacity_and_candidate_retry_succeeds", func(t *testing.T) {
+	t.Run("closeparty_quarantines_capacity_until_deadline_then_retry_succeeds", func(t *testing.T) {
 		closedPartyID := partyUDPRelayCapacityFeedbackFirstPartyID
 		closedPorts := partyUDPRelayCapacityFeedbackPartyPorts(occupied, closedPartyID)
 		if len(closedPorts) != 12 {
@@ -132,6 +132,10 @@ func TestPartyUDPRelayCapacityFeedback512(t *testing.T) {
 		}
 
 		candidate := partyUDPRelayCapacityFeedbackCandidateBindings()
+		if relay.Sync(partyUDPRelayCapacityFeedbackCandidateID, candidate) {
+			t.Fatal("quarantined capacity was reused early")
+		}
+		expireRelayQuarantineForTest(t, relay, closedPorts...)
 		waitRelayCondition(t, 3*time.Second, "candidate four-member topology to allocate after CloseParty", func() bool {
 			return relay.Sync(partyUDPRelayCapacityFeedbackCandidateID, candidate)
 		})

@@ -17,7 +17,6 @@ func TestPartyCharacterSwitchAuditClearsOldMembershipAndKeepsSurvivor(t *testing
 		newCharacterID      uint16
 		survivorCharacterID uint16
 		survivorSlot        byte
-		preservePartyID     bool
 	}{
 		{
 			name:                "leader_switches_to_new_character",
@@ -25,7 +24,6 @@ func TestPartyCharacterSwitchAuditClearsOldMembershipAndKeepsSurvivor(t *testing
 			newCharacterID:      2001,
 			survivorCharacterID: 1002,
 			survivorSlot:        1,
-			preservePartyID:     false,
 		},
 		{
 			name:                "member_switches_to_new_character",
@@ -33,7 +31,6 @@ func TestPartyCharacterSwitchAuditClearsOldMembershipAndKeepsSurvivor(t *testing
 			newCharacterID:      2002,
 			survivorCharacterID: 1001,
 			survivorSlot:        0,
-			preservePartyID:     true,
 		},
 	}
 
@@ -104,12 +101,8 @@ func TestPartyCharacterSwitchAuditClearsOldMembershipAndKeepsSurvivor(t *testing
 			if member.UserID != tt.survivorCharacterID || member.Slot != tt.survivorSlot {
 				t.Fatalf("survivor member=%+v, want user=%d slot=%d", member, tt.survivorCharacterID, tt.survivorSlot)
 			}
-			if tt.preservePartyID {
-				if survivorParty.ID != h.partyID {
-					t.Fatalf("member switch changed surviving party id=%d, want=%d", survivorParty.ID, h.partyID)
-				}
-			} else if survivorParty.ID == h.partyID {
-				t.Fatalf("leader switch reused the retired party id %d", h.partyID)
+			if survivorParty.ID != h.partyID || survivorParty.MembershipRevision <= before.MembershipRevision {
+				t.Fatalf("switch must retain party identity and advance membership: before=%+v after=%+v", before, survivorParty)
 			}
 
 			assertPartyProjectionSingleton(

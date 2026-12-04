@@ -14,7 +14,7 @@ import (
 	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 )
 
-func qst017Fixture(t *testing.T, count int64) (*Service, *gameSession, dnfrepo.Group, uint32) {
+func qst017Fixture(t *testing.T, count int64, roomMonsters ...int) (*Service, *gameSession, dnfrepo.Group, uint32) {
 	t.Helper()
 	ctx := context.Background()
 	source := bridgeDungeonPVF(false)
@@ -22,6 +22,11 @@ func qst017Fixture(t *testing.T, count int64) (*Service, *gameSession, dnfrepo.G
 		source[k] = strings.ReplaceAll(strings.ReplaceAll(v, "700", "72"), "3001", "56158")
 	}
 	source["map/dungeon/test/start.map"] += "56158 10 0 200 200 0 0 0 `[fixed]` `[normal]`\n"
+	if len(roomMonsters) > 0 {
+		for i := 2; i < roomMonsters[0]; i++ {
+			source["map/dungeon/test/start.map"] += "56158 10 0 210 210 0 0 0 `[fixed]` `[normal]`\n"
+		}
+	}
 	source[dnfquest.DefaultList] = "3687 `qst017.qst`\n"
 	source["n_quest/qst017.qst"] = fmt.Sprintf("[name]\n`年轻时的吉赛尔`\n[grade]\n`[epic]`\n[type]\n`[hunt monster]`\n[int data]\n72 -1 56158 %d\n[reward item]\n10164766 1\n", count)
 	table, resolver, monsters := loadBridgeDungeonStaticData(t, source)

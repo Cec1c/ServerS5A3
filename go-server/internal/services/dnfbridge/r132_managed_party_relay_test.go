@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"testing"
+	"time"
 
 	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 )
@@ -68,6 +69,9 @@ func TestR132ManagedPartyRebuildDoesNotLeakRelayPorts(t *testing.T) {
 		},
 	}
 	for attempt := 1; attempt <= 40; attempt++ {
+		if attempt > 2 {
+			expireRelayQuarantineForTest(t, fixture.service.partyUDPRelay)
+		}
 		if err := fixture.service.applyRuntimeRaidParties(state); err != nil {
 			t.Fatalf("replacement %d failed: %v", attempt, err)
 		}
@@ -120,14 +124,46 @@ func TestR132ManagedPartyReplacementKeepsThirdOldPartyMember(t *testing.T) {
 	if _, ok := fixture.service.replaceManagedRuntimeParty(raid); !ok {
 		t.Fatal("two-member replacement failed")
 	}
-	if retired, found := manager.SnapshotByID(oldID); found {
-		t.Fatalf("old party %d was not retired after its leader left: %+v", oldID, retired)
-	}
 	kept, found := manager.SnapshotByUser(101, 0)
-	if !found || kept.ID == oldID || len(kept.Members) != 1 || kept.Members[0].UserID != 101 {
-		t.Fatalf("old party survivor=%+v found=%t, want member 101 under a replacement party after %d", kept, found, oldID)
+	if !found || kept.ID != oldID || kept.Leader != 101 || len(kept.Members) != 1 || kept.Members[0].UserID != 101 || kept.Members[0].Slot != 2 {
+		t.Fatalf("old party survivor=%+v found=%t, want member 101 in fixed slot 2 of retained party %d", kept, found, oldID)
+	}
+	replacement, found := manager.SnapshotByUser(inviteAcceptLeaderCharacterID, 0)
+	if !found || replacement.ID == oldID || len(replacement.Members) != 2 {
+		t.Fatalf("replacement=%+v found=%t", replacement, found)
 	}
 	if thirdConn.write.Len() == 0 {
 		t.Fatal("remaining old-party member received no roster/leave notification")
+	}
+}
+
+// Advance the test's retired deadlines after proving quarantine is disjoint
+// from live sockets. Production keeps its full 60-second quarantine.
+func expireRelayQuarantineForTest(t *testing.T, relay *currentPartyUDPRelay, ports ...int) {
+	t.Helper()
+	relay.mu.Lock()
+	defer relay.mu.Unlock()
+	now := time.Now()
+	if len(ports) == 0 {
+		for port, deadline := range relay.portAvailableAt {
+			if deadline.After(now) {
+				ports = append(ports, port)
+			}
+		}
+	}
+	if len(ports) == 0 {
+		t.Fatal("no retired ports in quarantine")
+	}
+	for _, port := range ports {
+		deadline, found := relay.portAvailableAt[port]
+		if _, live := relay.usedPorts[port]; live || !found || !deadline.After(now) {
+			t.Fatalf("port %d live=%t deadline=%v found=%t", port, live, deadline, found)
+		}
+		for _, leg := range relay.legs {
+			if int(leg.port) == port {
+				t.Fatalf("quarantined port %d still has a live leg", port)
+			}
+		}
+		relay.portAvailableAt[port] = now.Add(-time.Second)
 	}
 }

@@ -403,20 +403,10 @@ func TestCurrentDungeonPickupLedgerSurvivesRoomChangeAndMultipleSameRoomPickups(
 			t.Fatal(err)
 		}
 		pickup, rest := splitGameServerUpperPacket(t, connection.write.Bytes())
-		itemUpdate, trailing := splitGameServerUpperPacket(t, rest)
-		if pickup.Header.MsgID != currentDungeonPickupResultOpcode ||
-			binary.LittleEndian.Uint32(pickup.Body[0:4]) != key ||
-			itemUpdate.Header.MsgID != uint16(dnfenum.CmdPacketWalkoutPartyMember) ||
-			len(trailing) != 0 {
-			t.Fatalf(
-				"same-room pickup %d header=%+v body=%x update=%+v trailing=%x",
-				index,
-				pickup.Header,
-				pickup.Body,
-				itemUpdate.Header,
-				trailing,
-			)
+		if pickup.Header.MsgID != currentDungeonPickupResultOpcode || binary.LittleEndian.Uint32(pickup.Body[0:4]) != key || len(rest) != 0 {
+			t.Fatalf("same-room pickup %d header=%+v body=%x trailing=%x", index, pickup.Header, pickup.Body, rest)
 		}
+
 		drop := runtime.DropOwner.byObjectKey[key]
 		if drop == nil || drop.Status != runtimeDungeonDropConsumed {
 			t.Fatalf("same-room pickup %d did not consume its own drop: %+v", index, drop)

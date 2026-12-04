@@ -11,7 +11,13 @@ import (
 type countingKillQuestPlanning struct {
 	dnfrepo.QuestRepository
 	reads        int
+	fullReads    int
 	readsAtWrite []int
+}
+
+func (r *countingKillQuestPlanning) Load(ctx context.Context, id string) (dnfrepo.QuestRecord, bool, error) {
+	r.fullReads++
+	return r.QuestRepository.Load(ctx, id)
 }
 
 func (r *countingKillQuestPlanning) LoadQuestPlanning(ctx context.Context, id string) (dnfrepo.QuestRecord, bool, error) {
@@ -27,7 +33,7 @@ func (r *countingKillQuestPlanning) SaveQuestChanges(ctx context.Context, before
 func TestDungeonKillSharesQuestPlanningOnlyWithinOneRequest(t *testing.T) {
 	for _, padded := range []bool{false, true} {
 		t.Run(fmt.Sprint("padded=", padded), func(t *testing.T) {
-			s, session, repos, first := qst017Fixture(t, 3)
+			s, session, repos, first := qst017Fixture(t, 3, 3)
 			if padded {
 				session.dungeon.runtime.Character.CharacterID = " " + session.dungeon.runtime.Character.CharacterID + " "
 			}
@@ -63,5 +69,36 @@ func TestDungeonKillSharesQuestPlanningOnlyWithinOneRequest(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestDungeonTerminalKillQuestPlanningBudget(t *testing.T) {
+	s, session, repos, _ := qst017Fixture(t, 3, 3)
+	counter := &countingKillQuestPlanning{QuestRepository: repos.Quest}
+	repos.Quest = counter
+	s.repositoryProvider = func() (dnfrepo.Group, bool) { return repos, true }
+	monsters := session.dungeon.runtime.Room.Snapshot().Monsters
+	if len(monsters) != 3 {
+		t.Fatalf("monsters=%d", len(monsters))
+	}
+	for index, monster := range monsters {
+		if err := qst017Death(s, session, monster.ObjectKey); err != nil {
+			t.Fatal(err)
+		}
+		if want := []int{2, 4, 7}[index]; counter.reads != want {
+			t.Fatalf("kill %d planning=%d want=%d", index, counter.reads, want)
+		}
+		// Active/header fallbacks use one full read per kill; terminal
+		// clear-map verification adds one more. Count both capabilities.
+		if want := []int{1, 2, 4}[index]; counter.fullReads != want {
+			t.Fatalf("kill %d full=%d want=%d (planning=%d)", index, counter.fullReads, want, counter.reads)
+		}
+	}
+	// The terminal room-clear reconciliation adds a separate planning read.
+	if len(counter.readsAtWrite) != 3 || counter.readsAtWrite[0] != 1 || counter.readsAtWrite[1] != 3 || counter.readsAtWrite[2] != 5 {
+		t.Fatalf("planning before writes=%v", counter.readsAtWrite)
+	}
+	if got := qst017State(t, repos).ProgressValue; got != 0 {
+		t.Fatalf("progress=%d", got)
 	}
 }

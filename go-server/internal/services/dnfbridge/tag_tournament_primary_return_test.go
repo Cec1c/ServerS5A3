@@ -99,6 +99,7 @@ func TestTagPrimaryReturnLiveFollowup(t *testing.T) {
 							}
 						}
 						p.conn.(*bufferConn).write.Reset()
+						acknowledgeTownLandingForTest(t, s, p)
 						if err = s.sendEnterSelectDungeonState(p, "入场角色回城现场补充核验", false, true); err != nil {
 							t.Fatal(err)
 						}

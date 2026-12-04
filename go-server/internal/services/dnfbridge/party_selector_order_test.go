@@ -118,7 +118,7 @@ func TestPartySelectorFollowersPreparedBeforeLeaderOpen(t *testing.T) {
 	}
 }
 
-func TestPartySelectorFollowerWriteFailureDoesNotOpenLeader(t *testing.T) {
+func TestPartySelectorFollowerWriteFailureIsolatesBrokenRecipient(t *testing.T) {
 	for _, failed := range []int{1, 3} {
 		t.Run(fmt.Sprint(failed), func(t *testing.T) {
 			s, players, conns := selectorOrderFourPlayers(t)
@@ -127,18 +127,35 @@ func TestPartySelectorFollowerWriteFailureDoesNotOpenLeader(t *testing.T) {
 			for _, c := range conns {
 				c.write.Reset()
 			}
-			if err := s.sendEnterSelectDungeonState(players[0], "selector_order_failure", false, true); !errors.Is(err, failure) {
+			if err := s.sendEnterSelectDungeonState(players[0], "selector_order_failure", false, true); err != nil {
 				t.Fatalf("error=%v", err)
 			}
-			assertLeaderSelectorFailureAck(t, conns[0])
-			if players[0].enterSelectDungeonContextSent {
-				t.Fatal("leader sent op27 context despite follower failure")
+			for i, p := range players {
+				if i == failed {
+					if p.enterSelectDungeonContextSent || conns[i].write.Len() != 0 {
+						t.Fatal("failed follower marked sent")
+					}
+					continue
+				}
+				if !p.enterSelectDungeonContextSent {
+					t.Fatalf("healthy member %d never opened", i)
+				}
+				sawContext := false
+				for _, packet := range splitUpperFrames(t, conns[i].write.Bytes()) {
+					if packet.msgID == currentDungeonContextMsgID {
+						sawContext = true
+					}
+				}
+				if !sawContext {
+					t.Fatalf("healthy member %d missing op27", i)
+				}
 			}
+
 		})
 	}
 }
 
-func TestPartySelectorFollowerWriteAndReplyFailureJoinErrors(t *testing.T) {
+func TestPartySelectorFollowerFailureDoesNotHideLeaderWriteFailure(t *testing.T) {
 	s, players, conns := selectorOrderFourPlayers(t)
 	followerFailure := errors.New("selector follower write failed")
 	replyFailure := errors.New("selector failure reply write failed")
@@ -148,8 +165,8 @@ func TestPartySelectorFollowerWriteAndReplyFailureJoinErrors(t *testing.T) {
 		c.write.Reset()
 	}
 	err := s.sendEnterSelectDungeonState(players[0], "selector_order_failure_reply", false, true)
-	if !errors.Is(err, followerFailure) {
-		t.Fatalf("missing follower failure: %v", err)
+	if errors.Is(err, followerFailure) {
+		t.Fatalf("follower error escaped isolation: %v", err)
 	}
 	if !errors.Is(err, replyFailure) {
 		t.Fatalf("missing reply failure: %v", err)

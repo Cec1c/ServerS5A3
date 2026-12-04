@@ -257,6 +257,10 @@ func townPostTransitionPacketSignatures(t *testing.T, data []byte) []string {
 				t.Fatalf("unexpected post-op24 op2 body=%x", packet.Body)
 			}
 			signatures = append(signatures, fmt.Sprintf("mode%d", packet.Body[0]))
+		case 99: // Mailbox status is independent of the scene-stage gates.
+			if packet.Header.Classification != 0 || len(packet.Body) != 2 {
+				t.Fatalf("invalid mailbox state: %+v %x", packet.Header, packet.Body)
+			}
 		case currentCreatureStateTableMsgID:
 			signatures = append(signatures, "op105")
 		case currentCreatureGrowthMsgID:

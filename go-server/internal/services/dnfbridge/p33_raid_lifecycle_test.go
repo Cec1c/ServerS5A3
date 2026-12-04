@@ -498,15 +498,15 @@ func TestP33Op665PartyLeaderRetirementClearsOnlyOldGeneration(t *testing.T) {
 		t.Fatal("departed party leader retained manager membership")
 	}
 	managerParty, found := manager.SnapshotByUser(memberIdentity.character, memberIdentity.generation)
-	if !found || managerParty.ID == oldPartyID || managerParty.Leader != memberIdentity.character || len(managerParty.Members) != 1 ||
+	if !found || managerParty.ID != oldPartyID || managerParty.Leader != memberIdentity.character || len(managerParty.Members) != 1 ||
 		managerParty.Members[0].UserID != memberIdentity.character || managerParty.Members[0].Slot != 1 {
-		t.Fatalf("party leader retirement did not create a survivor generation: %+v found=%t", managerParty, found)
+		t.Fatalf("party leader retirement did not retain the survivor party identity and slot: %+v found=%t", managerParty, found)
 	}
 	assertPartyProjectionSingleton(t, "raid successor", runtimePartyStateSnapshot(member), int(managerParty.ID), memberIdentity.character, 1, true)
 	sawReplacementSnapshot := false
 	for data := memberConn.write.Bytes(); len(data) > 0; {
 		packet, rest := splitGameServerUpperPacket(t, data)
-		if packet.Header.Classification == 0 && packet.Header.MsgID == 11 {
+		if packet.Header.Classification == 0 && packet.Header.MsgID == 9 && len(packet.Body) >= 30 && packet.Body[9] == currentSceneOp9ActorDisplayKind {
 			assertRuntimeSuccessorSingletonSnapshot(t, data, member, true, 1)
 			sawReplacementSnapshot = true
 			break

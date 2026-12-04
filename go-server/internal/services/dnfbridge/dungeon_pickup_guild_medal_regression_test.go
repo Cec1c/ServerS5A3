@@ -145,7 +145,7 @@ func verifyGuildPickupProjection(t *testing.T, def dungeonDropItemDefinition, wa
 			t.Fatalf("dedicated pickup blocked settlement or polluted main bag: rows=%v exempt=%v err=%v", rows, exempt, err)
 		}
 	}
-	// A subsequent ordinary material still gets its normal ACK and list0 update.
+	// A subsequent ordinary material uses one op39 and commits its list0 row.
 	conn.write.Reset()
 	otherKey := key + 1
 	normal := *drop
@@ -165,9 +165,16 @@ func verifyGuildPickupProjection(t *testing.T, def dungeonDropItemDefinition, wa
 		t.Fatal(err)
 	}
 	next, tail := splitGameServerUpperPacket(t, conn.write.Bytes())
-	nextUpdate, tail := splitGameServerUpperPacket(t, tail)
-	if next.Header.MsgID != 39 || nextUpdate.Body[0] != 0 || len(tail) != 0 {
+	if next.Header.MsgID != 39 || len(tail) != 0 {
 		t.Fatal("ordinary pickup after medal failed")
+	}
+	ordinary, _, err := repos.Inventory.Load(context.Background(), "99")
+	if err != nil {
+		t.Fatal(err)
+	}
+	slot := binary.LittleEndian.Uint16(next.Body[16:18])
+	if got := ordinary.Slots[fmt.Sprintf("0:%d", slot)]; got.ItemID != 3227 || got.Count != 1 {
+		t.Fatalf("ordinary pickup not committed: %+v", got)
 	}
 	// A missing dedicated row or a forged main-bag update is not a settlement proof.
 	delete(after.Slots, fmt.Sprintf("38:%d", want))

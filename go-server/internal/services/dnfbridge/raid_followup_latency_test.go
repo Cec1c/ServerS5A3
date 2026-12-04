@@ -93,20 +93,34 @@ func TestAF10RaidJoinPrimesOnlyNewActorForExistingMembers(t *testing.T) {
 	}
 	for i, c := range []*bufferConn{f.targetConn, f.actorConn, f.viewer2Conn} {
 		ids := map[uint16]bool{}
-		roster := 0
+		roster, metadata := 0, 0
 		profiles := 0
 		for _, p := range splitUpperFrames(t, c.write.Bytes()) {
 			if p.msgID == 2 && len(p.body) > 78 && p.body[0] == 8 {
 				ids[binary.LittleEndian.Uint16(p.body[76:78])] = true
 			}
 			if p.msgID == 591 {
-				roster++
+				if len(p.body) < 8 || binary.LittleEndian.Uint32(p.body[:4]) != state.RaidKey {
+					t.Fatalf("invalid raid frame: %x", p.body)
+				}
+				switch binary.LittleEndian.Uint32(p.body[4:8]) {
+				case 2:
+					metadata++
+				case 3:
+					roster++
+				default:
+					t.Fatalf("unexpected raid mode: %x", p.body)
+				}
 			}
 			if p.msgID == 752 {
 				profiles++
 			}
 		}
-		if roster != 1 || profiles != 1 {
+		wantMetadata := 0
+		if i == 0 {
+			wantMetadata = 1
+		}
+		if roster != 1 || profiles != 1 || metadata != wantMetadata {
 			t.Fatalf("peer%d missing compact cache/roster", i)
 		}
 		if i < 2 {

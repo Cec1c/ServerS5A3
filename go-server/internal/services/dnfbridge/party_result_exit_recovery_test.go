@@ -118,7 +118,7 @@ func TestNativePartyRetryLateRefusalPreservesNewExitOwner(t *testing.T) {
 }
 
 func TestCompletedPartyRetryOwnerCaptureRefusalIsNonfatal(t *testing.T) {
-	for _, mode := range []string{"unfinished_reward", "detached_peer"} {
+	for _, mode := range []string{"unfinished_reward", "replaced_peer", "detached_raid_peer"} {
 		t.Run(mode, func(t *testing.T) {
 			f, oldLeader, oldFollower := newNativeRetryFailureFixture(t)
 			s, leader, follower := f.service, f.leader, f.follower
@@ -128,7 +128,12 @@ func TestCompletedPartyRetryOwnerCaptureRefusalIsNonfatal(t *testing.T) {
 			follower.dungeon.mu.Lock()
 			if mode == "unfinished_reward" {
 				oldFollower.settlementCardRewardCommitted = false
+			} else if mode == "replaced_peer" {
+				replacement := *oldFollower
+				replacement.partyInstance = nil
+				follower.dungeon.runtime = &replacement
 			} else {
+				oldLeader.raidEntry = &currentRaidDungeonEntry{Participants: []uint16{leader.selectedCharacterID, follower.selectedCharacterID}}
 				follower.dungeon.runtime = nil
 			}
 			expectedPeer := follower.dungeon.runtime
@@ -150,5 +155,27 @@ func TestCompletedPartyRetryOwnerCaptureRefusalIsNonfatal(t *testing.T) {
 				t.Fatalf("refused retry changed result ownership/rewards: retained=%v ack=%v peer=%v reward=%v", retained, ack, unchanged, reward)
 			}
 		})
+	}
+}
+
+func TestCompletedPartyRetryCaptureSkipsAlreadyTownOrdinaryPeer(t *testing.T) {
+	f, oldLeader, oldFollower := newNativeRetryFailureFixture(t)
+	s, leader, follower := f.service, f.leader, f.follower
+	follower.dungeon.mu.Lock()
+	follower.dungeon.runtime = nil
+	follower.dungeon.mu.Unlock()
+	owners, err := s.captureCurrentRaidRetryReturnOwners(leader, oldLeader)
+	if err != nil || len(owners) != 1 || owners[0].session != leader || owners[0].runtime != oldLeader {
+		t.Fatalf("owners=%+v err=%v", owners, err)
+	}
+	if follower.dungeon.runtime != nil || leader.dungeon.runtime != oldLeader || oldLeader.settlementCardExitAckSent || oldFollower.settlementCardExitAckSent || !oldFollower.settlementCardRewardCommitted {
+		t.Fatal("capture mutated completed ownership or rewards")
+	}
+	// Skipping completed-owner retirement does not grant town selector admission.
+	follower.townMu.Lock()
+	follower.townSceneReadyCharacterID = 0
+	follower.townMu.Unlock()
+	if ready, _ := s.currentTownEnterSelectReady(follower); ready {
+		t.Fatal("detached peer bypassed town preflight")
 	}
 }

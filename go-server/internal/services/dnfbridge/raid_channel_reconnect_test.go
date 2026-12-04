@@ -2,16 +2,19 @@ package dnfbridge
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/binary"
 	"testing"
 
 	"longheng.io/server/internal/modules/dnf/channelcatalog"
 	"longheng.io/server/internal/modules/dnf/dnfenum"
+	dnfonlineevent "longheng.io/server/internal/modules/dnf/onlineevent"
 	proto "longheng.io/server/internal/modules/dnf/protocol"
 	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 	dnfrepomemory "longheng.io/server/internal/modules/dnf/repository/memory"
 	dnftown "longheng.io/server/internal/modules/dnf/town"
 	"longheng.io/server/internal/modules/dnf/worldmap"
+	platformpvf "longheng.io/server/internal/platform/pvf"
 )
 
 func TestManualRaidReconnectCommitsTargetAndCompletesTownRoute(t *testing.T) {
@@ -45,8 +48,29 @@ func TestManualRaidReconnectCommitsTargetAndCompletesTownRoute(t *testing.T) {
 			if err := aggregate.Character.Save(context.Background(), before); err != nil {
 				t.Fatal(err)
 			}
+			account, found, err := repositories.Account.Load(context.Background(), before.AccountID)
+			if err != nil || !found {
+				t.Fatalf("load reconnect account found=%t err=%v", found, err)
+			}
+			if err := aggregate.Account.Save(context.Background(), account); err != nil {
+				t.Fatal(err)
+			}
+			repositories.Account = aggregate.Account
 			repositories.Character = aggregate.Character
 			repositories.CharacterSettlement = aggregate.CharacterSettlement
+			repositories.Quest = aggregate.Quest
+			service.initialEquipmentArchive = reconnectLukeEntryArchiveForTest(t)
+			service.questCatalog = nil
+			service.questCatalogLoadErr = nil
+			service.spendTimeCatalogState = &currentSpendTimeRuntimeCatalog{rewardItemIDs: currentSpendTimeJoustCatalogGoldenRewards, totalStageSeconds: 10800}
+			service.spendTimeCatalogState.definition.ID = "2347"
+			for i, itemID := range currentSpendTimeJoustCatalogGoldenRewards {
+				service.spendTimeCatalogState.definition.Stages = append(service.spendTimeCatalogState.definition.Stages, dnfonlineevent.Stage{ID: string(rune('a' + i)), RequiredSeconds: uint64(2700 * (i + 1)), Items: []dnfonlineevent.ItemReward{{ItemID: int64(itemID), Count: 1}}})
+			}
+
+			if err := repositories.Quest.Save(context.Background(), dnfrepo.QuestRecord{CharacterID: "29", States: map[int64]dnfrepo.QuestState{2903: {Status: "completed"}}}); err != nil {
+				t.Fatal(err)
+			}
 			service.repositoryProvider = func() (dnfrepo.Group, bool) { return repositories, true }
 			session.channel = target
 			session.residentChannel = channelcatalog.Channel{ID: 11, Type: 11, Port: 10011}
@@ -126,5 +150,66 @@ func TestManualRaidReconnectDoesNotChangeOrdinaryLoginPolicy(t *testing.T) {
 	armCurrentChannelReconnect(session)
 	if session.residentChannel.ID != 11 {
 		t.Fatal("oversized raid owner silently truncated")
+	}
+}
+
+// Synthetic NKPI fixture, containing only these seven UTF-16 text files:
+// etc/enterablespecialchannel.etc: [anton] 12829 [luke] 2903 [fiendwar] 8641
+// n_quest/quest.lst: 2903 `luke.qst`
+// n_quest/luke.qst: [name] `Luke entry` [grade] `[epic]` [type] `[seeking]`
+// etc/dimensiongate.etc: daily default enter count=5, extra=0
+// etc/dungeonetc/dimensiondungeoninfo.etc: max daily enter count=10, extra=5, hidden boss weekly=3
+// etc/dungeonetc/dungeonincountinfo.etc: account dungeon incount info=0 6062 10 0
+// etc/dungeoncyclesystem.etc: empty [dungeon cycle]
+// The latter four supply independent town-init counter projections.
+// It exercises the real archive/rule/catalog readers without a player PVF.
+func reconnectLukeEntryArchiveForTest(t *testing.T) *platformpvf.Archive {
+	t.Helper()
+	raw, err := base64.StdEncoding.DecodeString("pS6Xw/E282RckcP1XLoSk9nuboFOCWSyNZV0xLxrCFlJBgxubTPVLAYf7pjX8ZTBAgAAADoAAAAAAAAAAAAAAFQAAAADAAAAQgAAAFYAAAAAAAAAVAAAACAAAAADAAAAZgAAAHgAAAAAAAAAdAAAAHAAAAADAAAAiAAAAKwAAAAAAAAA5AAAAIQAAAADAAAAtAAAAOYAAAAAAAAAaAEAALQAAAADAAAABAEAADIBAAAAAAAAHAIAAFYAAAADAAAAUAEAAH4BAAAAAAAAcgIAAEIAAAADAAAAAAAAAAAAAABFR3SqwwAAAKJEbPw61/1/h08hsj/x1Y1BJQBy1dXICYjGplbceS1aw5M/TLtvx/FAltHfd2koHo1wz+N3dshgAVBEaN8EPjos1jRJhSJu06ecymXdydHm6mMHHLni2yB4SXPwi0V9tcJjN87OH+V3m/hQPfCCmgIAAABIdomQgNNM6xnoMUzWG6AW7428pMBoJ4/Mhx7+53sOGoDCJMolKlJY7LRhMLqOYks7F3aA0MF+hnFkDlj2/GjvyWtrnpz/uFoyxlI3xe1IyM/SMwqu/qsKC73daQSYSLEauLe3/mAoyik88GzVQ3xagJ4ynQ3UedD+MJDni/wr2T40XQrwB1OQ1ceHF1lLyPhVlr2432oze9WB2Hn8nSvwj3AtJy/roEDBsoBujAucETXJj6C9+2Wmsr/HYd/sKDFYcgUpTpl38UQpsZ3Iy9mzYshaFeq4Rkybrgfv8hglM0sl1SenB2DY0FS5NdhM6sG6r2ctIA1hqIl5q6Yw1dW1hwoH4gmMr5mESFyjT+Z6SiFTYY5Nx01ZajqA+w==")
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive, err := platformpvf.OpenBytes(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return archive
+}
+
+func TestManualLukeReconnectRequiresSelectedCharacterQuest(t *testing.T) {
+	for _, mode := range []string{"missing", "active", "other_character", "read_error", "wrong_owner", "completed"} {
+		t.Run(mode, func(t *testing.T) {
+			s, p, repos := newChannelReconnectTest(t)
+			s.options.currentClientVersion = "official-24.9"
+			s.initialEquipmentArchive = reconnectLukeEntryArchiveForTest(t)
+			s.questCatalog = nil
+			s.questCatalogLoadErr = nil
+			group := dnfrepomemory.NewMemoryGroup()
+			repos.Quest = group.Quest
+			owner, status := "29", "completed"
+			if mode == "other_character" {
+				owner = "30"
+			}
+			if mode == "active" {
+				status = "active"
+			}
+			if mode != "missing" {
+				if err := repos.Quest.Save(context.Background(), dnfrepo.QuestRecord{CharacterID: owner, States: map[int64]dnfrepo.QuestState{2903: {Status: status}}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if mode == "read_error" || mode == "wrong_owner" {
+				repos.Quest = lukeSelectionFaultQuest{QuestRepository: repos.Quest, wrongOwner: mode == "wrong_owner"}
+			}
+			s.repositoryProvider = func() (dnfrepo.Group, bool) { return repos, true }
+			p.channel = channelcatalog.Channel{ID: 241, Type: dnfenum.HiddenRaidType}
+			character, found, err := repos.Character.Load(context.Background(), "29")
+			if err != nil || !found {
+				t.Fatalf("character found=%t err=%v", found, err)
+			}
+			if got := s.currentLukeChannelSelectionAllowed(context.Background(), p, character); got != (mode == "completed") {
+				t.Fatalf("admission=%t mode=%s", got, mode)
+			}
+		})
 	}
 }

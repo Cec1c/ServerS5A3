@@ -151,6 +151,7 @@ func TestTagSecondaryReturnRestoresSavedRosterAndCanReenter(t *testing.T) {
 						t.Fatal("回城后队伍框资料空白或重建角色", counts)
 					}
 					p.conn.(*bufferConn).write.Reset()
+					acknowledgeTownLandingForTest(t, s, p)
 					if err = s.sendEnterSelectDungeonState(p, "帝国备用角色回城重入", false, true); err != nil {
 						t.Fatal(err)
 					}

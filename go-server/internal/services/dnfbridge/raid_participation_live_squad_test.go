@@ -84,7 +84,7 @@ func TestRaidParticipationUsesLiveRosterNotRewardSquad(t *testing.T) {
 	if len(packets) != 2 || binary.LittleEndian.Uint16(packets[1].body[7:]) != 99 {
 		t.Fatal("departed owner projected")
 	}
-	for _, members := range [][]runtimeRaidMemberState{{{CharID: 99, GroupIndex: 7}}, {{CharID: 99}, {CharID: 99}}} {
+	for _, members := range [][]runtimeRaidMemberState{{{CharID: 99, GroupIndex: 11}}, {{CharID: 99}, {CharID: 99}}} {
 		if _, err := currentRaidParticipationPositions(b, members); err == nil {
 			t.Fatal("invalid live roster accepted")
 		}
