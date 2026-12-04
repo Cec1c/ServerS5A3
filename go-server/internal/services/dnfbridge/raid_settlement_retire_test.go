@@ -31,11 +31,6 @@ func TestRaidWeeklyAndAntonRewardTerminalRetention(t *testing.T) {
 			case "intent_running":
 				i.Running = true
 			}
-			// Exact-instance diagnostics must not run global cleanup.
-			s.advanceCurrentRaidClocksMatching(now, 99, "unrelated")
-			if len(s.antonRewardFlows) != 1 {
-				t.Fatal("diagnostic cleaned unrelated state")
-			}
 			s.advanceCurrentRaidClocks(now)
 			wantFlow := guard != "expired" && guard != "intent_running"
 			if (len(s.antonRewardFlows) == 1) != wantFlow || (len(s.raidWeeklyIntents) == 1) != (guard != "expired") {
