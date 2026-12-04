@@ -35,7 +35,15 @@ func (s *Service) handleCurrentGuildMemberRanking(session *gameSession, request 
 	}
 	view, err := s.readCurrentGuildRankingView(ctx)
 	if err != nil {
-		return fail(err)
+		// This read-only UI request has no scene transition. Complete its
+		// failure response before marking the query timeout; write errors stay fatal.
+		if sendErr := fail(err); sendErr != nil {
+			return sendErr
+		}
+		if isPurePacketReadDeadline(err) {
+			return markNonFatalPacketError(err)
+		}
+		return err
 	}
 	rules, err := s.currentGuildRankingRules()
 	if err != nil {

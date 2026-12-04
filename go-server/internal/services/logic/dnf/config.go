@@ -105,7 +105,7 @@ func (c *Config) Normalize(env *appkit.Env) {
 		repo.TablePrefix = "dnf"
 	}
 	if repo.MySQLMaxOpenConns <= 0 {
-		repo.MySQLMaxOpenConns = 32
+		repo.MySQLMaxOpenConns = 64
 	}
 	if repo.MySQLMaxIdleConns <= 0 {
 		repo.MySQLMaxIdleConns = repo.MySQLMaxOpenConns

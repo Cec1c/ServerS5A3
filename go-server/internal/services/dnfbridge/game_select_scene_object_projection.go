@@ -112,14 +112,22 @@ func (s *Service) buildCurrentSceneObjectListBodyForSessionInContextWithPolicy(
 	// PR #239: inject name tag state from equipment slot 30 into character
 	// stats so the mode0 tail carries the correct item ID and expiry for
 	// the client's ReadAndApplyActorNameTagState (sub_2008D80).
-	if itemID, expireTime, found, err := s.loadCurrentSelectedActorNameTagState(ctx, session, charID); err != nil {
+	itemID, expireTime, found, nameTagErr := s.loadCurrentSelectedActorNameTagState(ctx, session, charID)
+	if strict {
+		nameTagErr = retryPacketReadDeadline(ctx, session, nameTagErr, func(retryCtx context.Context) error {
+			var err error
+			itemID, expireTime, found, err = s.loadCurrentSelectedActorNameTagState(retryCtx, session, charID)
+			return err
+		})
+	}
+	if err := nameTagErr; err != nil {
 		if session != nil {
 			s.logGameEvent(session, "game-upper-current-scene-object-name-tag-load-failed",
 				"char_id", charID,
 				"error", err)
 		}
-		if strict {
-			return nil, fmt.Errorf("load selected actor mode0 name-tag appearance: %w", err)
+		if fatal := s.sceneDisplayReadError(session, strict, hasCharacter, "name_tag", err); fatal != nil {
+			return nil, fmt.Errorf("load selected actor mode0 name-tag appearance: %w", fatal)
 		}
 	} else if found {
 		character = dnfrepo.CloneCharacter(character)
@@ -131,8 +139,15 @@ func (s *Service) buildCurrentSceneObjectListBodyForSessionInContextWithPolicy(
 	}
 	if repositories, ok := s.repositoryGroupFor(ctx); ok && repositories.Skill != nil {
 		record, found, err := repositories.Skill.Load(ctx, strconv.Itoa(int(charID)))
-		if err != nil && strict {
-			return nil, fmt.Errorf("读取技能页购买状态: %w", err)
+		if strict {
+			err = retryPacketReadDeadline(ctx, session, err, func(retryCtx context.Context) error {
+				var retryErr error
+				record, found, retryErr = repositories.Skill.Load(retryCtx, strconv.Itoa(int(charID)))
+				return retryErr
+			})
+		}
+		if fatal := s.sceneDisplayReadError(session, strict, hasCharacter, "skill_page", err); fatal != nil {
+			return nil, fmt.Errorf("读取技能页购买状态: %w", fatal)
 		}
 		character = dnfrepo.CloneCharacter(character)
 		if character.Stats == nil {
@@ -147,22 +162,36 @@ func (s *Service) buildCurrentSceneObjectListBodyForSessionInContextWithPolicy(
 	}
 	objectKey := currentSceneActorObjectKey(charID)
 	creature, creatureErr := s.currentEquippedCreatureForCharacterWithError(ctx, strconv.Itoa(int(charID)))
+	if strict {
+		creatureErr = retryPacketReadDeadline(ctx, session, creatureErr, func(retryCtx context.Context) error {
+			var err error
+			creature, err = s.currentEquippedCreatureForCharacterWithError(retryCtx, strconv.Itoa(int(charID)))
+			return err
+		})
+	}
 	if creatureErr != nil {
 		if session != nil {
 			s.logGameEvent(session, "game-upper-current-scene-object-creature-load-failed",
 				"char_id", charID,
 				"error", creatureErr)
 		}
-		if strict {
-			return nil, fmt.Errorf("load selected actor mode0 creature appearance: %w", creatureErr)
+		if fatal := s.sceneDisplayReadError(session, strict, hasCharacter, "creature", creatureErr); fatal != nil {
+			return nil, fmt.Errorf("load selected actor mode0 creature appearance: %w", fatal)
 		}
 		creature = currentEquippedCreatureSnapshot{}
 	}
 	adventureName := s.currentSceneObjectAdventureOverheadName(ctx, session, charID, character, hasCharacter)
 	guild, guildErr := s.currentSceneGuild(ctx, charID)
+	if strict {
+		guildErr = retryPacketReadDeadline(ctx, session, guildErr, func(retryCtx context.Context) error {
+			var err error
+			guild, err = s.currentSceneGuild(retryCtx, charID)
+			return err
+		})
+	}
 	if guildErr != nil {
-		if strict {
-			return nil, fmt.Errorf("load selected actor guild: %w", guildErr)
+		if fatal := s.sceneDisplayReadError(session, strict, hasCharacter, "guild", guildErr); fatal != nil {
+			return nil, fmt.Errorf("load selected actor guild: %w", fatal)
 		}
 		guild = currentSceneGuildProjection{}
 	}

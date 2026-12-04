@@ -23,6 +23,9 @@ func (s *Service) sendUpperCSharpSelectInit(session *gameSession, request []byte
 	charID, charName, selectedCharacter, hasSelectedCharacter, slot := s.resolveSelectedCharacter(ctx, session, request)
 	timing.resolve = time.Since(timing.started)
 	if !hasSelectedCharacter {
+		if s.channelSelectRosterMissing(session, request) {
+			return errChannelSelectRosterMissing
+		}
 		s.logPacketEvent("game-upper-select-character-init-blocked",
 			"conn_id", session.connID,
 			"channel_id", session.channel.ID,

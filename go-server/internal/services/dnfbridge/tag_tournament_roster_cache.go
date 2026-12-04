@@ -6,6 +6,8 @@ import (
 	repo "longheng.io/server/internal/modules/dnf/repository"
 )
 
+const maxTagTournamentSentRosterEntries = 4096
+
 type currentTagTournamentRosterCacheKey struct {
 	account string
 	pid     uint32
@@ -58,25 +60,48 @@ func (s *Service) rememberCurrentTagTournamentSentRoster(p *gameSession, rows []
 		minimal[i] = repo.CharacterRecord{CharacterID: ch.CharacterID, AccountID: ch.AccountID, Slot: ch.Slot, Name: ch.Name, Job: ch.Job, Level: ch.Level}
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if len(rows) == 0 || !valid {
 		delete(s.tagTournamentSentRosters, key)
+		s.mu.Unlock()
 		return
 	}
 	if s.tagTournamentSentRosters == nil {
 		s.tagTournamentSentRosters = map[currentTagTournamentRosterCacheKey]currentTagTournamentRosterCacheEntry{}
 	}
-	if _, exists := s.tagTournamentSentRosters[key]; !exists && len(s.tagTournamentSentRosters) >= 128 {
+	var evictedActive string
+	if _, exists := s.tagTournamentSentRosters[key]; !exists && len(s.tagTournamentSentRosters) >= maxTagTournamentSentRosterEntries {
+		activeAccounts := make(map[string]bool)
+		rememberActive := func(peer *gameSession) {
+			if peer != nil && peer.accountID != "" && !peer.loginRevoked.Load() {
+				activeAccounts[peer.accountID] = true
+			}
+		}
+		for _, peer := range s.liveGameSessions {
+			rememberActive(peer)
+		}
+		for _, peer := range s.gameSessions {
+			rememberActive(peer)
+		}
 		var oldest currentTagTournamentRosterCacheKey
 		var stamp time.Time
+		picked, pickedOffline := false, false
 		for k, v := range s.tagTournamentSentRosters {
-			if stamp.IsZero() || v.sentAt.Before(stamp) {
+			offline := !activeAccounts[k.account]
+			if !picked || offline && !pickedOffline || offline == pickedOffline && v.sentAt.Before(stamp) {
 				oldest, stamp = k, v.sentAt
+				picked, pickedOffline = true, offline
 			}
 		}
 		delete(s.tagTournamentSentRosters, oldest)
+		if !pickedOffline {
+			evictedActive = oldest.account
+		}
 	}
 	s.tagTournamentSentRosters[key] = currentTagTournamentRosterCacheEntry{minimal, time.Now()}
+	s.mu.Unlock()
+	if evictedActive != "" {
+		s.logWarn("dnfbridge tag tournament roster cache evicted active account", "account_id", evictedActive, "cache_limit", maxTagTournamentSentRosterEntries)
+	}
 }
 
 func (s *Service) cachedCurrentTagTournamentSentRoster(p *gameSession, server byte) []repo.CharacterRecord {
@@ -87,5 +112,9 @@ func (s *Service) cachedCurrentTagTournamentSentRoster(p *gameSession, server by
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry := s.tagTournamentSentRosters[key]
+	if len(entry.rows) > 0 {
+		entry.sentAt = time.Now()
+		s.tagTournamentSentRosters[key] = entry
+	}
 	return append([]repo.CharacterRecord(nil), entry.rows...)
 }

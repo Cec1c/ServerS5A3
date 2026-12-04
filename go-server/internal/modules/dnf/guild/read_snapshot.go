@@ -71,6 +71,19 @@ func newGuildReadSnapshot(reg Registry) (*guildReadSnapshot, error) {
 	return snapshot, nil
 }
 
+// WarmGuildReadSnapshot fills the shared immutable cache before a caller opens
+// its repeatable-read transaction. Settings.Load returns its connection before
+// hashing/decoding; waiters at the single-flight gate hold no transaction.
+// Transactional readers still validate their own revision in loadGuildReadSnapshot.
+func WarmGuildReadSnapshot(ctx context.Context, settings r.SettingsRepository) error {
+	reader, ok := settings.(r.GuildSnapshotRevisionReader)
+	if !ok || reader.GuildSnapshotNamespace() == nil {
+		return nil
+	}
+	_, err := loadGuildReadSnapshot(ctx, settings)
+	return err
+}
+
 // The cached registry is immutable and never returned to callers. Every hit
 // validates the source fingerprint, including inside repeatable-read views.
 func loadGuildReadSnapshot(ctx context.Context, settings r.SettingsRepository) (*guildReadSnapshot, error) {

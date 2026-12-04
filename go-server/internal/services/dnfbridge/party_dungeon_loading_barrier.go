@@ -144,22 +144,23 @@ type pendingPostStartMapPlacement struct {
 
 // partyDungeonLoadingCycle 是一次"全队读条"的组队状态（每个队伍一条）。
 type partyDungeonLoadingCycle struct {
-	started             time.Time
-	prepareStarted      time.Time
-	expiring            bool
-	warned              bool
-	prepareWarned       bool
-	snapshots           *partyLoadingSnapshots
-	snapshotFinished    map[uint16]bool
-	preparing           map[uint16]*partyLoadingPreparation
-	activationScheduled bool
-	PartyID             uint16
-	Cycle               int
-	Ready               map[uint16]bool
-	Released            bool
-	released            time.Time
-	Timer               *time.Timer
-	membersAt           []uint16
+	started               time.Time
+	prepareStarted        time.Time
+	expiring              bool
+	warned                bool
+	prepareWarned         bool
+	snapshots             *partyLoadingSnapshots
+	snapshotFinished      map[uint16]bool
+	preparing             map[uint16]*partyLoadingPreparation
+	activationScheduled   bool
+	retireAfterActivation bool // membership shrank while deadline isolation owns the cycle
+	PartyID               uint16
+	Cycle                 int
+	Ready                 map[uint16]bool
+	Released              bool
+	released              time.Time
+	Timer                 *time.Timer
+	membersAt             []uint16
 	// owners keeps the actual session, including a replacement socket.
 	owners map[uint16]partyDungeonLoadingOwner
 	// admissions coalesces work waiting for capacity or execution. Placement-only
@@ -282,6 +283,12 @@ func (s *Service) partyDungeonLoadingOwners(session *gameSession, members []uint
 
 func (s *Service) ensurePartyDungeonLoadingCycleLocked(session *gameSession, partyID uint16, members []uint16, owners map[uint16]partyDungeonLoadingOwner) *partyDungeonLoadingCycle {
 	cycles := s.partyDungeonLoadingBarrierCyclesLocked()
+	now := time.Now()
+	for id, cycle := range cycles {
+		if cycle.Released && !cycle.expiring && len(cycle.preparing) == 0 && len(cycle.admissions) == 0 && !cycle.released.IsZero() && now.Sub(cycle.released) > partyLoadingCycleRetention {
+			s.retirePartyDungeonLoadingCycleLocked(id)
+		}
+	}
 	current := cycles[partyID]
 	owner := owners[session.selectedCharacterID]
 	previous, known := partyDungeonLoadingOwner{}, false
@@ -319,6 +326,7 @@ func (s *Service) ensurePartyDungeonLoadingCycleLocked(session *gameSession, par
 					}
 				}
 			}
+			s.retirePartyDungeonLoadingCycleLocked(partyID)
 		}
 		current = &partyDungeonLoadingCycle{PartyID: partyID, Cycle: next, Ready: ready, owners: owners, started: time.Now()}
 		cycles[partyID] = current
@@ -638,6 +646,11 @@ func (s *Service) forceReleasePartyDungeonLoadingCycle(partyID uint16, expected 
 		}
 		return
 	}
+	if len(ready) == 0 {
+		s.retirePartyDungeonLoadingCycleLocked(partyID)
+		s.partyDungeonLoadingMu.Unlock()
+		return
+	}
 	current.Released = true
 	current.released = time.Now()
 	s.partyDungeonLoadingMu.Unlock()
@@ -677,7 +690,7 @@ func (s *Service) releasePartyDungeonLoadingCycle(
 	for id, owner := range expected.owners {
 		owners[id] = owner
 	}
-	preload := expected.preparing == nil
+	preload := expected.preparing == nil && !expected.activationScheduled
 	if preload {
 		expected.snapshots = newPartyLoadingSnapshots()
 		for _, owner := range owners {
@@ -774,7 +787,7 @@ func (s *Service) releasePartyDungeonLoadingMemberPhase(partyID uint16, expected
 		}
 		s.partyDungeonLoadingMu.Lock()
 		plan := expected.preparing[charID]
-		retiredPlan := expected.expiring || expected.preparing != nil && plan == nil
+		retiredPlan := expected.expiring || expected.activationScheduled && expected.preparing == nil || expected.preparing != nil && plan == nil
 		s.partyDungeonLoadingMu.Unlock()
 		if retiredPlan {
 			return nil

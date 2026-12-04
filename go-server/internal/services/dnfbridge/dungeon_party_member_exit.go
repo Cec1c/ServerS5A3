@@ -51,7 +51,11 @@ func (s *Service) leaveRuntimePartyDungeonMember(session *gameSession, instance 
 			}
 		}
 		var result party.RuntimePartyResult
+		var loadingCycle *partyDungeonLoadingCycle
 		if !s.withCurrentDungeonPartyRetirement(identity, instance, func() bool {
+			// Capture under the current session/instance retirement guard, before
+			// LeaveDungeonExpected can erase the last party ID from its result.
+			loadingCycle = s.currentPartyDungeonLoadingCycle(before.ID)
 			result = manager.LeaveDungeonExpected(identity.character, recordedGeneration, before.ID)
 			return result.OK
 		}) {
@@ -59,6 +63,9 @@ func (s *Service) leaveRuntimePartyDungeonMember(session *gameSession, instance 
 		}
 		removed = result.OK
 		if removed {
+			if result.Disbanded || result.Party.ID == 0 {
+				s.retireDisbandedPartyLoadingCycle(before.ID, loadingCycle)
+			}
 			s.logRuntimePartyMembershipRemoved(source, identity.character, identity.generation, before, result)
 			s.clearRuntimePartyProjection(identity.character, identity.generation)
 			next = s.publishRuntimePartySnapshot(result.Party)

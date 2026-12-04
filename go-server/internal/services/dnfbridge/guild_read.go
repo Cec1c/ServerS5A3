@@ -259,6 +259,8 @@ func (s *Service) readCurrentGuildDisplayShared(ctx context.Context, source boun
 		defer shared.mu.Unlock()
 	}
 	var result *guild.Guild
+	// A failed prewarm does not replace the authoritative transaction's error.
+	_ = guild.WarmGuildReadSnapshot(ctx, repos.Settings)
 	err := reader.WithinGuildRead(ctx, func(view r.GuildReadView) error {
 		if !s.boundGameSessionCharacterCurrent(source) {
 			return guild.ErrCharacterNotFound

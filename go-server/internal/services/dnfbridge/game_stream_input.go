@@ -162,8 +162,11 @@ func (s *Service) handleGameStreamInput(ctx context.Context, session *gameSessio
 				processed = span
 				return s.handleCurrentDungeonDeathBurstPackets(session, packets[index:index+span], readAhead != nil, packetsReadyAt)
 			}); err != nil {
-				s.logWarn("dnfbridge handle game packet failed", "remote", conn.RemoteAddr().String(), "error", err)
-				return
+				if !isNonFatalPacketError(ctx, session, err) {
+					s.logWarn("dnfbridge handle game packet failed", "remote", conn.RemoteAddr().String(), "error", err)
+					return
+				}
+				s.logWarn("dnfbridge non-fatal game packet error", "conn_id", session.connID, "channel_id", channel.ID, "remote", conn.RemoteAddr().String(), "error", err)
 			}
 			index += processed
 			// 本包刚挂起了一条 ⇒ 给它挂上静默窗读截止（会话本来没有读截止，结算后清掉即可）。

@@ -2,12 +2,20 @@ package dnfbridge
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"time"
 
 	dnfcharacterdata "longheng.io/server/internal/modules/dnf/characterdata"
 	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 )
+
+var errChannelSelectRosterMissing = errors.New("channel selection roster missing; reconnect required")
+
+func (s *Service) channelSelectRosterMissing(session *gameSession, request []byte) bool {
+	return s.options.currentClientVersion == "official-24.9" && session.channelReconnect &&
+		parseSelectCharacterRequest(request).source == "legacy_slot_or_char_id" && len(session.currentRenameRoster) == 0
+}
 
 func (s *Service) resolveSelectedCharacter(
 	ctx context.Context,
@@ -28,7 +36,11 @@ func (s *Service) resolveSelectedCharacter(
 			session.currentRenameRoster = s.cachedCurrentTagTournamentSentRoster(session, byte(server))
 		}
 		if len(session.currentRenameRoster) == 0 {
-			s.logGameEvent(session, "game-channel-select-roster-missing", "request_index", slot)
+			s.mu.Lock()
+			cacheLen := len(s.tagTournamentSentRosters)
+			s.mu.Unlock()
+			s.logWarn("game-channel-select-roster-missing", "conn_id", session.connID,
+				"channel_id", session.channel.ID, "account_id", session.accountID, "request_index", slot, "cache_len", cacheLen)
 			return 0, "", dnfrepo.CharacterRecord{}, false, slot
 		}
 	}

@@ -158,8 +158,7 @@ func (s *Service) checkPartyLoadingPreparation(partyID uint16, cycle *partyDunge
 		}
 	}
 	if len(cycle.preparing) == 0 {
-		cycle.Timer = nil
-		cycle.activationScheduled = true
+		s.retirePartyDungeonLoadingCycleLocked(partyID)
 		s.partyDungeonLoadingMu.Unlock()
 		return
 	}

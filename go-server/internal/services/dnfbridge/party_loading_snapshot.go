@@ -158,12 +158,12 @@ func (s *Service) finishPartyLoadingSnapshot(partyID uint16, cycle *partyDungeon
 			return
 		}
 	}
-	if cache := cycle.snapshots; cache != nil {
-		for owner := range cache.owners {
-			owner.partyLoadingSnapshots.CompareAndSwap(cache, nil)
-		}
+	clearPartyLoadingSnapshotLocked(cycle)
+	cycle.preparing = nil
+	cycle.snapshotFinished = nil
+	if cycle.retireAfterActivation {
+		s.retirePartyDungeonLoadingCycleLocked(partyID)
 	}
-	cycle.snapshots = nil
 }
 
 func (r partyLoadingCharacterRepository) LoadCharacterMirrorStats(ctx context.Context, id string, keys ...string) (dnfrepo.CharacterMirrorStats, bool, error) {

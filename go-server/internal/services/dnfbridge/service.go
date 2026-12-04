@@ -49,11 +49,13 @@ import (
 
 // Service 是 DNF 最新客户端 bridge 的生命周期组件。
 type Service struct {
-	secretShops           currentSecretShopCatalogState
-	battlePassCatalogMu   sync.Mutex
-	battlePassCatalog     *battlepass.Catalog
-	battlePassFingerprint string
-	guildPlacementCatalog *guildPlacementCatalog // guarded by guildDungeonCatalogMu
+	// Initialized under mu; tokens cover only background presence DB reads.
+	guildPresenceRefreshSem chan struct{}
+	secretShops             currentSecretShopCatalogState
+	battlePassCatalogMu     sync.Mutex
+	battlePassCatalog       *battlepass.Catalog
+	battlePassFingerprint   string
+	guildPlacementCatalog   *guildPlacementCatalog // guarded by guildDungeonCatalogMu
 	// Protected by mu; released only after session cleanup and event-loop stop.
 	accountEditAdmissions        map[*gameSession]map[string]bool
 	characterEditAdmissions      map[*gameSession]map[uint16]string

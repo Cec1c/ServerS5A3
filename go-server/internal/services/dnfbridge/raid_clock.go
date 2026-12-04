@@ -64,6 +64,7 @@ func (s *Service) advanceCurrentRaidClocks(now time.Time) ([]runtimeRaidState, [
 	}
 	s.raidMu.Lock()
 	defer s.raidMu.Unlock()
+	s.retireCurrentRaidSettlementsLocked(now)
 	var states []runtimeRaidState
 	var errors []error
 	for _, state := range s.raids {
