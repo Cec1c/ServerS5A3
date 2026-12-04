@@ -323,7 +323,7 @@ func TestPreparedDungeonPlacementContractsOnlyToOriginalMembers(t *testing.T) {
 			f := newLeaderExitFixture(t)
 			s := f.service
 			s.options.currentClientVersion = "official-24.9"
-			plan := &partyLoadingPreparation{owner: snapshotPartyDungeonLoadingOwner(f.leader)}
+			plan := &partyLoadingPreparation{owner: s.capturePartyDungeonLoadingOwner(f.leader)}
 			f.leader.partyLoadingPrepared = plan
 			scene, _ := f.leaderRuntime.Session.Scene()
 			err := s.sendInitialDungeonActorPlacements(f.leader, f.leaderRuntime, scene, "prepared-placement-guard")

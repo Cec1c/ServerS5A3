@@ -2134,6 +2134,14 @@ func (s *Service) sendCurrentPartyRecordProjectionInContext(
 	source string, beforeFrame func() error, ownerSelection currentPartyFrameOwnerSelection,
 	retainedRecordID uint16, batches ...*partyFrameCharacterBatch,
 ) (bool, error) {
+	return s.sendCurrentPartyRecordProjectionWithLoadingOwner(receiver, actor, state, source, beforeFrame, ownerSelection, retainedRecordID, nil, batches...)
+}
+
+func (s *Service) sendCurrentPartyRecordProjectionWithLoadingOwner(
+	receiver *gameSession, actor *gameSession, state alignedcmd.PartyState,
+	source string, beforeFrame func() error, ownerSelection currentPartyFrameOwnerSelection,
+	retainedRecordID uint16, loadingOwner *partyDungeonLoadingOwner, batches ...*partyFrameCharacterBatch,
+) (bool, error) {
 	if retainedRecordID != 0 {
 		if s.options.currentClientVersion != "official-24.9" || state.PartyID <= 0 || actor != receiver {
 			return false, fmt.Errorf("invalid retained dungeon party record target %d", retainedRecordID)
@@ -2146,10 +2154,24 @@ func (s *Service) sendCurrentPartyRecordProjectionInContext(
 	}
 	batch := currentPartyFrameCharacterBatch(s, batches)
 	receiverIdentity, ok := s.boundGameSessionCharacterSnapshot(receiver)
+	routeCurrent := func() bool { return true }
+	if loadingOwner != nil {
+		// The loading plan alone authorizes this auxiliary transport. Keep
+		// canonical actor/membership checks and recheck its route at the wire.
+		if receiver != actor || loadingOwner.session != receiver || !s.partyDungeonLoadingOwnerCurrent(*loadingOwner) {
+			return false, nil
+		}
+		owner := *loadingOwner
+		receiverIdentity, ok = owner.route.canonical, true
+		routeCurrent = func() bool { return s.partyDungeonLoadingOwnerCurrent(owner) }
+	}
 	if !ok {
 		return false, nil
 	}
 	actorIdentity, ok := s.boundGameSessionCharacterSnapshot(actor)
+	if loadingOwner != nil {
+		actorIdentity, ok = receiverIdentity, true
+	}
 	if !ok {
 		return false, nil
 	}
@@ -2247,7 +2269,7 @@ func (s *Service) sendCurrentPartyRecordProjectionInContext(
 		}
 		leaderSlot = currentSceneOp9PartyLeaderSlot(projections, state.UserID)
 	}
-	if !membershipCurrent() {
+	if !membershipCurrent() || !routeCurrent() {
 		return false, nil
 	}
 	slotZeroCharID := uint16(0)
@@ -2288,7 +2310,7 @@ func (s *Service) sendCurrentPartyRecordProjectionInContext(
 	sendCurrentFrame := func(body []byte) (bool, error) {
 		sent := false
 		err := s.withGameWire(receiver, func() error {
-			if !s.boundGameSessionCharacterCurrent(receiverIdentity) || !s.boundGameSessionCharacterCurrent(actorIdentity) || !membershipCurrent() {
+			if !s.boundGameSessionCharacterCurrent(receiverIdentity) || !s.boundGameSessionCharacterCurrent(actorIdentity) || !membershipCurrent() || !routeCurrent() {
 				return nil
 			}
 			for _, identity := range projectionIdentities {

@@ -91,34 +91,18 @@ func (s *Service) sendPartyEntryActorBatch(ctx context.Context, session *gameSes
 // and membership still belong to the canonical session. Freeze both bindings
 // and account provenance before repository work, then recheck before writing.
 func (s *Service) partyEntryActorBinding(transport *gameSession, characterID, accountID string) (boundGameSessionCharacter, func() bool, bool) {
-	if transport == nil {
+	route := s.snapshotPartySessionRoute(transport)
+	owner := route.canonical
+	if owner.session == nil || strconv.Itoa(int(owner.character)) != characterID {
 		return boundGameSessionCharacter{}, nil, false
 	}
-	s.mu.Lock()
-	character := transport.selectedCharacterID
-	canonical := s.gameSessions[character]
-	if canonical == nil || character == 0 || canonical.selectedCharacterID != character || strconv.Itoa(int(character)) != characterID {
-		s.mu.Unlock()
-		return boundGameSessionCharacter{}, nil, false
-	}
-	owner := boundGameSessionCharacter{session: canonical, character: character, generation: canonical.characterGeneration}
-	generation := transport.characterGeneration
-	rawAccount, authenticated := transport.accountID, transport.accountFromToken
-	ownerAccount, ownerAuthenticated := canonical.accountID, canonical.accountFromToken
-	s.mu.Unlock()
-	account := s.accountIDForSession(&gameSession{accountID: rawAccount, accountFromToken: authenticated})
-	canonicalAccount := s.accountIDForSession(&gameSession{accountID: ownerAccount, accountFromToken: ownerAuthenticated})
+	account := s.accountIDForSession(&gameSession{accountID: route.transportAccount, accountFromToken: route.transportAuthenticated})
+	canonicalAccount := s.accountIDForSession(&gameSession{accountID: route.canonicalAccount, accountFromToken: route.canonicalAuthenticated})
 	if account == "" || account != canonicalAccount || account != accountID {
 		return owner, nil, false
 	}
 	current := func() bool {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		return s.gameSessions[character] == canonical && canonical.selectedCharacterID == character && canonical.characterGeneration == owner.generation &&
-			transport.selectedCharacterID == character && transport.characterGeneration == generation &&
-			transport.accountID == rawAccount && transport.accountFromToken == authenticated &&
-			canonical.accountID == ownerAccount && canonical.accountFromToken == ownerAuthenticated &&
-			(transport == canonical || transport.connID != "" && s.liveGameSessions[transport.connID] == transport)
+		return s.partySessionRouteCurrent(route)
 	}
 	return owner, current, current()
 }

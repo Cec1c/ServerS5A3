@@ -30,7 +30,7 @@ func (p *partyLoadingPreparation) finishAfterActivation() error {
 }
 
 func (s *Service) markPartyLoadingPrepared(partyID uint16, cycle *partyDungeonLoadingCycle, id uint16, plan *partyLoadingPreparation, trigger string) {
-	if snapshotPartyDungeonLoadingOwner(plan.owner.session) != plan.owner {
+	if !s.partyDungeonLoadingMemberCurrent(partyID, id, plan.owner) {
 		return
 	}
 	s.partyDungeonLoadingMu.Lock()
@@ -126,7 +126,7 @@ func (s *Service) checkPartyLoadingPreparation(partyID uint16, cycle *partyDunge
 	for id, plan := range plans {
 		peer, online := s.onlineGameSession(id)
 		owner := plan.owner.session
-		departed[id] = !online || peer == nil || owner.ctx != nil && owner.ctx.Err() != nil || uint16(s.runtimePartyStateForSession(owner).PartyID) != partyID
+		departed[id] = !online || peer == nil || owner.ctx != nil && owner.ctx.Err() != nil || !s.partyDungeonLoadingMembershipCurrent(partyID, id, peer)
 	}
 	s.partyDungeonLoadingMu.Lock()
 	if s.partyDungeonLoadingCycles[partyID] != cycle || cycle.activationScheduled {
@@ -195,6 +195,8 @@ func (s *Service) checkPartyLoadingPreparation(partyID uint16, cycle *partyDunge
 		s.markPartyLoadingPrepared(partyID, cycle, readyID, readyPlan, trigger)
 	}
 	for id, plan := range retry {
-		go s.releasePartyDungeonLoadingMemberPhase(partyID, cycle, id, plan.owner, plan.tail, trigger, 0)
+		if s.partyDungeonLoadingMemberCurrent(partyID, id, plan.owner) {
+			go s.releasePartyDungeonLoadingMemberPhase(partyID, cycle, id, plan.owner, plan.tail, trigger, 0)
+		}
 	}
 }

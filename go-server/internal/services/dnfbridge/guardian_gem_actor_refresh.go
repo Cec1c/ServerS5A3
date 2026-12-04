@@ -8,7 +8,11 @@ import (
 )
 
 func (r *csharpLegacyUserInfoReader) ownsCurrentGuardianGemProjection() bool {
-	return r != nil && r.session != nil && r.session.selectedCharacterID != 0 && r.characterID == strconv.Itoa(int(r.session.selectedCharacterID))
+	if r == nil {
+		return false
+	}
+	_, peerProjection := dungeonPartyPeerSkillPageTarget(r.ctx)
+	return !peerProjection && r.session != nil && r.session.selectedCharacterID != 0 && r.characterID == strconv.Itoa(int(r.session.selectedCharacterID))
 }
 
 func (r *csharpLegacyUserInfoReader) resetCurrentGuardianGemRow() {

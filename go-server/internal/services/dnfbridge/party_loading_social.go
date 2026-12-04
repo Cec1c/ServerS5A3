@@ -9,15 +9,20 @@ import (
 // Schedule after activation, on the same character owner. Old-room and
 // replacement-session callbacks cannot publish notifications into a new scene.
 func (s *Service) deferPartyLoadingSocial(session *gameSession, source string) {
-	identity, ok := s.boundGameSessionCharacterSnapshot(session)
-	if !ok {
+	var owner partyDungeonLoadingOwner
+	if plan := session.partyLoadingPrepared; plan != nil {
+		owner = plan.owner
+	} else {
+		owner = s.capturePartyDungeonLoadingOwner(session)
+	}
+	identity := owner.route.transport
+	if !s.partyDungeonLoadingOwnerCurrent(owner) {
 		return
 	}
-	owner := snapshotPartyDungeonLoadingOwner(session)
 	name := fmt.Sprintf("party-loading-social:%p:%d", session, identity.generation)
 	err := s.ensureGameplayTimeQueue().ScheduleAfter(name, time.Second, func(time.Time) {
 		err := s.tryPostGameSessionCharacterEvent(session, "party-loading-social", identity.character, identity.generation, func() error {
-			if !s.boundGameSessionCharacterCurrent(identity) || snapshotPartyDungeonLoadingOwner(session) != owner {
+			if !s.partyDungeonLoadingOwnerCurrent(owner) {
 				return nil
 			}
 			return s.sendLoadingSocial(session, source)

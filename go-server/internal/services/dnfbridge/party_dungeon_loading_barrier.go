@@ -184,6 +184,9 @@ const partyDungeonLoadingAdmissionRetryInterval = 100 * time.Millisecond
 // A loading release is bound to the exact session and committed runtime it
 // observed. Keeping the runtime alive does not make it the current scene.
 type partyDungeonLoadingOwner struct {
+	route                partySessionRoute
+	managedParty         uint16
+	membershipGeneration uint64
 	// visualCharacter is the atomic mirror of the binding generation. Freeze it
 	// with the scene: a retry must never renew an old plan under a new binding.
 	generation uint64
@@ -209,6 +212,59 @@ func snapshotPartyDungeonLoadingOwner(session *gameSession) partyDungeonLoadingO
 	return owner
 }
 
+// Capture once when the cycle observes a scene, before loadingMu. Retries use
+// this same value; they must not acquire a replacement canonical binding.
+func (s *Service) capturePartyDungeonLoadingOwner(session *gameSession) partyDungeonLoadingOwner {
+	owner := snapshotPartyDungeonLoadingOwner(session)
+	owner.route = s.snapshotPartySessionRoute(session)
+	if snapshot, found := s.runtimePartyManagerForService().SnapshotByUser(owner.route.canonical.character, 0); found {
+		owner.managedParty = snapshot.ID
+		owner.membershipGeneration = beforeMemberGeneration(snapshot, owner.route.canonical.character)
+	}
+	return owner
+}
+
+func (s *Service) partyDungeonLoadingOwnerCurrent(owner partyDungeonLoadingOwner) bool {
+	if !s.partySessionRouteCurrent(owner.route) || owner.route.transport.session != owner.session || owner.route.transport.generation != owner.generation {
+		return false
+	}
+	owner.route = partySessionRoute{}
+	owner.managedParty, owner.membershipGeneration = 0, 0
+	return snapshotPartyDungeonLoadingOwner(owner.session) == owner
+}
+
+func (s *Service) partyDungeonLoadingMemberCurrent(partyID, id uint16, owner partyDungeonLoadingOwner) bool {
+	if owner.route.transport.character != id || !s.partyDungeonLoadingOwnerCurrent(owner) {
+		return false
+	}
+	snapshot, managed := s.runtimePartyManagerForService().SnapshotByUser(id, 0)
+	if managed != (owner.managedParty != 0) {
+		return false
+	}
+	if managed {
+		return snapshot.ID == partyID && snapshot.ID == owner.managedParty && beforeMemberGeneration(snapshot, id) == owner.membershipGeneration
+	}
+	return s.partyDungeonLoadingMembershipCurrent(partyID, id, owner.route.canonical.session)
+}
+
+func (s *Service) partyDungeonLoadingMembershipCurrent(partyID, id uint16, canonical *gameSession) bool {
+	// Admission/watchdog can run outside the session loop. Read membership
+	// without repairing a mutable transport projection on that goroutine.
+	state := runtimePartyStateSnapshot(canonical)
+	if snapshot, found := s.runtimePartyManagerForService().SnapshotByUser(id, 0); found {
+		state = snapshot.StateFor(id)
+	}
+	if uint16(state.PartyID) == partyID {
+		// A deadline retirement can leave one valid survivor in this cycle.
+		for _, member := range runtimePartyMembers(state) {
+			if member.UserID == id {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Called before acquiring loadingMu: never acquire a dungeon lock beneath it.
 func (s *Service) partyDungeonLoadingOwners(session *gameSession, members []uint16) map[uint16]partyDungeonLoadingOwner {
 	owners := make(map[uint16]partyDungeonLoadingOwner, len(members))
@@ -218,7 +274,7 @@ func (s *Service) partyDungeonLoadingOwners(session *gameSession, members []uint
 			peer = session
 		}
 		if peer != nil {
-			owners[id] = snapshotPartyDungeonLoadingOwner(peer)
+			owners[id] = s.capturePartyDungeonLoadingOwner(peer)
 		}
 	}
 	return owners
@@ -514,14 +570,18 @@ func (s *Service) forceReleasePartyDungeonLoadingCycle(partyID uint16, expected 
 		}
 		// The actual dungeon connection may be an auxiliary connection, while
 		// the online directory intentionally retains the canonical town socket.
-		if owner := owners[id]; owner.session != nil && owner.session.selectedCharacterID == id && (owner.session.ctx == nil || owner.session.ctx.Err() == nil) {
+		if owner := owners[id]; owner.session != nil && owner.route.transport.character == id && (owner.session.ctx == nil || owner.session.ctx.Err() == nil) {
 			peer = owner.session
 		}
-		state := s.runtimePartyStateForSession(peer)
-		if uint16(state.PartyID) != partyID {
+		if !s.partyDungeonLoadingMembershipCurrent(partyID, id, owners[id].route.canonical.session) {
 			continue
 		}
-		live[id] = snapshotPartyDungeonLoadingOwner(peer)
+		// Keep invalid bindings present but unready. A generation/account change
+		// is not permission for the watchdog to drop a still-present member.
+		live[id] = s.capturePartyDungeonLoadingOwner(peer)
+		if !s.partyDungeonLoadingMemberCurrent(partyID, id, owners[id]) {
+			live[id] = partyDungeonLoadingOwner{}
+		}
 	}
 	s.partyDungeonLoadingMu.Lock()
 	if s.partyDungeonLoadingCycles[partyID] != current || current.Released {
@@ -707,12 +767,9 @@ func (s *Service) releasePartyDungeonLoadingMemberPhase(partyID uint16, expected
 		if admission != nil {
 			defer s.finishPartyDungeonLoadingAdmission(expected, key, admission)
 		}
-		// Binding identity is captured under the binding mutation lock before
-		// queue admission. Recheck it here along with the frozen scene owner.
-		if identity.session != nil && !s.boundGameSessionCharacterCurrent(identity) {
-			return nil
-		}
-		if s.currentPartyDungeonLoadingCycle(partyID) != expected || snapshotPartyDungeonLoadingOwner(session) != owner {
+		// Both bindings and membership remain those of the original cycle,
+		// including synchronous execution and phase-1 activation retries.
+		if s.currentPartyDungeonLoadingCycle(partyID) != expected || !s.partyDungeonLoadingMemberCurrent(partyID, charID, owner) {
 			return nil
 		}
 		s.partyDungeonLoadingMu.Lock()
@@ -801,7 +858,7 @@ func (s *Service) releasePartyDungeonLoadingMemberPhase(partyID uint16, expected
 	}
 	valid := func() bool {
 		return eventContext.Err() == nil && session.events.active.Load() &&
-			s.boundGameSessionCharacterCurrent(identity) && snapshotPartyDungeonLoadingOwner(session) == owner
+			s.partyDungeonLoadingMemberCurrent(partyID, charID, owner)
 	}
 	callback := make(chan eventloop.Result, 1)
 	const source = "runtime-party-dungeon-loading-release"
@@ -838,16 +895,16 @@ func (s *Service) releasePartyDungeonLoadingMemberPhase(partyID uint16, expected
 	}
 }
 
-// Capture the binding and claim under one mutation boundary. Reading identity
-// first and claiming later would let a delayed old snapshot replace a newer
-// generation's valid capacity retry. Lock order is binding -> loading; no
-// dungeon lock or event submission is acquired in this critical section.
+// Validate the frozen dual binding and claim under one mutation boundary.
+// Lock order is binding -> loading; scene/membership checks happen beforehand.
 func (s *Service) claimPartyDungeonLoadingAdmission(partyID uint16, cycle *partyDungeonLoadingCycle, key partyDungeonLoadingAdmissionKey, owner partyDungeonLoadingOwner) (boundGameSessionCharacter, *partyDungeonLoadingAdmission, bool) {
+	identity := owner.route.transport
+	if !s.partyDungeonLoadingMemberCurrent(partyID, key.character, owner) {
+		return identity, nil, false
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	session := owner.session
-	identity := boundGameSessionCharacter{session: session, character: key.character, generation: owner.generation}
-	if session == nil || identity.character == 0 || session.selectedCharacterID != identity.character || session.characterGeneration != identity.generation || s.gameSessions[identity.character] != session {
+	if !s.partySessionRouteCurrentLocked(owner.route) {
 		return identity, nil, false
 	}
 	s.partyDungeonLoadingMu.Lock()
@@ -1028,7 +1085,7 @@ func (s *Service) sendPendingPostStartMapPlayerPlacement(session *gameSession, s
 		scene,
 		"party_dungeon_shared_loading_barrier",
 	)
-	if err != nil && plan != nil && snapshotPartyDungeonLoadingOwner(session) == plan.owner {
+	if err != nil && plan != nil && s.partyDungeonLoadingOwnerCurrent(plan.owner) {
 		plan.activation, plan.after = plan.activation[:activationCount], plan.after[:afterCount]
 		session.pendingPostStartMapMu.Lock()
 		if session.pendingPostStartMapPlacement == nil {

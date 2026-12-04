@@ -93,14 +93,13 @@ func (s *Service) expirePartyLoadingCycle(partyID uint16, cycle *partyDungeonLoa
 		go func(id uint16, owner partyDungeonLoadingOwner) {
 			defer wg.Done()
 			p := owner.session
-			identity, ok := s.boundGameSessionCharacterSnapshot(p)
-			if !ok {
+			if !s.partyDungeonLoadingMemberCurrent(partyID, id, owner) {
 				return
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
 			defer cancel()
 			err := s.callGameSession(ctx, p, "party-loading-deadline", func() error {
-				if !s.boundGameSessionCharacterCurrent(identity) || snapshotPartyDungeonLoadingOwner(p) != owner {
+				if !s.partyDungeonLoadingMemberCurrent(partyID, id, owner) {
 					return nil
 				}
 				s.partyDungeonLoadingMu.Lock()
