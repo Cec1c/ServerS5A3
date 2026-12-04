@@ -1,9 +1,11 @@
 package dnfbridge
 
 import (
-	"longheng.io/server/internal/modules/dnf/worldmap"
+	"context"
 	"testing"
 	"time"
+
+	"longheng.io/server/internal/modules/dnf/worldmap"
 )
 
 func TestPartyDungeonLoadingRetireClearsReferencesAndPreservesNewSnapshot(t *testing.T) {
@@ -150,5 +152,130 @@ func TestPartyDungeonLoadingDeadlineRetiresAllMissing(t *testing.T) {
 	s.forceReleasePartyDungeonLoadingCycle(partyID, cycle, "test_all_missing")
 	if s.currentPartyDungeonLoadingCycle(partyID) != nil || cycle.owners != nil || cycle.preparing != nil || cycle.snapshots != nil {
 		t.Fatal("no-survivor deadline retained cycle")
+	}
+}
+
+func TestPartyDungeonLoadingSingletonLeavesBeforeReleaseDispatch(t *testing.T) {
+	for _, departure := range []string{"control", "leave", "disconnect"} {
+		t.Run(departure, func(t *testing.T) {
+			s, a, b, ac, bc, _ := partyDungeonSyncFixture(t)
+			if _, ok := s.bootstrapManagedRuntimePartyForSession(a); !ok {
+				t.Fatal("party missing")
+			}
+			runPartyDungeonSyncEntry(t, s, a)
+			s.options.currentClientVersion = "official-24.9"
+			partyID := b.dungeon.runtime.partyInstance.key.PartyID
+			defer s.retirePartyDungeonLoadingCycle(partyID)
+			previous := partyDungeonLoadingBarrierDispatch
+			var dispatch func()
+			partyDungeonLoadingBarrierDispatch = func(run func()) { dispatch = run }
+			defer func() { partyDungeonLoadingBarrierDispatch = previous }()
+			for _, member := range []*gameSession{a, b} {
+				if err := s.sendFinishLoadingStatus(member, make([]byte, currentFinishLoadingLegacyRequestBodySize)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cycle := s.currentPartyDungeonLoadingCycle(partyID)
+			if cycle == nil || !cycle.Released || cycle.preparing != nil || dispatch == nil {
+				t.Fatal("did not reach Released-before-dispatch window")
+			}
+			if partyDungeonSyncConnHasPlacement(t, ac) {
+				t.Fatal("survivor already activated")
+			}
+			switch departure {
+			case "leave":
+				if removed, err := s.leaveRuntimePartyDungeonMember(b, b.dungeon.runtime.partyInstance, "test_before_dispatch", false); err != nil || !removed {
+					t.Fatal(removed, err)
+				}
+			case "disconnect":
+				ctx, cancel := context.WithCancel(context.Background())
+				b.ctx = ctx
+				cancel()
+				s.detachRuntimePartySession(b, "test_before_dispatch")
+			}
+			if departure != "control" {
+				if s.currentPartyDungeonLoadingCycle(partyID) != cycle || !cycle.retireAfterActivation || len(cycle.owners) != 1 || cycle.owners[a.selectedCharacterID].session != a {
+					t.Fatal("departure did not retain only the exact healthy survivor")
+				}
+			}
+			dispatch()
+			if !partyDungeonSyncConnHasPlacement(t, ac) {
+				t.Fatal("healthy survivor lost placement after queued release")
+			}
+			if departure != "control" {
+				if partyDungeonSyncConnHasPlacement(t, bc) {
+					t.Fatal("stale dispatcher reintroduced the departed member")
+				}
+				if s.currentPartyDungeonLoadingCycle(partyID) != nil || cycle.preparing != nil || cycle.snapshots != nil || cycle.owners != nil {
+					t.Fatal("activated singleton retained its cycle")
+				}
+			}
+		})
+	}
+}
+
+func TestPartyDungeonLoadingLastDisconnectRetiresQueuedActivation(t *testing.T) {
+	s, a, b, _, _, _ := partyDungeonSyncFixture(t)
+	if _, ok := s.bootstrapManagedRuntimePartyForSession(a); !ok {
+		t.Fatal("party missing")
+	}
+	runPartyDungeonSyncEntry(t, s, a)
+	s.options.currentClientVersion = "official-24.9"
+	partyID, members, ok := s.partyDungeonLoadingBarrierMembers(a)
+	if !ok {
+		t.Fatal("barrier missing")
+	}
+	s.partyDungeonLoadingBarrierArrive(a, partyID, members)
+	_, _, _, _, cycle := s.partyDungeonLoadingBarrierArrive(b, partyID, members)
+	defer s.retirePartyDungeonLoadingCycle(partyID)
+	cycle.preparing = make(map[uint16]*partyLoadingPreparation)
+	cycle.activationScheduled = true
+	cycle.snapshots = newPartyLoadingSnapshots()
+	for id, owner := range cycle.owners {
+		cycle.preparing[id] = &partyLoadingPreparation{owner: owner, wantTail: true, ready: true, finishBody: make([]byte, 128)}
+		cycle.snapshots.owners[owner.session] = owner.epoch
+		owner.session.partyLoadingSnapshots.Store(cycle.snapshots)
+	}
+	owner, plan := cycle.owners[a.selectedCharacterID], cycle.preparing[a.selectedCharacterID]
+	key := partyDungeonLoadingAdmissionKey{character: a.selectedCharacterID, phase: 1, tail: true}
+	admission := &partyDungeonLoadingAdmission{timer: time.AfterFunc(time.Hour, func() { t.Error("retired admission fired") })}
+	cycle.admissions = map[partyDungeonLoadingAdmissionKey]*partyDungeonLoadingAdmission{key: admission}
+	timer := time.AfterFunc(time.Hour, func() { t.Error("retired cycle timer fired") })
+	cycle.Timer = timer
+	// A newer per-session snapshot must survive old-cycle CAS cleanup.
+	newCache := newPartyLoadingSnapshots()
+	b.partyLoadingSnapshots.Store(newCache)
+	for _, member := range []*gameSession{b, a} {
+		ctx, cancel := context.WithCancel(context.Background())
+		member.ctx = ctx
+		cancel()
+		s.detachRuntimePartySession(member, "test_all_disconnect_queued")
+	}
+	if _, exists := s.runtimePartyManagerForService().SnapshotByUser(a.selectedCharacterID, 0); exists {
+		t.Fatal("party still exists")
+	}
+	if s.currentPartyDungeonLoadingCycle(partyID) != nil || cycle.owners != nil || cycle.preparing != nil || cycle.snapshots != nil || cycle.Timer != nil || cycle.admissions != nil || cycle.Ready != nil || cycle.membersAt != nil || cycle.snapshotFinished != nil {
+		t.Fatal("disbanded cycle retained references")
+	}
+	if timer.Stop() || admission.timer.Stop() {
+		t.Fatal("disband did not stop all timers")
+	}
+	if a.partyLoadingSnapshots.Load() != nil || b.partyLoadingSnapshots.Load() != newCache {
+		t.Fatal("disband snapshot cleanup lost CAS ownership")
+	}
+	// Cancellation can leave old callbacks queued while the same party ID is
+	// reused. Every old completion/release/retirement must leave the new cycle.
+	replacement := &partyDungeonLoadingCycle{PartyID: partyID, Cycle: cycle.Cycle + 1, snapshots: newCache, owners: map[uint16]partyDungeonLoadingOwner{a.selectedCharacterID: owner}}
+	s.partyDungeonLoadingCycles[partyID] = replacement
+	s.retireDisbandedPartyLoadingCycle(partyID, cycle)
+	s.finishPartyLoadingSnapshot(partyID, cycle, a.selectedCharacterID)
+	s.finishPartyDungeonLoadingAdmission(cycle, key, admission)
+	s.markPartyLoadingPrepared(partyID, cycle, a.selectedCharacterID, plan, "late_prepare")
+	s.checkPartyLoadingPreparation(partyID, cycle, "late_watchdog")
+	s.forceReleasePartyDungeonLoadingCycle(partyID, cycle, "late_force")
+	s.releasePartyDungeonLoadingCycle(partyID, cycle, members, members, "late_dispatch")
+	s.releasePartyDungeonLoadingMemberPhase(partyID, cycle, a.selectedCharacterID, owner, true, "late_activation", 1)
+	if s.currentPartyDungeonLoadingCycle(partyID) != replacement || replacement.snapshots != newCache || len(replacement.owners) != 1 || b.partyLoadingSnapshots.Load() != newCache {
+		t.Fatal("late callback changed replacement cycle or snapshot")
 	}
 }

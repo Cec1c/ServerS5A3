@@ -14,9 +14,18 @@ func (s *Service) retireSingletonPartyLoadingCycle(partyID, survivor uint16) {
 		s.retirePartyDungeonLoadingCycleLocked(partyID)
 		return
 	}
-	if cycle != nil && (cycle.expiring || !cycle.Released && cycle.Ready[survivor] ||
+	if cycle != nil && (cycle.expiring || !cycle.activationScheduled && cycle.Ready[survivor] ||
 		cycle.preparing[survivor] != nil && !cycle.snapshotFinished[survivor]) {
 		cycle.retireAfterActivation = true
+		// Arrive marks Released before the asynchronous dispatcher builds
+		// preparing. Keep that ready survivor, but remove departed owners so
+		// the dispatcher's older member list cannot add them back later.
+		for id := range cycle.owners {
+			if id != survivor {
+				delete(cycle.owners, id)
+				delete(cycle.Ready, id)
+			}
+		}
 		for id := range cycle.preparing {
 			if id != survivor {
 				delete(cycle.preparing, id)
@@ -25,6 +34,16 @@ func (s *Service) retireSingletonPartyLoadingCycle(partyID, survivor uint16) {
 		return
 	}
 	s.retirePartyDungeonLoadingCycleLocked(partyID)
+}
+
+// A successful final membership removal has no survivor to activate. The
+// cycle was captured at that mutation; a late exit must not retire its replacement.
+func (s *Service) retireDisbandedPartyLoadingCycle(partyID uint16, expected *partyDungeonLoadingCycle) {
+	s.partyDungeonLoadingMu.Lock()
+	defer s.partyDungeonLoadingMu.Unlock()
+	if expected != nil && s.partyDungeonLoadingCycles[partyID] == expected {
+		s.retirePartyDungeonLoadingCycleLocked(partyID)
+	}
 }
 
 // Called after releasing binding/party locks. Never acquire s.mu or a dungeon
