@@ -30,6 +30,9 @@ func (p *partyLoadingPreparation) finishAfterActivation() error {
 }
 
 func (s *Service) markPartyLoadingPrepared(partyID uint16, cycle *partyDungeonLoadingCycle, id uint16, plan *partyLoadingPreparation, trigger string) {
+	if snapshotPartyDungeonLoadingOwner(plan.owner.session) != plan.owner {
+		return
+	}
 	s.partyDungeonLoadingMu.Lock()
 	if s.partyDungeonLoadingCycles[partyID] != cycle || cycle.preparing[id] != plan || cycle.expiring {
 		s.partyDungeonLoadingMu.Unlock()

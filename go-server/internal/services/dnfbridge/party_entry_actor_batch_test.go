@@ -448,3 +448,64 @@ func TestPartyEntryActorBatchRejectsMembershipChangeDuringPreparation(t *testing
 		t.Fatalf("obsolete membership published: err=%v frames=%d before=%d", err, len(conn.frames()), before)
 	}
 }
+
+func TestPartyEntryActorBatchAuxiliaryBindingGuards(t *testing.T) {
+	for _, change := range []string{"canonical_generation", "transport_generation", "canonical_replaced", "account_changed", "membership_changed", "unregistered"} {
+		t.Run(change, func(t *testing.T) {
+			f := newInviteAcceptDungeonFixture(t)
+			auxiliary := &gameSession{conn: &bufferConn{}, connID: "entry-auxiliary", channel: f.channel, residentChannel: f.channel}
+			f.service.registerLiveGameSession(auxiliary)
+			f.service.bindGameSessionCharacter(auxiliary, inviteAcceptLeaderCharacterID)
+			bindDungeonSelectorOriginForTestAt(t, f.service, auxiliary, 38, 1, 450, 234)
+			f.formPartyThroughClientAccept(t)
+			f.selectDungeon(t, auxiliary, 700)
+			runtime := dungeonRuntimePointerForUserState(auxiliary)
+			if runtime == nil || len(runtime.entryActorRows) != 2 {
+				t.Fatal("authorized auxiliary did not prepare both actors")
+			}
+			switch change {
+			case "canonical_generation":
+				f.service.mu.Lock()
+				advanceGameSessionCharacterGeneration(f.leader)
+				f.service.mu.Unlock()
+			case "transport_generation":
+				f.service.mu.Lock()
+				advanceGameSessionCharacterGeneration(auxiliary)
+				f.service.mu.Unlock()
+			case "canonical_replaced":
+				replacement := &gameSession{conn: &bufferConn{}, connID: "entry-new-canonical", channel: f.channel}
+				f.service.bindGameSessionCharacter(replacement, inviteAcceptLeaderCharacterID)
+				f.service.promoteResidentGameSession(replacement, inviteAcceptLeaderCharacterID)
+			case "account_changed":
+				f.service.mu.Lock()
+				auxiliary.accountID = "another-account"
+				f.service.mu.Unlock()
+			case "membership_changed":
+				identity, ok := f.service.boundGameSessionCharacterSnapshot(f.follower)
+				if !ok {
+					t.Fatal("missing follower binding")
+				}
+				f.service.runtimePartyManagerForService().Leave(identity.character, identity.generation)
+			case "unregistered":
+				f.service.unregisterLiveGameSession(auxiliary)
+			}
+			before := len(auxiliary.conn.(*bufferConn).write.Bytes())
+			if err := f.service.sendPartyEntryActorBatch(context.Background(), auxiliary, runtime, "auxiliary_guard"); err == nil {
+				t.Fatal("obsolete auxiliary actor batch accepted")
+			}
+			if len(auxiliary.conn.(*bufferConn).write.Bytes()) != before {
+				t.Fatal("partial actor batch written for stale owner")
+			}
+		})
+	}
+}
+
+func TestPartyEntryActorBindingRejectsAuxiliaryAccountMismatch(t *testing.T) {
+	f := newInviteAcceptDungeonFixture(t)
+	auxiliary := &gameSession{conn: &bufferConn{}, connID: "entry-wrong-account", accountID: "another-account", channel: f.channel}
+	f.service.registerLiveGameSession(auxiliary)
+	f.service.bindGameSessionCharacter(auxiliary, inviteAcceptLeaderCharacterID)
+	if _, _, ok := f.service.partyEntryActorBinding(auxiliary, "99", "account-1"); ok {
+		t.Fatal("cross-account auxiliary binding accepted")
+	}
+}

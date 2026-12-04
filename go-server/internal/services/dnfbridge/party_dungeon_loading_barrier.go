@@ -184,12 +184,15 @@ const partyDungeonLoadingAdmissionRetryInterval = 100 * time.Millisecond
 // A loading release is bound to the exact session and committed runtime it
 // observed. Keeping the runtime alive does not make it the current scene.
 type partyDungeonLoadingOwner struct {
-	session *gameSession
-	runtime *runtimeDungeonState
-	token   uint64
-	room    *runtimeDungeonRoom
-	visit   uint64
-	epoch   uint64
+	// visualCharacter is the atomic mirror of the binding generation. Freeze it
+	// with the scene: a retry must never renew an old plan under a new binding.
+	generation uint64
+	session    *gameSession
+	runtime    *runtimeDungeonState
+	token      uint64
+	room       *runtimeDungeonRoom
+	visit      uint64
+	epoch      uint64
 }
 
 func snapshotPartyDungeonLoadingOwner(session *gameSession) partyDungeonLoadingOwner {
@@ -198,7 +201,7 @@ func snapshotPartyDungeonLoadingOwner(session *gameSession) partyDungeonLoadingO
 	}
 	session.dungeon.mu.Lock()
 	defer session.dungeon.mu.Unlock()
-	owner := partyDungeonLoadingOwner{session: session, runtime: session.dungeon.runtime, token: session.dungeon.runToken, epoch: session.dungeonPlacementEpoch.Load()}
+	owner := partyDungeonLoadingOwner{generation: session.visualCharacter.Load(), session: session, runtime: session.dungeon.runtime, token: session.dungeon.runToken, epoch: session.dungeonPlacementEpoch.Load()}
 	if owner.runtime != nil {
 		owner.room = owner.runtime.Room
 		owner.visit = owner.runtime.loadingRoomVisit
@@ -693,7 +696,7 @@ func (s *Service) releasePartyDungeonLoadingMemberPhase(partyID uint16, expected
 	var admission *partyDungeonLoadingAdmission
 	if session.events != nil && session.events.loop != nil {
 		var current bool
-		identity, admission, current = s.claimPartyDungeonLoadingAdmission(partyID, expected, key, session)
+		identity, admission, current = s.claimPartyDungeonLoadingAdmission(partyID, expected, key, owner)
 		if !current {
 			return
 		}
@@ -839,11 +842,12 @@ func (s *Service) releasePartyDungeonLoadingMemberPhase(partyID uint16, expected
 // first and claiming later would let a delayed old snapshot replace a newer
 // generation's valid capacity retry. Lock order is binding -> loading; no
 // dungeon lock or event submission is acquired in this critical section.
-func (s *Service) claimPartyDungeonLoadingAdmission(partyID uint16, cycle *partyDungeonLoadingCycle, key partyDungeonLoadingAdmissionKey, session *gameSession) (boundGameSessionCharacter, *partyDungeonLoadingAdmission, bool) {
+func (s *Service) claimPartyDungeonLoadingAdmission(partyID uint16, cycle *partyDungeonLoadingCycle, key partyDungeonLoadingAdmissionKey, owner partyDungeonLoadingOwner) (boundGameSessionCharacter, *partyDungeonLoadingAdmission, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	identity := boundGameSessionCharacter{session: session, character: session.selectedCharacterID, generation: session.characterGeneration}
-	if identity.character == 0 || identity.character != key.character || s.gameSessions[identity.character] != session {
+	session := owner.session
+	identity := boundGameSessionCharacter{session: session, character: key.character, generation: owner.generation}
+	if session == nil || identity.character == 0 || session.selectedCharacterID != identity.character || session.characterGeneration != identity.generation || s.gameSessions[identity.character] != session {
 		return identity, nil, false
 	}
 	s.partyDungeonLoadingMu.Lock()

@@ -301,6 +301,9 @@ func a01ReleaseAdmissionGuardCase(t *testing.T, kind string) {
 		if kind == "cycle" {
 			wantCycle = replacement
 		}
+		if kind == "generation" {
+			wantOwner.generation++
+		}
 		if kind == "begin_close" {
 			wantActive = false
 		}
@@ -383,5 +386,46 @@ func a01AdmissionGuardObserve(ctx context.Context, s *Service, session *gameSess
 		return got, nil
 	case <-ctx.Done():
 		return a01QueuedLoadingGuardState{}, ctx.Err()
+	}
+}
+
+// A preparation/activation retry must retain the cycle's original binding even
+// when no event-loop admission is needed (including synchronous fixtures).
+func TestPartyLoadingPreparationRetryRejectsNewGeneration(t *testing.T) {
+	for _, phase := range []byte{0, 1} {
+		t.Run(fmt.Sprintf("phase%d", phase), func(t *testing.T) {
+			s, session, peer, conn, _, _ := partyDungeonSyncFixture(t)
+			runPartyDungeonSyncEntry(t, s, session)
+			r195PrepareLoadingTail(session, peer)
+			partyID := uint16(runtimePartyStateSnapshot(session).PartyID)
+			members := []uint16{session.selectedCharacterID, peer.selectedCharacterID}
+			s.partyDungeonLoadingBarrierArrive(session, partyID, members)
+			_, _, _, _, cycle := s.partyDungeonLoadingBarrierArrive(peer, partyID, members)
+			owner := cycle.owners[session.selectedCharacterID]
+			activated := false
+			plan := &partyLoadingPreparation{owner: owner, ready: phase == 1, activation: []func() error{func() error { activated = true; return nil }}}
+			s.partyDungeonLoadingMu.Lock()
+			cycle.preparing = map[uint16]*partyLoadingPreparation{session.selectedCharacterID: plan}
+			s.partyDungeonLoadingMu.Unlock()
+			before := conn.frames()
+			pending := session.pendingPostStartMapPlacement
+			s.mu.Lock()
+			advanceGameSessionCharacterGeneration(session)
+			s.mu.Unlock()
+			s.releasePartyDungeonLoadingMemberPhase(partyID, cycle, session.selectedCharacterID, owner, false, "prepare_watchdog", phase)
+			if phase == 0 {
+				s.markPartyLoadingPrepared(partyID, cycle, session.selectedCharacterID, plan, "stale_prepare_completed")
+				if plan.ready {
+					t.Fatal("old preparation published readiness under new generation")
+				}
+			}
+			key := partyDungeonLoadingAdmissionKey{character: session.selectedCharacterID, phase: phase}
+			if _, _, accepted := s.claimPartyDungeonLoadingAdmission(partyID, cycle, key, owner); accepted {
+				t.Fatal("retry recaptured the new binding for an obsolete plan")
+			}
+			if activated || session.pendingPostStartMapPlacement != pending || !bytes.Equal(conn.frames(), before) {
+				t.Fatal("old preparation consumed placement or wrote after generation changed")
+			}
+		})
 	}
 }
