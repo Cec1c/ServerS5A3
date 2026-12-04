@@ -36,9 +36,7 @@ func UnreadCount(ctx context.Context, repos dnfrepo.Group, characterID string, n
 				CreatedAt: header.CreatedAt,
 				ExpireAt:  header.ExpireAt,
 			}
-			if header.MailboxSaved != "" {
-				mail.Metadata = map[string]string{"mailbox_saved": header.MailboxSaved}
-			}
+			mail.Metadata = map[string]string{"mailbox_saved": header.MailboxSaved, "unlimited": header.Unlimited}
 			if mailboxMailUnread(mail, now) {
 				count++
 			}

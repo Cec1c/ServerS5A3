@@ -152,6 +152,7 @@ func TestRaidOverflowMailboxAlarmOnlyAfterCommitAndNotOnReplay(t *testing.T) {
 	connection := &bufferConn{}
 	otherConnection := &bufferConn{}
 	service := &Service{
+		gameplayTimers: &processGameplayTimeQueue{now: func() time.Time { return command.CompletedAt.Add(366 * 24 * time.Hour) }},
 		options: options{
 			gameUpperHeader:    gameUpperHeaderServer16,
 			gameUpperBodyCodec: gameUpperBodyCodecPlain,

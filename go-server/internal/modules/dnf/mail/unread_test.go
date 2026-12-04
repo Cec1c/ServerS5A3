@@ -63,6 +63,7 @@ func unreadHeaderFromRecord(mail dnfrepo.MailRecord) dnfrepo.MailboxUnreadHeader
 		CreatedAt:    mail.CreatedAt,
 		ExpireAt:     mail.ExpireAt,
 		MailboxSaved: mail.Metadata["mailbox_saved"],
+		Unlimited:    mail.Metadata["unlimited"],
 	}
 }
 
@@ -95,6 +96,12 @@ func TestUnreadCountMatchesOwnerOpenSemantics(t *testing.T) {
 		{name: "relative_expiry_one_nanosecond_past", mail: dnfrepo.MailRecord{
 			MailID: "1", CreatedAt: now.Add(-mailboxNormalLifetime - time.Nanosecond),
 		}, now: now, want: 0},
+		{name: "unlimited_survives_long_after_creation", mail: dnfrepo.MailRecord{MailID: "1", CreatedAt: now.Add(-366 * 24 * time.Hour), Metadata: map[string]string{"unlimited": " \tTrUe\n "}}, now: now, want: 1},
+		{name: "unlimited_explicit_expiry_wins", mail: dnfrepo.MailRecord{MailID: "1", CreatedAt: now.Add(-time.Hour), ExpireAt: now.Add(-time.Second), Metadata: map[string]string{"unlimited": "true"}}, now: now, want: 0},
+		{name: "unlimited_non_true_expires", mail: dnfrepo.MailRecord{MailID: "1", CreatedAt: now.Add(-366 * 24 * time.Hour), Metadata: map[string]string{"unlimited": "yes"}}, now: now, want: 0},
+		{name: "unlimited_key_is_exact", mail: dnfrepo.MailRecord{MailID: "1", CreatedAt: now.Add(-366 * 24 * time.Hour), Metadata: map[string]string{"Unlimited": "true"}}, now: now, want: 0},
+		{name: "unlimited_read", mail: dnfrepo.MailRecord{MailID: "1", Read: true, CreatedAt: now.Add(-366 * 24 * time.Hour), Metadata: map[string]string{"unlimited": "true"}}, now: now, want: 0},
+		{name: "unlimited_deleted", mail: dnfrepo.MailRecord{MailID: "1", Deleted: true, CreatedAt: now.Add(-366 * 24 * time.Hour), Metadata: map[string]string{"unlimited": "true"}}, now: now, want: 0},
 		{name: "zero_now_does_not_evaluate_expiry", mail: dnfrepo.MailRecord{
 			MailID: "1", ExpireAt: now.Add(-time.Hour),
 		}, now: time.Time{}, want: 1},

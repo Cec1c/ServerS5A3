@@ -23,6 +23,7 @@ type MailboxUnreadHeader struct {
 	CreatedAt    time.Time
 	ExpireAt     time.Time
 	MailboxSaved string
+	Unlimited    string
 }
 
 // MailboxUnreadReader is an optional read-only capability for mailbox
