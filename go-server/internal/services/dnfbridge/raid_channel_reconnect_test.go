@@ -153,7 +153,7 @@ func TestManualRaidReconnectDoesNotChangeOrdinaryLoginPolicy(t *testing.T) {
 	}
 }
 
-// Synthetic NKPI fixture, containing only these seven UTF-16 text files:
+// Synthetic NKPI fixture, containing only these eight UTF-16 text files:
 // etc/enterablespecialchannel.etc: [anton] 12829 [luke] 2903 [fiendwar] 8641
 // n_quest/quest.lst: 2903 `luke.qst`
 // n_quest/luke.qst: [name] `Luke entry` [grade] `[epic]` [type] `[seeking]`
@@ -162,10 +162,12 @@ func TestManualRaidReconnectDoesNotChangeOrdinaryLoginPolicy(t *testing.T) {
 // etc/dungeonetc/dungeonincountinfo.etc: account dungeon incount info=0 6062 10 0
 // etc/dungeoncyclesystem.etc: empty [dungeon cycle]
 // The latter four supply independent town-init counter projections.
+// character/character.lst: empty list; this fixture has no profession grants.
+// Quest loading includes this list for the optional Sword Ghost capability.
 // It exercises the real archive/rule/catalog readers without a player PVF.
 func reconnectLukeEntryArchiveForTest(t *testing.T) *platformpvf.Archive {
 	t.Helper()
-	raw, err := base64.StdEncoding.DecodeString("pS6Xw/E282RckcP1XLoSk9nuboFOCWSyNZV0xLxrCFlJBgxubTPVLAYf7pjX8ZTBAgAAADoAAAAAAAAAAAAAAFQAAAADAAAAQgAAAFYAAAAAAAAAVAAAACAAAAADAAAAZgAAAHgAAAAAAAAAdAAAAHAAAAADAAAAiAAAAKwAAAAAAAAA5AAAAIQAAAADAAAAtAAAAOYAAAAAAAAAaAEAALQAAAADAAAABAEAADIBAAAAAAAAHAIAAFYAAAADAAAAUAEAAH4BAAAAAAAAcgIAAEIAAAADAAAAAAAAAAAAAABFR3SqwwAAAKJEbPw61/1/h08hsj/x1Y1BJQBy1dXICYjGplbceS1aw5M/TLtvx/FAltHfd2koHo1wz+N3dshgAVBEaN8EPjos1jRJhSJu06ecymXdydHm6mMHHLni2yB4SXPwi0V9tcJjN87OH+V3m/hQPfCCmgIAAABIdomQgNNM6xnoMUzWG6AW7428pMBoJ4/Mhx7+53sOGoDCJMolKlJY7LRhMLqOYks7F3aA0MF+hnFkDlj2/GjvyWtrnpz/uFoyxlI3xe1IyM/SMwqu/qsKC73daQSYSLEauLe3/mAoyik88GzVQ3xagJ4ynQ3UedD+MJDni/wr2T40XQrwB1OQ1ceHF1lLyPhVlr2432oze9WB2Hn8nSvwj3AtJy/roEDBsoBujAucETXJj6C9+2Wmsr/HYd/sKDFYcgUpTpl38UQpsZ3Iy9mzYshaFeq4Rkybrgfv8hglM0sl1SenB2DY0FS5NdhM6sG6r2ctIA1hqIl5q6Yw1dW1hwoH4gmMr5mESFyjT+Z6SiFTYY5Nx01ZajqA+w==")
+	raw, err := base64.StdEncoding.DecodeString("pS6Xw/E282RckcP1XLoSk9nuboFOCWSyOpV0xLxrCFlPBgxubTPVLAYf7pjN8ZTBAgAAADoAAAAAAAAAAAAAAFQAAAADAAAAQgAAAFYAAAAAAAAAVAAAACAAAAADAAAAZgAAAHgAAAAAAAAAdAAAAHAAAAADAAAAiAAAAKwAAAAAAAAA5AAAAIQAAAADAAAAtAAAAOYAAAAAAAAAaAEAALQAAAADAAAABAEAADIBAAAAAAAAHAIAAFYAAAADAAAAUAEAAH4BAAAAAAAAcgIAAEIAAAADAAAAhgEAAKIBAAAAAAAAtAIAAAIAAAADAAAAAAAAAAAAAABbR3Sq2wAAAKJEbP26171/gwijZhlyEkLmBtDiNKeVj6wX1u81Dfx0fY1iSK2sz/NgmhEU2JRTHkszauaxtg/gXt6XIWZPPfkEJjVeE/jDxAfogHj5EHmP7HBBinG71NBotYIC0ZkM/oZC332HpVFMNfr4lLIIU+eA7+Or2z3wgpoCAAAASHaJkIDTTOsZ6DdM1huiFu+NvKTAaCePzIce/uf7r70hA8cp00sQAIzelVXXYDxLOxd2gNDBfoZxZA5Y9vxo78lra56c/7hcMs7swDIx5I/7e713TY9VP2aJs6fenqfG1x5oMNhg+d7P723p1a7hBCjYzK4M1HnQ/jCQ74v8K9o+NF0K8AdTkNXHhxdZS8j4VZa9uN9qM3vVgdh5/J0r8I9wLScv66BAwbKAbowLnBE1yY+mvftlprq/x2Hf7CgxWHIFKE6Zd/FEKbGdyMvZs2LIXhXquEZMe64H7/IYJTNLJdUnpwdg2NBUuTXYTOrBuq9nLSANYaiJeaumMNXVtYcKB+IIjK+ZhEhco0/mekohU2GOPcdNLXlgrLv2dQ==")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,6 +176,20 @@ func reconnectLukeEntryArchiveForTest(t *testing.T) *platformpvf.Archive {
 		t.Fatal(err)
 	}
 	return archive
+}
+
+func TestReconnectLukeEntryArchiveLoadsQuestCatalog(t *testing.T) {
+	s := &Service{initialEquipmentArchive: reconnectLukeEntryArchiveForTest(t)}
+	catalog, err := s.loadQuestCatalog(context.Background())
+	if err != nil {
+		t.Fatalf("load reconnect quest fixture through production parser: %v", err)
+	}
+	if _, found := catalog.Find(2903); !found {
+		t.Fatal("reconnect fixture is missing the Luke entry quest")
+	}
+	if catalog.SwordGhostEnabled() {
+		t.Fatal("reconnect fixture has no Sword Ghost profession grants")
+	}
 }
 
 func TestManualLukeReconnectRequiresSelectedCharacterQuest(t *testing.T) {
