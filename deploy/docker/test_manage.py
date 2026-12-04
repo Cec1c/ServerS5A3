@@ -42,6 +42,30 @@ class DeploymentBoundaries(unittest.TestCase):
         with self.assertRaises(ValueError):
             manage.diagnostic_udp_echo_port({"diag_udp_echo_port": 32000}, {"ports": []}, 32000, 64)
 
+    def test_pprof_opt_in_pool_defaults_and_loopback_admin(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(manage, "RUNTIME", Path(directory)):
+            cfg = self.gm_config()
+            for enabled in (False, True):
+                manage.generate(cfg | {"debug_pprof_enabled": enabled}, {"ports": [10006]})
+                config = (Path(directory) / "server/configs/dnfbridge.toml").read_text()
+                self.assertEqual("pprof_enabled = true" in config, enabled)
+                logic = (Path(directory) / "server/configs/dnf/logic.toml").read_text()
+                self.assertIn("mysql_max_open_conns = 64", logic)
+                self.assertIn("mysql_max_idle_conns = 64", logic)
+                ports = json.loads((Path(directory) / "compose.json").read_text())["services"]["server"]["ports"]
+                self.assertEqual([p for p in ports if ":18111/tcp" in p], ["127.0.0.1:18111:18111/tcp"])
+            manage.generate(self.gm_config() | {"mysql_max_open_conns": 96, "mysql_max_idle_conns": 12}, {"ports": [10006]})
+            logic = (Path(directory) / "server/configs/dnf/logic.toml").read_text()
+            self.assertIn("mysql_max_open_conns = 96", logic)
+            self.assertIn("mysql_max_idle_conns = 12", logic)
+            for invalid in ({"debug_pprof_enabled": "true"}, {"debug_pprof_enabled": 1},
+                            {"mysql_max_open_conns": 0}, {"mysql_max_open_conns": True},
+                            {"mysql_max_idle_conns": -1}, {"mysql_max_idle_conns": 65}):
+                with self.assertRaises(ValueError):
+                    manage.generate(self.gm_config() | invalid, {"ports": [10006]})
+            with self.assertRaises(ValueError):
+                manage.generate(self.gm_config(), {"ports": [10006, 18111]})
+
     def test_performance_resource_budget_and_small_deployment(self):
         self.assertEqual(manage.performance_resource_config({}), {})
         budget = manage.performance_resource_config({"performance_profile": "shared-4c-16g"})

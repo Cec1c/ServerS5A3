@@ -16,6 +16,7 @@ type currentRaidWeeklyIntent struct {
 	Command     raid.WeeklyClearCommand
 	Running     bool
 	Committed   bool
+	CommittedAt time.Time
 	Attempts    uint32
 	NextAttempt time.Time
 }
@@ -172,6 +173,7 @@ func (s *Service) commitCurrentRaidWeeklyIntents(now time.Time) ([]raid.WeeklyCl
 			intent.Running = false
 			if err == nil {
 				intent.Committed = true
+				intent.CommittedAt = now
 			} else {
 				if intent.Attempts < 5 {
 					intent.Attempts++

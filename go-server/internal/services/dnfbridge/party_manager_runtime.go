@@ -42,6 +42,19 @@ func (s *Service) publishRuntimePartySnapshot(snapshot party.RuntimePartySnapsho
 	if s == nil || snapshot.ID == 0 {
 		return alignedcmd.PartyState{}
 	}
+	if len(snapshot.Members) < 2 {
+		// A delayed singleton publication must not retire a newer joined party.
+		_ = s.runtimePartyManagerForService().WithSnapshot(snapshot, func() error {
+			if len(snapshot.Members) == 1 {
+				s.retireSingletonPartyLoadingCycle(snapshot.ID, snapshot.Members[0].UserID)
+			} else {
+				s.retirePartyDungeonLoadingCycle(snapshot.ID)
+			}
+			return nil
+		})
+		// The existing member-exit/deadline coordinator runs after the caller
+		// updates retired party records. Do not activate from inside publication.
+	}
 	for _, member := range snapshot.Members {
 		identity, ok := s.onlineGameSessionCharacterSnapshot(member.UserID)
 		if !ok {
@@ -609,6 +622,7 @@ func (s *Service) leaveManagedRuntimeParty(identity boundGameSessionCharacter, s
 	s.logRuntimePartyMembershipRemoved(source, identity.character, identity.generation, before, result)
 	s.clearRuntimePartyProjection(identity.character, identity.generation)
 	if result.Disbanded || result.Party.ID == 0 {
+		s.retirePartyDungeonLoadingCycle(before.ID)
 		return alignedcmd.PartyState{}, result, true
 	}
 	return s.publishRuntimePartyMembershipSnapshot(result.Party), result, true

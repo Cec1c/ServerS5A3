@@ -1050,7 +1050,7 @@ func (s *Service) logHellPartyRewardPoolDegraded(
 	if s == nil || session == nil || result.Degraded == "" {
 		return
 	}
-	if _, loaded := hellPartyRewardDegradedSessions.LoadOrStore(session, struct{}{}); loaded {
+	if session.hellPartyRewardDegradedLogged.Swap(true) {
 		return
 	}
 	fields := []any{
@@ -1074,10 +1074,6 @@ func (s *Service) logHellPartyRewardPoolDegraded(
 	}
 	s.logGameEvent(session, "game-dungeon-hell-party-reward-pool-degraded", fields...)
 }
-
-// hellPartyRewardDegradedSessions 让降级事件每会话只发一次（与
-// `currentDungeonMonsterDropRulesByCatalog` 同一种 sync.Map 惯例）。
-var hellPartyRewardDegradedSessions sync.Map
 
 // hellPartyRewardDropInfo 取（必要时读）hell 概率表，按 catalog 缓存。
 func (c *pvfDungeonDropCatalog) hellPartyRewardDropInfo() (hellPartyRewardDropInfo, error) {

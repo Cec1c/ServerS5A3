@@ -4,6 +4,9 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/pprof"
+	"os"
+	"strings"
+	"time"
 
 	"longheng.io/server/internal/platform/adapters"
 	"longheng.io/server/internal/platform/adminspec"
@@ -306,11 +309,23 @@ func registerCommonRoutes(routes commonRouteContext) {
 			rateLimiter.Wrap(handler).ServeHTTP(w, r)
 		})
 	}
-	if cfg.Debug.PprofEnabled {
+	pprofEnv := strings.ToLower(strings.TrimSpace(os.Getenv("DNFBRIDGE_DEBUG_PPROF")))
+	if cfg.Debug.PprofEnabled || pprofEnv == "1" || pprofEnv == "true" {
 		mux.HandleFunc("/debug/pprof/", wrapAdmin("platform-pprof", pprof.Index))
 		mux.HandleFunc("/debug/pprof/cmdline", wrapAdmin("platform-pprof", pprof.Cmdline))
-		mux.HandleFunc("/debug/pprof/profile", wrapAdmin("platform-pprof", pprof.Profile))
+		mux.HandleFunc("/debug/pprof/profile", wrapAdmin("platform-pprof", pprofSamplingDeadline(pprof.Profile)))
 		mux.HandleFunc("/debug/pprof/symbol", wrapAdmin("platform-pprof", pprof.Symbol))
-		mux.HandleFunc("/debug/pprof/trace", wrapAdmin("platform-pprof", pprof.Trace))
+		mux.HandleFunc("/debug/pprof/trace", wrapAdmin("platform-pprof", pprofSamplingDeadline(pprof.Trace)))
+	}
+}
+
+// Runs after admin authentication; other routes retain the server's short timeout.
+func pprofSamplingDeadline(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(90 * time.Second)); err != nil {
+			http.Error(w, "profiling write deadline unavailable", http.StatusInternalServerError)
+			return
+		}
+		next(w, r)
 	}
 }

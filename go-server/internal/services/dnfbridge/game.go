@@ -21,17 +21,18 @@ import (
 )
 
 type gameSession struct {
-	blackDiamondCoinQueued     atomic.Bool                   // bounded selected-owner delivery event
-	npcShopDiagnostics         currentNPCShopDiagnosticState // separately locked, bounded per connection
-	accountFriendPresence      accountFriendPresenceKey      // guarded by Service.mu
-	accountFriendPresenceReady bool                          // guarded by Service.mu
-	accountFriendRefreshAt     time.Time                     // selected-character event owner
-	accountFriendPendingBody   []byte                        // immutable last successfully sent projection
-	townMoveMu                 sync.Mutex
-	visualMoveMu               sync.Mutex
-	visualThrottle             map[townMoveKey]*townThrottleState
-	townMoves                  map[townMoveKey]*townMovePending
-	growthTicketPending        *privateGrowthPending // selected-character event owner only
+	hellPartyRewardDegradedLogged atomic.Bool
+	blackDiamondCoinQueued        atomic.Bool                   // bounded selected-owner delivery event
+	npcShopDiagnostics            currentNPCShopDiagnosticState // separately locked, bounded per connection
+	accountFriendPresence         accountFriendPresenceKey      // guarded by Service.mu
+	accountFriendPresenceReady    bool                          // guarded by Service.mu
+	accountFriendRefreshAt        time.Time                     // selected-character event owner
+	accountFriendPendingBody      []byte                        // immutable last successfully sent projection
+	townMoveMu                    sync.Mutex
+	visualMoveMu                  sync.Mutex
+	visualThrottle                map[townMoveKey]*townThrottleState
+	townMoves                     map[townMoveKey]*townMovePending
+	growthTicketPending           *privateGrowthPending // selected-character event owner only
 	// Invalidates initial peer placement without taking another session dungeon lock under the wire lock.
 	dungeonPlacementEpoch     atomic.Uint64
 	peerResultDiagnosticCount uint8                             // serial event owner; bounded observations per connection

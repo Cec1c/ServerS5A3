@@ -595,6 +595,14 @@ def generate(c, catalog):
     game_token = management_token(c)
     bind_host, advertised_host, bootstrap_port = player_endpoints(c, catalog)
     diag_port = diagnostic_udp_echo_port(c, catalog, bootstrap_port, relay_count)
+    debug_pprof_enabled = c.get("debug_pprof_enabled", False)
+    if type(debug_pprof_enabled) is not bool:
+        raise ValueError("debug_pprof_enabled must be a boolean")
+    mysql_open = c.get("mysql_max_open_conns", 64)
+    mysql_idle = c.get("mysql_max_idle_conns", mysql_open)
+    if (type(mysql_open) is not int or mysql_open <= 0 or type(mysql_idle) is not int
+            or mysql_idle < 0 or mysql_idle > mysql_open):
+        raise ValueError("MySQL pool limits require open > 0 and 0 <= idle <= open")
     server = RUNTIME / "server"
     for directory in (server / "logs", server / "configs/dnf", server / "configs/servergroup"):
         directory.mkdir(parents=True, exist_ok=True)
@@ -636,12 +644,14 @@ store_kind = "memory"
 '''
     for section in ("idempotency", "registry", "bus", "cache", "lock", "presence"):
         config += f'[{section}]\nkind = "memory"\n'
+    if debug_pprof_enabled:
+        config += '[debug]\npprof_enabled = true\n'
     write(server / "configs/dnfbridge.toml", config)
     write(server / "configs/dnf/logic.toml", f'''[repository]
 enabled = true
 mysql_dsn = {q(dsn)}
-mysql_max_open_conns = 32
-mysql_max_idle_conns = 32
+mysql_max_open_conns = {mysql_open}
+mysql_max_idle_conns = {mysql_idle}
 mysql_conn_max_lifetime_seconds = 300
 shard_id = "9999"
 table_prefix = "dnf"
@@ -742,6 +752,9 @@ create_databases = false
         spec["services"]["db"]["command"].append("--innodb-buffer-pool-size=" + str(c["database_buffer_pool_size"]))
     for service in spec["services"].values():
         service["restart"] = c.get("restart", "no")
+    admin_ports = [p for p in spec["services"]["server"]["ports"] if p.endswith(":18111/tcp")]
+    if admin_ports != ["127.0.0.1:18111:18111/tcp"]:
+        raise ValueError("admin HTTP must be published only on 127.0.0.1")
     write(RUNTIME / "compose.json", json.dumps(spec, indent=2) + "\n")
 
 
