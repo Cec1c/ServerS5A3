@@ -658,8 +658,10 @@ func (s *Service) handleGameConn(ctx context.Context, conn net.Conn) {
 	if pid, found := localTCPConnectionOwnerPID(conn); found {
 		session.clientPID = pid
 		if accountID, registeredAt, registered := s.registeredClientAccountForPID(pid); registered {
+			s.mu.Lock()
 			session.accountID = accountID
 			session.accountFromPID = true
+			s.mu.Unlock()
 			if registeredAt.After(sessionStartedAt) {
 				// 登记晚于连接建立：可能是启动器异步登记，也可能是 PID 复用。
 				// 不禁用（否则本地一键端的正常排序会被误伤），但要留下判读串；
