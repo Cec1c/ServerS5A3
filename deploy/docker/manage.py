@@ -130,6 +130,24 @@ def party_udp_relay_port_count(config):
     return value
 
 
+def diagnostic_udp_echo_port(config, catalog, bootstrap_port, relay_count):
+    value = config.get("diag_udp_echo_port", 0)
+    if type(value) is not int or (value != 0 and not 1024 <= value <= 65535):
+        raise ValueError("diag_udp_echo_port must be 0 or an integer from 1024 to 65535")
+    if value == 0:
+        return 0
+    # GM is external to this profile; reserve an explicitly declared GM port
+    # without installing or starting that independent service.
+    gm_port = config.get("gm_port", 0)
+    if type(gm_port) is not int or not 0 <= gm_port <= 65535:
+        raise ValueError("gm_port reservation must be an integer from 0 to 65535")
+    reserved = {7001, 17002, 18111, 3306, bootstrap_port, gm_port}
+    reserved.update(catalog["ports"])
+    if value in reserved or 30000 <= value < 30000 + relay_count:
+        raise ValueError("diag_udp_echo_port overlaps a reserved listener or relay range")
+    return value
+
+
 def selected_client_protocol_env(config, buff_group_sync):
     mode = config.get("tag_buff_group_sync", "off")
     if type(mode) is not str or mode not in ("off", "auto", "on"):
@@ -576,6 +594,7 @@ def generate(c, catalog):
         raise ValueError("town_display_only must be off or on")
     game_token = management_token(c)
     bind_host, advertised_host, bootstrap_port = player_endpoints(c, catalog)
+    diag_port = diagnostic_udp_echo_port(c, catalog, bootstrap_port, relay_count)
     server = RUNTIME / "server"
     for directory in (server / "logs", server / "configs/dnf", server / "configs/servergroup"):
         directory.mkdir(parents=True, exist_ok=True)
@@ -666,6 +685,8 @@ create_databases = false
     }
     if game_token:
         env["DNFBRIDGE_PLAYER_ADMIN_SECRET"] = game_token
+    if diag_port:
+        env["DNFBRIDGE_DIAG_UDP_ECHO_PORT"] = str(diag_port)
     if buff_swap_reapply is not None:
         env["DNFBRIDGE_BUFF_SWAP_REAPPLY"] = buff_swap_reapply
     if owner_range is not None:
@@ -707,7 +728,8 @@ create_databases = false
                        "networks": {"private": {"ipv4_address": c["server_ip"]}},
                        "ports": [f"127.0.0.1:{p}:{p}/tcp" for p in (7001, 17002, 18111)] +
                                 [f"{bind_host}:{p}:{p}/tcp" for p in catalog["ports"]] +
-                                [f"{bind_host}:30000-{29999 + relay_count}:30000-{29999 + relay_count}/udp"],
+                                [f"{bind_host}:30000-{29999 + relay_count}:30000-{29999 + relay_count}/udp"] +
+                                ([f"{bind_host}:{diag_port}:{diag_port}/udp"] if diag_port else []),
                        "healthcheck": {"test": ["CMD", "wget", "-Y", "off", "-q", "-O", "/dev/null", f"http://{c['server_ip']}:17002/api/status"],
                                        "start_period": "180s", "interval": "10s", "timeout": "5s", "retries": 12}},
         },

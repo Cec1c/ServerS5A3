@@ -658,10 +658,12 @@ type options struct {
 	epicPiecePush epicPiecePushMode
 
 	// 远程部署用的公网账号 API（启动器注册/登录 + 按来源 IP 绑定账号）。
-	accountAPIListen   string
-	accountAPIDSN      string
-	accountAPITable    string
-	accountAPIRegister bool
+	accountAPIListen         string
+	diagUDPEchoPort          int
+	diagUDPReservedAddresses []string
+	accountAPIDSN            string
+	accountAPITable          string
+	accountAPIRegister       bool
 	// accountAPILoginToken 控制登录时是否签发启动器令牌（账号绑定用）。
 	// 置 0 时登录不返回令牌，所有启动器都会退回固定的兼容串 + 按来源 IP 绑定，
 	// 用于客户端不接受改后 outer token 时的即时回退，无需重新分发登陆器。
@@ -936,17 +938,19 @@ func optionsFromConfig(cfg config.ServiceConfig) options {
 			envString(equipMode0RepositoryMemoEnv, equipMode0RepositoryMemoReuse),
 		),
 
-		accountAPIListen:        envString("DNFBRIDGE_ACCOUNT_API_LISTEN", defaultAccountAPIListen),
-		accountAPIDSN:           envString("DNFBRIDGE_ACCOUNT_API_DSN", ""),
-		accountAPITable:         envString("DNFBRIDGE_ACCOUNT_API_TABLE", defaultAccountAPITable),
-		accountAPIRegister:      envBool("DNFBRIDGE_ACCOUNT_API_ALLOW_REGISTER", true),
-		accountAPILoginToken:    envBool("DNFBRIDGE_ACCOUNT_API_LOGIN_TOKEN", true),
-		playerStrict:            envBool("DNFBRIDGE_PLAYER_STRICT", false),
-		gmEditProtection:        envBool("DNFBRIDGE_GM_EDIT_PROTECTION", false),
-		playerAdminSecret:       envString("DNFBRIDGE_PLAYER_ADMIN_SECRET", ""),
-		playerProxySecret:       envString("DNFBRIDGE_PLAYER_PROXY_SECRET", ""),
-		playerRegistrationLimit: envInt("DNFBRIDGE_PLAYER_REGISTRATION_LIMIT", 0),
-		playerMaxOnline:         envInt("DNFBRIDGE_PLAYER_MAX_ONLINE", 0),
+		accountAPIListen:         envString("DNFBRIDGE_ACCOUNT_API_LISTEN", defaultAccountAPIListen),
+		diagUDPEchoPort:          launcherUDPEchoPortFromEnv(),
+		diagUDPReservedAddresses: []string{cfg.Service.PublicAddr, cfg.Service.PrivateAddr, cfg.Admin.Listen},
+		accountAPIDSN:            envString("DNFBRIDGE_ACCOUNT_API_DSN", ""),
+		accountAPITable:          envString("DNFBRIDGE_ACCOUNT_API_TABLE", defaultAccountAPITable),
+		accountAPIRegister:       envBool("DNFBRIDGE_ACCOUNT_API_ALLOW_REGISTER", true),
+		accountAPILoginToken:     envBool("DNFBRIDGE_ACCOUNT_API_LOGIN_TOKEN", true),
+		playerStrict:             envBool("DNFBRIDGE_PLAYER_STRICT", false),
+		gmEditProtection:         envBool("DNFBRIDGE_GM_EDIT_PROTECTION", false),
+		playerAdminSecret:        envString("DNFBRIDGE_PLAYER_ADMIN_SECRET", ""),
+		playerProxySecret:        envString("DNFBRIDGE_PLAYER_PROXY_SECRET", ""),
+		playerRegistrationLimit:  envInt("DNFBRIDGE_PLAYER_REGISTRATION_LIMIT", 0),
+		playerMaxOnline:          envInt("DNFBRIDGE_PLAYER_MAX_ONLINE", 0),
 		// 握手顺序回退开关：置 1 才恢复"未绑定会话收主动端点成功包"的旧行为。
 		gameProactiveEndpointWhenUnbound: envBool("DNFBRIDGE_GAME_PROACTIVE_ENDPOINT_WHEN_UNBOUND", false),
 		patchDistDir:                     envString("DNFBRIDGE_PATCH_DIST_DIR", defaultPatchDistDir),

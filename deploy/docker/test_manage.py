@@ -10,6 +10,38 @@ import manage
 
 
 class DeploymentBoundaries(unittest.TestCase):
+    def test_diagnostic_udp_default_and_enabled_mapping(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(manage, "RUNTIME", Path(directory)):
+            config = self.gm_config()
+            manage.generate(config, {"ports": [10006]})
+            compose_path = Path(directory) / "compose.json"
+            baseline = json.loads(compose_path.read_text())["services"]["server"]["ports"]
+            for value in (0, 30064):
+                manage.generate(config | {"diag_udp_echo_port": value}, {"ports": [10006]})
+                ports = json.loads(compose_path.read_text())["services"]["server"]["ports"]
+                env = dict(line.split("=", 1) for line in (Path(directory) / "server.env").read_text().splitlines())
+                self.assertEqual(ports, baseline + (["192.168.1.50:30064:30064/udp"] if value else []))
+                self.assertEqual(env.get("DNFBRIDGE_DIAG_UDP_ECHO_PORT"), "30064" if value else None)
+
+    def test_diagnostic_udp_conflicts_fail_before_writes(self):
+        cases = [None, False, True, "30064", 30064.0, -1, 1, 1023, 65536,
+                 7001, 17002, 18111, 3306, 10006, 30000, 30063, 18080]
+        for value in cases:
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as directory:
+                with patch.object(manage, "RUNTIME", Path(directory)), self.assertRaisesRegex(ValueError, "diag_udp_echo_port"):
+                    manage.generate(self.gm_config() | {"diag_udp_echo_port": value, "gm_port": 18080}, {"ports": [10006]})
+                self.assertEqual(list(Path(directory).iterdir()), [])
+        for count in (64, 128, 1024):
+            config = {"diag_udp_echo_port": 30000 + count - 1}
+            with self.assertRaises(ValueError):
+                manage.diagnostic_udp_echo_port(config, {"ports": []}, 7001, count)
+            config["diag_udp_echo_port"] += 1
+            self.assertEqual(manage.diagnostic_udp_echo_port(config, {"ports": []}, 7001, count), 30000 + count)
+        for port in (1024, 65535):
+            self.assertEqual(manage.diagnostic_udp_echo_port({"diag_udp_echo_port": port}, {"ports": []}, 7001, 64), port)
+        with self.assertRaises(ValueError):
+            manage.diagnostic_udp_echo_port({"diag_udp_echo_port": 32000}, {"ports": []}, 32000, 64)
+
     def test_performance_resource_budget_and_small_deployment(self):
         self.assertEqual(manage.performance_resource_config({}), {})
         budget = manage.performance_resource_config({"performance_profile": "shared-4c-16g"})
