@@ -24,7 +24,7 @@ func (s *Service) freezeCurrentDungeonCardRewardStateLocked(
 	if s == nil || session == nil || runtime == nil || session.dungeon.runtime != runtime {
 		return errDungeonCardAssetOwnerUnavailable
 	}
-	if currentDungeonUsesDedicatedTowerResult(runtime) || currentSingleAntonUsesRaidRewards(runtime) {
+	if currentDungeonUsesDedicatedTowerResult(runtime) || currentSingleAntonUsesRaidRewards(runtime) || currentDungeonDisablesClearReward(runtime) {
 		return nil
 	}
 	if runtime.settlementCardRewardState != nil {

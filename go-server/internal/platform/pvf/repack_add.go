@@ -276,3 +276,39 @@ func (a *Archive) RepackScriptAdditions(additions []ScriptAddition) ([]byte, err
 	out = append(out, body...)
 	return out, nil
 }
+
+// ReadScriptTokens decodes an existing type-1 script into its exact 5-byte
+// ScriptToken sequence so callers can transform sections/tokens losslessly
+// before passing the full stream back to RepackScriptAdditions with
+// ReplaceExistingTokens: true.
+func (a *Archive) ReadScriptTokens(relativePath string) ([]ScriptToken, error) {
+	if a == nil {
+		return nil, fmt.Errorf("archive is nil")
+	}
+	index := a.FindFileIndex(relativePath)
+	if index < 0 {
+		return nil, fmt.Errorf("script not found: %s", relativePath)
+	}
+	if a.items[index].dataType != 1 {
+		return nil, fmt.Errorf("file is not a type-1 script: %s (dataType=%d)", relativePath, a.items[index].dataType)
+	}
+	raw, err := a.readRawIndex(index)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) == 0 || len(raw)%5 != 0 {
+		return nil, fmt.Errorf("invalid type-1 token stream length %d for %s", len(raw), relativePath)
+	}
+	tokens := make([]ScriptToken, 0, len(raw)/5)
+	for pos := 0; pos < len(raw); pos += 5 {
+		kind := raw[pos]
+		value := int32(binary.LittleEndian.Uint32(raw[pos+1:]))
+		token := ScriptToken{Type: kind, Value: value}
+		if kind == 3 || kind == 5 || kind == 6 || kind == 7 {
+			token.Text = a.resolveString(int(value))
+			token.Value = 0
+		}
+		tokens = append(tokens, token)
+	}
+	return tokens, nil
+}

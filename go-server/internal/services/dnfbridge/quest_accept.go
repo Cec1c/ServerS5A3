@@ -129,7 +129,7 @@ func (s *Service) handleCurrentAcceptQuest(session *gameSession, body []byte) er
 	ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
 	defer cancel()
 	var epicReservation *currentCharacterAssetReservation
-	if request.QuestID == 5578 || request.QuestID == 5579 {
+	if request.QuestID == 5578 || request.QuestID == 5579 || request.QuestID == 8914 || request.QuestID == 8915 {
 		identity, bound := s.boundGameSessionCharacterSnapshot(session)
 		if !bound {
 			return nil
@@ -183,6 +183,10 @@ func (s *Service) handleCurrentAcceptQuest(session *gameSession, body []byte) er
 	}, s.currentEpicRoadActivityAvailable())
 	if err != nil {
 		return fmt.Errorf("epic350 quest policy: %w", err)
+	}
+	eligibility, err = catalog.WithBastetOrdealEvent2471Eligibility(eligibility, s.currentBastetOrdealActivityAvailable())
+	if err != nil {
+		return fmt.Errorf("bastet2471 quest policy: %w", err)
 	}
 	result, err := owner.ApplyAccept(ctx, catalog, eligibility, dnfquest.NewQuestIDCommand(alignedcmd.Request{
 		AccountID:           s.accountIDForSession(session),

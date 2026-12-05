@@ -343,6 +343,9 @@ func (s *Service) sendEnterSelectDungeonState(
 			if err := s.sendCurrentSilentForestCount(session, character); err != nil {
 				return err
 			}
+			if character.Location.TownID == bastetOrdealTownID {
+				s.sendCurrentBastetSelectDungeonStatusNotice(session, character)
+			}
 		}
 		if err := s.sendCurrentDungeonCycleInfo(session, character); err != nil {
 			return err
