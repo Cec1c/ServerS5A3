@@ -56,6 +56,7 @@ type SettlementCommand struct {
 	DungeonID                                   int64
 	Tables                                      *progression.Tables
 	Experience                                  uint32
+	AllowZeroExperience                         bool
 	// ClearPotionBase is the clear EXP before rank, contracts and other bonuses.
 	ClearPotionBase         uint32
 	RecommendedDungeonClear bool
@@ -97,7 +98,7 @@ type SettlementResult struct {
 func (o *Owner) CommitSettlement(ctx context.Context, cmd SettlementCommand) (SettlementResult, error) {
 	if o == nil || o.settlements == nil || strings.TrimSpace(cmd.CharacterID) == "" ||
 		strings.TrimSpace(cmd.AccountID) == "" || strings.TrimSpace(cmd.CompletionKey) == "" ||
-		cmd.Tables == nil || cmd.Experience == 0 {
+		cmd.Tables == nil || (cmd.Experience == 0 && !cmd.AllowZeroExperience) {
 		return SettlementResult{}, ErrOwnerUnavailable
 	}
 	if (cmd.LuckyStar != nil || cmd.GuildOrdinaryClear) && !cmd.RecommendedDungeonClear {
@@ -199,7 +200,7 @@ func (o *Owner) CommitSettlement(ctx context.Context, cmd SettlementCommand) (Se
 			if err != nil {
 				return err
 			}
-			receiptGain, receiptSP, err := settlementReceiptValues(character, skill)
+			receiptGain, receiptSP, err := settlementReceiptValues(character, skill, cmd.AllowZeroExperience)
 			if err != nil {
 				return err
 			}
@@ -706,11 +707,12 @@ func writeSettlementReceipt(
 func settlementReceiptValues(
 	character dnfrepo.CharacterRecord,
 	skill dnfrepo.SkillRecord,
+	allowZeroExperience bool,
 ) (uint32, int, error) {
 	stats := character.Stats
 	gain := stats[settlementReceiptPrefix+"experience_gain"]
 	spGain := stats[settlementReceiptPrefix+"sp_gain"]
-	if stats[settlementReceiptPrefix+"potion_bonus"] < 0 || stats[settlementReceiptPrefix+"potion_bonus"] > gain || gain <= 0 || gain > math.MaxUint32 || spGain < 0 || spGain > math.MaxInt ||
+	if stats[settlementReceiptPrefix+"potion_bonus"] < 0 || stats[settlementReceiptPrefix+"potion_bonus"] > gain || gain < 0 || (gain == 0 && !allowZeroExperience) || gain > math.MaxUint32 || spGain < 0 || spGain > math.MaxInt ||
 		stats[settlementReceiptPrefix+"new_level"] != int64(character.Level) ||
 		stats[settlementReceiptPrefix+"new_experience"] != stats["exp"] ||
 		skill.Points.SyncedLevel != character.Level {

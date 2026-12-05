@@ -65,7 +65,7 @@ func (s *Service) sendCurrentDungeonCardScrollStateLocked(session *gameSession, 
 }
 
 func (s *Service) sendCurrentDungeonCardLayoutLocked(session *gameSession, runtime *runtimeDungeonState, source string) error {
-	if session == nil || runtime == nil || session.dungeon.runtime != runtime || currentDungeonUsesDedicatedTowerResult(runtime) || currentSingleAntonUsesRaidRewards(runtime) {
+	if session == nil || runtime == nil || session.dungeon.runtime != runtime || currentDungeonUsesDedicatedTowerResult(runtime) || currentSingleAntonUsesRaidRewards(runtime) || currentDungeonDisablesClearReward(runtime) {
 		return nil
 	}
 	if !runtime.settlementCardScrollStateSent || runtime.settlementPhase < currentDungeonSettlementPhaseCardScrollStarted {
@@ -503,6 +503,45 @@ func (s *Service) handleDungeonEplpCommand(session *gameSession, body []byte) er
 			return err
 		}
 		return s.sendCurrentCompletedDungeonReturnToTown(session, runtime, transition, uint16(dnfenum.CmdPacketEplpCommand), "current_exe_op72_completed_tower_return_to_town")
+	}
+	if currentDungeonDisablesClearReward(runtime) {
+		if !completedDungeonSettlementExitReady(runtime, session.selectedCharacterID) ||
+			(!shouldReturnToTown && !shouldRetrySameDungeon && !shouldOpenOtherSelector) {
+			s.logGameEvent(session, "game-dungeon-card-exit-blocked",
+				"char_id", session.selectedCharacterID,
+				"dungeon_id", runtime.Dungeon.ID,
+				"request_value_a", request.ValueA,
+				"request_value_b", request.ValueB,
+				"reason", "disable_clear_reward_result_not_ready_or_action_not_allowed")
+			session.dungeon.mu.Unlock()
+			return nil
+		}
+		if (shouldRetrySameDungeon || shouldOpenOtherSelector) && !retryRequesterIsLeader {
+			session.dungeon.mu.Unlock()
+			return nil
+		}
+		if !runtime.settlementCardExitAckSent {
+			if err := s.sendGameUpperRawClass(session, uint16(dnfenum.CmdPacketEplpCommand), buildCurrentDungeonOp72SuccessBody(request.ValueA, request.ValueB), currentDungeonCardResponseClass); err != nil {
+				session.dungeon.mu.Unlock()
+				return err
+			}
+			runtime.settlementCardExitAckSent = true
+			runtime.advanceSettlementPhase(currentDungeonSettlementPhaseEnding)
+		}
+		session.dungeon.mu.Unlock()
+		if shouldRetrySameDungeon {
+			return s.retryCurrentCompletedDungeon(session, runtime, "current_exe_op72_completed_disable_clear_reward_retry")
+		}
+		if shouldOpenOtherSelector {
+			return s.selectOtherDungeonForCompletedParty(session, runtime)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
+		transition, err := s.prepareCurrentDungeonTownTransitionForSession(ctx, session, session.selectedCharacterID)
+		cancel()
+		if err != nil {
+			return err
+		}
+		return s.sendCurrentCompletedDungeonReturnToTown(session, runtime, transition, uint16(dnfenum.CmdPacketEplpCommand), "current_exe_op72_completed_disable_clear_reward_return_to_town")
 	}
 	if shouldReturnToTown && s.currentRaidCompletedMapTownReturnReady(session, runtime) {
 		response := buildCurrentDungeonOp72SuccessBody(request.ValueA, request.ValueB)

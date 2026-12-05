@@ -19,6 +19,7 @@ import (
 	"longheng.io/server/internal/modules/dnf/progression"
 	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 	"longheng.io/server/internal/modules/dnf/wedding"
+	"longheng.io/server/internal/modules/dnf/worldmap"
 )
 
 var (
@@ -237,6 +238,7 @@ func (s *Service) produceCurrentDungeonSettlementPlanWithResourcesLocked(
 		CompletionKey:           runtime.clearMapCompletionKey,
 		Source:                  "runtime_pvf_dungeon_clear_and_committed_pickups",
 		Committed:               true,
+		AllowZeroCommittedValue: currentDungeonAllowsZeroClearExperience(runtime),
 		CommittedExperienceGain: result.ExperienceGain,
 		CommittedSPGain:         result.SPGain,
 		CommittedTPGain:         result.TPGain,
@@ -482,6 +484,14 @@ func (s *Service) currentDungeonSettlementRewardResources(ctx context.Context) (
 	}, nil
 }
 
+func currentDungeonAllowsZeroClearExperience(runtime *runtimeDungeonState) bool {
+	return runtime != nil && runtime.Dungeon.Metadata.Flags[worldmap.DungeonNoExperienceMonsterAndResultKey]
+}
+
+func currentDungeonDisablesClearReward(runtime *runtimeDungeonState) bool {
+	return runtime != nil && runtime.Dungeon.Metadata.Flags[worldmap.DungeonDisableClearRewardKey]
+}
+
 func currentDungeonClearExperience(
 	runtime *runtimeDungeonState,
 	resources currentDungeonSettlementRewardResources,
@@ -489,6 +499,9 @@ func currentDungeonClearExperience(
 	if runtime == nil || resources.Progression == nil || resources.ExperienceSources == nil ||
 		!runtime.Dungeon.Metadata.BasisLevel.Set || runtime.Dungeon.Metadata.BasisLevel.Value <= 0 {
 		return 0, errCurrentDungeonSettlementPVFInvalid
+	}
+	if currentDungeonAllowsZeroClearExperience(runtime) {
+		return 0, nil
 	}
 	// The dungeon field is optional in the runtime PVF: ordinary dungeon 3
 	// (幽暗密林) omits it. The established domain rule is neutral weight 1.0
@@ -589,7 +602,8 @@ func (s *Service) commitCurrentDungeonSettlementWithPotion(
 	potionBase uint32,
 ) (currentDungeonSettlementCommitResult, error) {
 	repositories, ok := s.repositoryGroup()
-	if !ok || repositories.CharacterSettlement == nil || tables == nil || gain == 0 {
+	allowZeroExperience := currentDungeonAllowsZeroClearExperience(runtime)
+	if !ok || repositories.CharacterSettlement == nil || tables == nil || (gain == 0 && !allowZeroExperience) {
 		return currentDungeonSettlementCommitResult{}, errCurrentDungeonSettlementOwnerUnavailable
 	}
 	owner, err := dnfdungeon.NewOwner(repositories)
@@ -777,6 +791,7 @@ func (s *Service) commitCurrentDungeonSettlementWithPotion(
 		DungeonID:               runtime.Dungeon.ID,
 		Tables:                  tables,
 		Experience:              gain,
+		AllowZeroExperience:     allowZeroExperience,
 		ClearPotionBase:         potionBase,
 		RecommendedDungeonClear: currentDungeonIsRecommendedClear(runtime),
 		GuildOrdinaryClear:      currentDungeonEarnsGuildMileage(runtime),
