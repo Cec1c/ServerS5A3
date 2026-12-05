@@ -14,6 +14,8 @@ import (
 	"unicode/utf16"
 
 	dnfpvf "longheng.io/server/internal/modules/dnf/pvf"
+	dnfquest "longheng.io/server/internal/modules/dnf/quest"
+	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 	dnftown "longheng.io/server/internal/modules/dnf/town"
 	"longheng.io/server/internal/modules/dnf/worldmap"
 	platformpvf "longheng.io/server/internal/platform/pvf"
@@ -32,7 +34,43 @@ const (
 	bastetQuest2ID       = 8915
 	oldExpireDate        = "2018-11-15 06:00:00"
 	newExpireDate        = "2028-12-31 06:00:00"
+
+	// bastetTutoQuestFirstID..+6 are server-local clear-map quests, one per
+	// tutorial floor 4979..4985. They gate the world-map buttons per character.
+	bastetTutoQuestFirstID    = 8918
+	bastetTutoQuestTemplate   = "n_quest/gcontents/180917_bastetordeal/bastetordeal_02.qst"
+	bastetWorldMapPath        = "worldmap/20180918_bastetordeal.wdm"
+	bastetFirstTutoDungeonID  = 4979
+	bastetNormalRepeatDungeon = 4986
+	bastetHardRepeatDungeon   = 4987
 )
+
+var bastetTutoFloorNames = []string{
+	"王室陵墓 第1层",
+	"王室陵墓 第2层",
+	"巴斯泰托的试炼 第1层",
+	"巴斯泰托的试炼 第2层",
+	"巴斯泰托的试炼 第3层",
+	"巴斯泰托的试炼 第4层",
+	"巴斯泰托的试炼 第5层",
+}
+
+// Original chn_proga.xui anchors, one per pyramid level. Only one tutorial
+// button is visible at a time once the world map is quest gated.
+var bastetOriginalXUIButtons = []struct {
+	id   string
+	x, y int
+}{
+	{"IDC_WORLDMAP_BUTTON1", 382, 400},
+	{"IDC_WORLDMAP_BUTTON2", 382, 355},
+	{"IDC_WORLDMAP_BUTTON3", 384, 285},
+	{"IDC_WORLDMAP_BUTTON4", 384, 248},
+	{"IDC_WORLDMAP_BUTTON5", 384, 205},
+	{"IDC_WORLDMAP_BUTTON6", 384, 160},
+	{"IDC_WORLDMAP_BUTTON7", 384, 118},
+	{"IDC_WORLDMAP_BUTTON8", 382, 380},
+	{"IDC_WORLDMAP_BUTTON9", 382, 200},
+}
 
 var bastetNormalHardGroups = []string{
 	"start",
@@ -74,7 +112,7 @@ func main() {
 		log.Fatalf("open input PVF: %v", err)
 	}
 
-	additions, changedScripts, err := buildStageAScriptAdditions(orig)
+	additions, changedScripts, addedScripts, err := buildStageAScriptAdditions(orig)
 	if err != nil {
 		log.Fatalf("build stage A script additions: %v", err)
 	}
@@ -87,32 +125,13 @@ func main() {
 	if err != nil {
 		log.Fatalf("reopen after RepackScriptAdditions: %v", err)
 	}
-	preserved1, err := orig.VerifyScriptReplacementAndAdditionPreservation(stage1Archive, changedScripts, nil)
+	preserved1, err := orig.VerifyScriptReplacementAndAdditionPreservation(stage1Archive, changedScripts, addedScripts)
 	if err != nil {
 		log.Fatalf("VerifyScriptReplacementAndAdditionPreservation failed: %v", err)
 	}
 	log.Printf("verified %d untouched files preserved after script repack", preserved1)
 
-	xuiRaw, err := patchChnProgaXUI(stage1Archive)
-	if err != nil {
-		log.Fatalf("patch worldmap/ui/chn_proga.xui: %v", err)
-	}
-	finalBytes, err := stage1Archive.RepackRaw([]platformpvf.RawReplacement{
-		{Path: "worldmap/ui/chn_proga.xui", Data: xuiRaw},
-	})
-	if err != nil {
-		log.Fatalf("RepackRaw(chn_proga.xui) failed: %v", err)
-	}
-	finalArchive, err := platformpvf.OpenBytes(finalBytes)
-	if err != nil {
-		log.Fatalf("reopen final PVF: %v", err)
-	}
-	preserved2, err := stage1Archive.VerifyRawReplacementPreservation(finalArchive, []string{"worldmap/ui/chn_proga.xui"})
-	if err != nil {
-		log.Fatalf("VerifyRawReplacementPreservation failed: %v", err)
-	}
-	log.Printf("verified %d untouched files preserved after xui raw repack", preserved2)
-
+	finalBytes, finalArchive := stage1Bytes, stage1Archive
 	if err := verifyStageAPVF(finalArchive); err != nil {
 		log.Fatalf("Stage A self-verification FAILED: %v", err)
 	}
@@ -124,17 +143,21 @@ func main() {
 	log.Printf("SUCCESS: wrote %s (size=%d, sha256=%s)", *outPath, len(finalBytes), outSum)
 }
 
-func buildStageAScriptAdditions(a *platformpvf.Archive) ([]platformpvf.ScriptAddition, []string, error) {
+func buildStageAScriptAdditions(a *platformpvf.Archive) ([]platformpvf.ScriptAddition, []string, []string, error) {
 	var adds []platformpvf.ScriptAddition
-	var changed []string
+	var changed, added []string
 	add := func(sa platformpvf.ScriptAddition) {
 		adds = append(adds, sa)
-		changed = append(changed, sa.Path)
+		if sa.AppendToExisting {
+			changed = append(changed, sa.Path)
+		} else {
+			added = append(added, sa.Path)
+		}
 	}
 
 	// 1. town/town.lst: 112 -> chn_bastetordeal.twn
 	if err := ensureIDNotInList(a, "town/town.lst", bastetTownID); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	add(platformpvf.ScriptAddition{
 		Path:             "town/town.lst",
@@ -163,10 +186,10 @@ func buildStageAScriptAdditions(a *platformpvf.Archive) ([]platformpvf.ScriptAdd
 	var dgnTokens []platformpvf.ScriptToken
 	for _, e := range dgnEntries {
 		if err := ensureIDNotInList(a, "dungeon/dungeon.lst", int64(e.id)); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		if a.FindFileIndex("dungeon/"+strings.ToLower(e.rel)) < 0 {
-			return nil, nil, fmt.Errorf("missing dungeon file in archive: %s", e.rel)
+			return nil, nil, nil, fmt.Errorf("missing dungeon file in archive: %s", e.rel)
 		}
 		dgnTokens = append(dgnTokens,
 			platformpvf.ScriptToken{Type: 0, Value: e.id},
@@ -182,12 +205,12 @@ func buildStageAScriptAdditions(a *platformpvf.Archive) ([]platformpvf.ScriptAdd
 	// 3. map/map.lst: 306001148..306001623 (476 maps)
 	mapEntries, err := buildBastetMapListEntries(a)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	var mapTokens []platformpvf.ScriptToken
 	for _, e := range mapEntries {
 		if err := ensureIDNotInList(a, "map/map.lst", int64(e.id)); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		mapTokens = append(mapTokens,
 			platformpvf.ScriptToken{Type: 0, Value: e.id},
@@ -214,10 +237,10 @@ func buildStageAScriptAdditions(a *platformpvf.Archive) ([]platformpvf.ScriptAdd
 	var npcTokens []platformpvf.ScriptToken
 	for _, e := range npcEntries {
 		if err := ensureIDNotInList(a, "npc/npc.lst", int64(e.id)); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		if a.FindFileIndex("npc/"+e.rel) < 0 {
-			return nil, nil, fmt.Errorf("missing npc file: %s", e.rel)
+			return nil, nil, nil, fmt.Errorf("missing npc file: %s", e.rel)
 		}
 		npcTokens = append(npcTokens,
 			platformpvf.ScriptToken{Type: 0, Value: e.id},
@@ -245,7 +268,7 @@ func buildStageAScriptAdditions(a *platformpvf.Archive) ([]platformpvf.ScriptAdd
 	// 6. map/common/(r)gate_seria.map: insert 20467 `[left]` 495 255 0 before [/NPC]
 	seriaTokens, err := a.ReadScriptTokens("map/common/(r)gate_seria.map")
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	seriaPatched, err := insertBeforeTag(seriaTokens, "[/NPC]", []platformpvf.ScriptToken{
 		{Type: 0, Value: bastetMoveNPCID},
@@ -255,7 +278,7 @@ func buildStageAScriptAdditions(a *platformpvf.Archive) ([]platformpvf.ScriptAdd
 		{Type: 0, Value: 0},
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("(r)gate_seria.map: %w", err)
+		return nil, nil, nil, fmt.Errorf("(r)gate_seria.map: %w", err)
 	}
 	add(platformpvf.ScriptAddition{
 		Path:                  "map/common/(r)gate_seria.map",
@@ -264,22 +287,53 @@ func buildStageAScriptAdditions(a *platformpvf.Archive) ([]platformpvf.ScriptAdd
 		AppendTokens:          seriaPatched,
 	})
 
-	// 7. n_quest/quest.lst: 8914, 8915
-	for _, qid := range []int64{bastetQuest1ID, bastetQuest2ID} {
-		if err := ensureIDNotInList(a, "n_quest/quest.lst", qid); err != nil {
-			return nil, nil, err
+	// 7. n_quest/quest.lst: 8914, 8915 and tutorial floor quests 8918..8924
+	questListTokens := []platformpvf.ScriptToken{
+		{Type: 0, Value: bastetQuest1ID},
+		{Type: 6, Text: "GContents/180917_BastetOrdeal/BastetOrdeal_01.qst"},
+		{Type: 0, Value: bastetQuest2ID},
+		{Type: 6, Text: "GContents/180917_BastetOrdeal/BastetOrdeal_02.qst"},
+	}
+	for floor := 1; floor <= len(bastetTutoFloorNames); floor++ {
+		questListTokens = append(questListTokens,
+			platformpvf.ScriptToken{Type: 0, Value: bastetTutoQuestID(floor)},
+			platformpvf.ScriptToken{Type: 6, Text: fmt.Sprintf("GContents/180917_BastetOrdeal/BastetOrdeal_Tuto_%02d.qst", floor)},
+		)
+	}
+	for i := 0; i < len(questListTokens); i += 2 {
+		if err := ensureIDNotInList(a, "n_quest/quest.lst", int64(questListTokens[i].Value)); err != nil {
+			return nil, nil, nil, err
 		}
 	}
 	add(platformpvf.ScriptAddition{
 		Path:             "n_quest/quest.lst",
 		AppendToExisting: true,
-		AppendTokens: []platformpvf.ScriptToken{
-			{Type: 0, Value: bastetQuest1ID},
-			{Type: 6, Text: "GContents/180917_BastetOrdeal/BastetOrdeal_01.qst"},
-			{Type: 0, Value: bastetQuest2ID},
-			{Type: 6, Text: "GContents/180917_BastetOrdeal/BastetOrdeal_02.qst"},
-		},
+		AppendTokens:     questListTokens,
 	})
+
+	// 7b. Tutorial floor quests: accepted from Alpha (20466), cleared by the
+	// floor's boss map, turned in from the quest window.
+	for floor := 1; floor <= len(bastetTutoFloorNames); floor++ {
+		dgnPath := "dungeon/" + strings.ToLower(dgnEntries[floor-1].rel)
+		dgnToks, err := a.ReadScriptTokens(dgnPath)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		bossMapID, err := bastetDungeonBossMapID(dgnToks)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("%s: %w", dgnPath, err)
+		}
+		questPath := bastetTutoQuestPath(floor)
+		if a.FindFileIndex(questPath) >= 0 {
+			return nil, nil, nil, fmt.Errorf("tutorial quest path already exists: %s", questPath)
+		}
+		add(platformpvf.ScriptAddition{
+			Path:          questPath,
+			TemplatePath:  bastetTutoQuestTemplate,
+			ReplaceTokens: true,
+			AppendTokens:  bastetTutoQuestTokens(floor, bossMapID),
+		})
+	}
 
 	// 8. BastetOrdeal_01.qst & BastetOrdeal_02.qst: 20462 -> 20467, append [show quest on event] 2471
 	for _, qp := range []struct {
@@ -291,7 +345,7 @@ func buildStageAScriptAdditions(a *platformpvf.Archive) ([]platformpvf.ScriptAdd
 	} {
 		toks, err := a.ReadScriptTokens(qp.path)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		replaced := 0
 		for i := range toks {
@@ -301,7 +355,7 @@ func buildStageAScriptAdditions(a *platformpvf.Archive) ([]platformpvf.ScriptAdd
 			}
 		}
 		if replaced != qp.wantRepla {
-			return nil, nil, fmt.Errorf("%s: replaced %d occurrences of %d, want %d", qp.path, replaced, bastetOldMoveNPCID, qp.wantRepla)
+			return nil, nil, nil, fmt.Errorf("%s: replaced %d occurrences of %d, want %d", qp.path, replaced, bastetOldMoveNPCID, qp.wantRepla)
 		}
 		toks = append(toks,
 			platformpvf.ScriptToken{Type: 3, Text: "[show quest on event]"},
@@ -315,19 +369,20 @@ func buildStageAScriptAdditions(a *platformpvf.Archive) ([]platformpvf.ScriptAdd
 		})
 	}
 
-	// 9. 9 dungeon .dgn files: strip [bastet ordeal map info]..[/bastet ordeal map info], [bastet ordeal dungeon] N, [dungeon minimap off]
+	// 9. 9 dungeon .dgn files: strip [bastet ordeal map info]..[/bastet ordeal map info], [bastet ordeal dungeon] N,
+	// [dungeon minimap off] and every [disable clear reward] (this client still waits on the card row).
 	for _, e := range dgnEntries {
 		p := "dungeon/" + strings.ToLower(e.rel)
 		toks, err := a.ReadScriptTokens(p)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
-		cleaned, strippedBlocks, strippedFlag, strippedMinimap, err := stripBastetDungeonStageATags(toks)
+		cleaned, counts, err := stripBastetDungeonStageATags(toks)
 		if err != nil {
-			return nil, nil, fmt.Errorf("%s: %w", p, err)
+			return nil, nil, nil, fmt.Errorf("%s: %w", p, err)
 		}
-		if strippedFlag != 1 || strippedMinimap != 1 {
-			return nil, nil, fmt.Errorf("%s: unexpected strip counts blocks=%d flag=%d minimap=%d", p, strippedBlocks, strippedFlag, strippedMinimap)
+		if counts.flag != 1 || counts.minimap != 1 || counts.disableClearReward < 1 {
+			return nil, nil, nil, fmt.Errorf("%s: unexpected strip counts %+v", p, counts)
 		}
 		add(platformpvf.ScriptAddition{
 			Path:                  p,
@@ -341,11 +396,11 @@ func buildStageAScriptAdditions(a *platformpvf.Archive) ([]platformpvf.ScriptAdd
 	sphinxPath := "passiveobject/gcontents/180918_bastetordeal/map/sphinx/action/sphinx_action_01.act"
 	sphinxToks, err := a.ReadScriptTokens(sphinxPath)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	sphinxPatched, err := patchSphinxActionStageA(sphinxToks)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%s: %w", sphinxPath, err)
+		return nil, nil, nil, fmt.Errorf("%s: %w", sphinxPath, err)
 	}
 	add(platformpvf.ScriptAddition{
 		Path:                  sphinxPath,
@@ -357,11 +412,11 @@ func buildStageAScriptAdditions(a *platformpvf.Archive) ([]platformpvf.ScriptAdd
 	tornadoPath := "passiveobject/gcontents/180918_bastetordeal/map/cmt/action/duest_tornado_basic.act"
 	tornadoToks, err := a.ReadScriptTokens(tornadoPath)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	tornadoPatched, err := stripTriggerCheck(tornadoToks, 1)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%s: %w", tornadoPath, err)
+		return nil, nil, nil, fmt.Errorf("%s: %w", tornadoPath, err)
 	}
 	add(platformpvf.ScriptAddition{
 		Path:                  tornadoPath,
@@ -373,10 +428,10 @@ func buildStageAScriptAdditions(a *platformpvf.Archive) ([]platformpvf.ScriptAdd
 	// 11. 62 expiration-date items: 12 stackables + 50 Lv85 cursed epic armors
 	expPaths, err := collectBastetExpiredItemPaths(a)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if len(expPaths) != 62 {
-		return nil, nil, fmt.Errorf("expected 62 expired Bastet items, found %d", len(expPaths))
+		return nil, nil, nil, fmt.Errorf("expected 62 expired Bastet items, found %d", len(expPaths))
 	}
 	for _, ep := range expPaths {
 		add(platformpvf.ScriptAddition{
@@ -389,7 +444,126 @@ func buildStageAScriptAdditions(a *platformpvf.Archive) ([]platformpvf.ScriptAdd
 	}
 	log.Printf("prepared %d expiration-date extensions (%s -> %s)", len(expPaths), oldExpireDate, newExpireDate)
 
-	return adds, changed, nil
+	// 12. World map: tutorial floor N is visible only while its quest is in
+	// progress; the two repeatable dungeons appear after the floor 7 quest.
+	wdmToks, err := a.ReadScriptTokens(bastetWorldMapPath)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	wdmPatched, err := replaceSectionBody(wdmToks, "[dungeon]", "[/dungeon]", bastetWorldMapDungeonTokens())
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("%s: %w", bastetWorldMapPath, err)
+	}
+	add(platformpvf.ScriptAddition{
+		Path:                  bastetWorldMapPath,
+		AppendToExisting:      true,
+		ReplaceExistingTokens: true,
+		AppendTokens:          wdmPatched,
+	})
+
+	return adds, changed, added, nil
+}
+
+func bastetTutoQuestID(floor int) int32 {
+	return int32(bastetTutoQuestFirstID + floor - 1)
+}
+
+func bastetTutoQuestPath(floor int) string {
+	return fmt.Sprintf("n_quest/gcontents/180917_bastetordeal/bastetordeal_tuto_%02d.qst", floor)
+}
+
+func bastetDungeonBossMapID(tokens []platformpvf.ScriptToken) (int32, error) {
+	for i := 0; i+3 < len(tokens); i++ {
+		if tokens[i].Type == 6 && tokens[i].Text == "boss" &&
+			tokens[i+1].Type == 0 && tokens[i+2].Type == 0 && tokens[i+3].Type == 0 {
+			return tokens[i+3].Value, nil
+		}
+	}
+	return 0, fmt.Errorf("[map specification] boss entry not found")
+}
+
+func bastetTutoQuestTokens(floor int, bossMapID int32) []platformpvf.ScriptToken {
+	name := bastetTutoFloorNames[floor-1]
+	pre := int32(bastetQuest2ID)
+	if floor > 1 {
+		pre = bastetTutoQuestID(floor - 1)
+	}
+	depend := fmt.Sprintf("金字塔里陷阱太多，我们只能一层一层地探索。冒险家，请帮我们探明「%s」。\n接受任务后打开地下城选择地图，就能看到这一层的入口。", name)
+	solve := "干得好！准备好了就再来找我，我带你去下一层。"
+	if floor == len(bastetTutoFloorNames) {
+		solve = "太了不起了！金字塔的路线已经全部探明。以后你可以随时挑战「王室陵墓」和「巴斯泰托的试炼」。"
+	}
+	str := func(s string) platformpvf.ScriptToken { return platformpvf.ScriptToken{Type: 6, Text: s} }
+	tag := func(s string) platformpvf.ScriptToken { return platformpvf.ScriptToken{Type: 3, Text: s} }
+	num := func(v int32) platformpvf.ScriptToken { return platformpvf.ScriptToken{Type: 0, Value: v} }
+	return []platformpvf.ScriptToken{
+		tag("[name]"), str(fmt.Sprintf("试炼引导：%s", name)),
+		tag("[depend message]"), str(depend),
+		tag("[condition message]"), str(fmt.Sprintf("    通关『%s』。完成后打开任务窗口提交任务。", name)),
+		tag("[solve message]"), str(solve),
+		tag("[grade]"), str("[sub]"),
+		tag("[difficulty]"), str("G"),
+		tag("[npc index]"), num(bastetTownAlphaNPCID),
+		tag("[complete npc index]"), num(-1),
+		tag("[pre required quest]"), num(pre), tag("[/pre required quest]"),
+		tag("[first exposed by npc]"), num(1),
+		tag("[exposed by npc]"), num(1),
+		tag("[dungeon info]"), num(int32(bastetFirstTutoDungeonID + floor - 1)), num(-1), tag("[/dungeon info]"),
+		tag("[attribute]"), str("not give exp quest"), tag("[/attribute]"),
+		tag("[job]"), str("[all]"),
+		tag("[grow type]"), num(-1),
+		tag("[level]"), num(50), num(99),
+		tag("[type]"), str("[clear map]"),
+		tag("[sub type]"), num(-1),
+		tag("[int data]"), num(bossMapID), tag("[/int data]"),
+		tag("[reward type]"), str("[item]"),
+		tag("[reward int data]"), num(0), num(100), tag("[/reward int data]"),
+		tag("[reward selection int data]"), tag("[/reward selection int data]"),
+		tag("[searching information]"), num(0),
+	}
+}
+
+func bastetWorldMapDungeonTokens() []platformpvf.ScriptToken {
+	var out []platformpvf.ScriptToken
+	for floor := 1; floor <= len(bastetTutoFloorNames); floor++ {
+		out = append(out,
+			platformpvf.ScriptToken{Type: 0, Value: int32(bastetFirstTutoDungeonID + floor - 1)},
+			platformpvf.ScriptToken{Type: 3, Text: "[in progress]"},
+			platformpvf.ScriptToken{Type: 0, Value: bastetTutoQuestID(floor)},
+		)
+	}
+	last := bastetTutoQuestID(len(bastetTutoFloorNames))
+	return append(out,
+		platformpvf.ScriptToken{Type: 0, Value: bastetNormalRepeatDungeon},
+		platformpvf.ScriptToken{Type: 0, Value: last},
+		platformpvf.ScriptToken{Type: 0, Value: bastetHardRepeatDungeon},
+		platformpvf.ScriptToken{Type: 0, Value: last},
+	)
+}
+
+func replaceSectionBody(tokens []platformpvf.ScriptToken, open, closeTag string, body []platformpvf.ScriptToken) ([]platformpvf.ScriptToken, error) {
+	start, end := -1, -1
+	for i, tok := range tokens {
+		if tok.Type != 3 {
+			continue
+		}
+		if tok.Text == open {
+			if start >= 0 {
+				return nil, fmt.Errorf("duplicate %s", open)
+			}
+			start = i
+		} else if tok.Text == closeTag && start >= 0 && end < 0 {
+			end = i
+		}
+	}
+	if start < 0 || end < 0 {
+		return nil, fmt.Errorf("section %s..%s not found", open, closeTag)
+	}
+	out := make([]platformpvf.ScriptToken, 0, len(tokens)-(end-start-1)+len(body))
+	out = append(out, tokens[:start+1]...)
+	out = append(out, body...)
+	out = append(out, tokens[end:]...)
+	return out, nil
 }
 
 type mapListEntry struct {
@@ -487,10 +661,14 @@ func insertBeforeTag(tokens []platformpvf.ScriptToken, tag string, insert []plat
 	return out, nil
 }
 
-func stripBastetDungeonStageATags(tokens []platformpvf.ScriptToken) ([]platformpvf.ScriptToken, int, int, int, error) {
+type bastetDungeonStripCounts struct {
+	blocks, flag, minimap, disableClearReward int
+}
+
+func stripBastetDungeonStageATags(tokens []platformpvf.ScriptToken) ([]platformpvf.ScriptToken, bastetDungeonStripCounts, error) {
 	out := make([]platformpvf.ScriptToken, 0, len(tokens))
 	inMapInfo := false
-	blocks, flagCount, minimapCount := 0, 0, 0
+	var counts bastetDungeonStripCounts
 	for i := 0; i < len(tokens); i++ {
 		tok := tokens[i]
 		if inMapInfo {
@@ -501,27 +679,31 @@ func stripBastetDungeonStageATags(tokens []platformpvf.ScriptToken) ([]platformp
 		}
 		if tok.Type == 3 && tok.Text == "[bastet ordeal map info]" {
 			inMapInfo = true
-			blocks++
+			counts.blocks++
 			continue
 		}
 		if tok.Type == 3 && tok.Text == "[bastet ordeal dungeon]" {
 			if i+1 >= len(tokens) || tokens[i+1].Type != 0 {
-				return nil, 0, 0, 0, fmt.Errorf("[bastet ordeal dungeon] missing int arg")
+				return nil, counts, fmt.Errorf("[bastet ordeal dungeon] missing int arg")
 			}
 			i++
-			flagCount++
+			counts.flag++
 			continue
 		}
 		if tok.Type == 3 && tok.Text == "[dungeon minimap off]" {
-			minimapCount++
+			counts.minimap++
+			continue
+		}
+		if tok.Type == 3 && tok.Text == "[disable clear reward]" {
+			counts.disableClearReward++
 			continue
 		}
 		out = append(out, tok)
 	}
 	if inMapInfo {
-		return nil, 0, 0, 0, fmt.Errorf("unclosed [bastet ordeal map info]")
+		return nil, counts, fmt.Errorf("unclosed [bastet ordeal map info]")
 	}
-	return out, blocks, flagCount, minimapCount, nil
+	return out, counts, nil
 }
 
 // patchSphinxActionStageA removes the kick-out [TRIGGER] block that checks
@@ -681,80 +863,6 @@ func collectBastetExpiredItemPaths(a *platformpvf.Archive) ([]string, error) {
 	return paths, nil
 }
 
-func patchChnProgaXUI(a *platformpvf.Archive) ([]byte, error) {
-	raw, err := a.ReadRaw("worldmap/ui/chn_proga.xui")
-	if err != nil {
-		return nil, err
-	}
-	if len(raw)%2 != 0 {
-		return nil, fmt.Errorf("chn_proga.xui length %d is odd", len(raw))
-	}
-	units := make([]uint16, len(raw)/2)
-	for i := range units {
-		units[i] = binary.LittleEndian.Uint16(raw[i*2 : i*2+2])
-	}
-	text := string(utf16.Decode(units))
-
-	// Stage B 3-column non-overlapping layout for all 9 168x73 bastet_slot buttons on 800x600:
-	//   Left column  (x=180): Royal Tomb Tutorial 1..2 (4979, 4980) + Repeatable Royal Tomb (4986)
-	//   Mid column   (x=400): Bastet Ordeal Tutorial 1..3 (4981, 4982, 4983)
-	//   Right column (x=620): Bastet Ordeal Tutorial 4..5 (4984, 4985) + Repeatable Ordeal (4987)
-	// Safe under both center-anchor and top-left-anchor conventions (>=52px H gap, >=22px V gap).
-	replacements := []struct {
-		oldStr string
-		newStr string
-	}{
-		{
-			oldStr: `ID="STR:IDC_WORLDMAP_BUTTON1" IsVisible="BOOL:false" Pos="VECTOR:382, 400"`,
-			newStr: `ID="STR:IDC_WORLDMAP_BUTTON1" IsVisible="BOOL:false" Pos="VECTOR:180, 145"`,
-		},
-		{
-			oldStr: `ID="STR:IDC_WORLDMAP_BUTTON2" IsVisible="BOOL:false" Pos="VECTOR:382, 355"`,
-			newStr: `ID="STR:IDC_WORLDMAP_BUTTON2" IsVisible="BOOL:false" Pos="VECTOR:180, 240"`,
-		},
-		{
-			oldStr: `ID="STR:IDC_WORLDMAP_BUTTON3" IsVisible="BOOL:false" Pos="VECTOR:384, 285"`,
-			newStr: `ID="STR:IDC_WORLDMAP_BUTTON3" IsVisible="BOOL:false" Pos="VECTOR:400, 145"`,
-		},
-		{
-			oldStr: `ID="STR:IDC_WORLDMAP_BUTTON4" IsVisible="BOOL:false" Pos="VECTOR:384, 248"`,
-			newStr: `ID="STR:IDC_WORLDMAP_BUTTON4" IsVisible="BOOL:false" Pos="VECTOR:400, 240"`,
-		},
-		{
-			oldStr: `ID="STR:IDC_WORLDMAP_BUTTON5" IsVisible="BOOL:false" Pos="VECTOR:384, 205"`,
-			newStr: `ID="STR:IDC_WORLDMAP_BUTTON5" IsVisible="BOOL:false" Pos="VECTOR:400, 335"`,
-		},
-		{
-			oldStr: `ID="STR:IDC_WORLDMAP_BUTTON6" IsVisible="BOOL:false" Pos="VECTOR:384, 160"`,
-			newStr: `ID="STR:IDC_WORLDMAP_BUTTON6" IsVisible="BOOL:false" Pos="VECTOR:620, 145"`,
-		},
-		{
-			oldStr: `ID="STR:IDC_WORLDMAP_BUTTON7" IsVisible="BOOL:false" Pos="VECTOR:384, 118"`,
-			newStr: `ID="STR:IDC_WORLDMAP_BUTTON7" IsVisible="BOOL:false" Pos="VECTOR:620, 240"`,
-		},
-		{
-			oldStr: `ID="STR:IDC_WORLDMAP_BUTTON8" IsVisible="BOOL:false" Pos="VECTOR:382, 380"`,
-			newStr: `ID="STR:IDC_WORLDMAP_BUTTON8" IsVisible="BOOL:false" Pos="VECTOR:180, 365"`,
-		},
-		{
-			oldStr: `ID="STR:IDC_WORLDMAP_BUTTON9" IsVisible="BOOL:false" Pos="VECTOR:382, 200"`,
-			newStr: `ID="STR:IDC_WORLDMAP_BUTTON9" IsVisible="BOOL:false" Pos="VECTOR:620, 365"`,
-		},
-	}
-	for _, r := range replacements {
-		if strings.Count(text, r.oldStr) != 1 {
-			return nil, fmt.Errorf("chn_proga.xui expected 1 match for %q, got %d", r.oldStr, strings.Count(text, r.oldStr))
-		}
-		text = strings.Replace(text, r.oldStr, r.newStr, 1)
-	}
-	encodedUnits := utf16.Encode([]rune(text))
-	out := make([]byte, len(encodedUnits)*2)
-	for i, u := range encodedUnits {
-		binary.LittleEndian.PutUint16(out[i*2:i*2+2], u)
-	}
-	return out, nil
-}
-
 func verifyStageAPVF(a *platformpvf.Archive) error {
 	ctx := context.Background()
 
@@ -892,7 +1000,7 @@ func verifyStageAPVF(a *platformpvf.Archive) error {
 	}
 	log.Printf("VERIFY OK: Sphinx & Tornado actions are Stage-A non-blocking")
 
-	// 6. Verify chn_proga.xui button positions
+	// 6. chn_proga.xui keeps its original one-button-per-level anchors.
 	rawXUI, err := a.ReadRaw("worldmap/ui/chn_proga.xui")
 	if err != nil {
 		return err
@@ -902,45 +1010,113 @@ func verifyStageAPVF(a *platformpvf.Archive) error {
 		u16[i] = binary.LittleEndian.Uint16(rawXUI[i*2 : i*2+2])
 	}
 	xuiText := string(utf16.Decode(u16))
-	wantButtons := []struct {
-		id   string
-		x, y int
-	}{
-		{"IDC_WORLDMAP_BUTTON1", 180, 145},
-		{"IDC_WORLDMAP_BUTTON2", 180, 240},
-		{"IDC_WORLDMAP_BUTTON3", 400, 145},
-		{"IDC_WORLDMAP_BUTTON4", 400, 240},
-		{"IDC_WORLDMAP_BUTTON5", 400, 335},
-		{"IDC_WORLDMAP_BUTTON6", 620, 145},
-		{"IDC_WORLDMAP_BUTTON7", 620, 240},
-		{"IDC_WORLDMAP_BUTTON8", 180, 365},
-		{"IDC_WORLDMAP_BUTTON9", 620, 365},
-	}
-	for _, b := range wantButtons {
+	for _, b := range bastetOriginalXUIButtons {
 		needle := fmt.Sprintf(`ID="STR:%s" IsVisible="BOOL:false" Pos="VECTOR:%d, %d"`, b.id, b.x, b.y)
 		if !strings.Contains(xuiText, needle) {
-			return fmt.Errorf("chn_proga.xui missing updated button %s (%d,%d)", b.id, b.x, b.y)
+			return fmt.Errorf("chn_proga.xui button %s is not at its original (%d,%d)", b.id, b.x, b.y)
 		}
 	}
-	// Verify zero 168x73 bounding-box overlap among all 9 buttons.
-	const btnW, btnH = 168, 73
-	for i := 0; i < len(wantButtons); i++ {
-		for j := i + 1; j < len(wantButtons); j++ {
-			dx := wantButtons[i].x - wantButtons[j].x
-			if dx < 0 {
-				dx = -dx
-			}
-			dy := wantButtons[i].y - wantButtons[j].y
-			if dy < 0 {
-				dy = -dy
-			}
-			if dx < btnW && dy < btnH {
-				return fmt.Errorf("chn_proga.xui buttons %s and %s overlap (dx=%d dy=%d)",
-					wantButtons[i].id, wantButtons[j].id, dx, dy)
+	log.Printf("VERIFY OK: worldmap/ui/chn_proga.xui keeps original button anchors")
+
+	// 7. Dungeons no longer disable the clear reward (card settlement runs).
+	for dgnID := int64(4979); dgnID <= 4987; dgnID++ {
+		dgn, _ := wmTable.FindDungeon(dgnID)
+		txt, err := a.ReadText(dgn.Path)
+		if err != nil {
+			return fmt.Errorf("read dungeon %d (%s): %w", dgnID, dgn.Path, err)
+		}
+		for _, tag := range []string{"[disable clear reward]", "[bastet ordeal dungeon]", "[dungeon minimap off]"} {
+			if strings.Contains(txt, tag) {
+				return fmt.Errorf("dungeon %d (%s) still contains %s", dgnID, dgn.Path, tag)
 			}
 		}
 	}
-	log.Printf("VERIFY OK: worldmap/ui/chn_proga.xui all 9 buttons arranged in 3 non-overlapping columns")
+	log.Printf("VERIFY OK: 9 Bastet dungeons carry no disable-clear-reward / bastet mode / minimap-off tags")
+
+	// 8. World map gating mirrors the tutorial quest chain. The client reads
+	// `dungeon [in progress] quest`; compare the raw stream because the server
+	// section parser splits at the [in progress] tag token.
+	wdmToks, err := a.ReadScriptTokens(bastetWorldMapPath)
+	if err != nil {
+		return err
+	}
+	var gotBody []platformpvf.ScriptToken
+	inDungeon := false
+	for _, tok := range wdmToks {
+		if tok.Type == 3 && tok.Text == "[dungeon]" {
+			inDungeon = true
+			continue
+		}
+		if tok.Type == 3 && tok.Text == "[/dungeon]" {
+			break
+		}
+		if inDungeon {
+			gotBody = append(gotBody, tok)
+		}
+	}
+	if fmt.Sprint(gotBody) != fmt.Sprint(bastetWorldMapDungeonTokens()) {
+		return fmt.Errorf("%s [dungeon] = %v, want %v", bastetWorldMapPath, gotBody, bastetWorldMapDungeonTokens())
+	}
+	log.Printf("VERIFY OK: %s gates 4979..4985 by in-progress quests %d..%d and 4986/4987 by completed %d",
+		bastetWorldMapPath, bastetTutoQuestID(1), bastetTutoQuestID(len(bastetTutoFloorNames)), bastetTutoQuestID(len(bastetTutoFloorNames)))
+
+	// 9. Tutorial quests parse and chain from 8915, one floor at a time.
+	index, err := dnfpvf.Build(ctx, a, dnfpvf.BuildOptions{Lists: []string{dnfquest.DefaultList}})
+	if err != nil {
+		return fmt.Errorf("build quest index: %w", err)
+	}
+	catalog, err := dnfquest.Load(ctx, index)
+	if err != nil {
+		return fmt.Errorf("load quest catalog: %w", err)
+	}
+	completed := map[int64]dnfrepo.QuestState{
+		bastetQuest1ID: {Status: "completed"},
+		bastetQuest2ID: {Status: "completed"},
+	}
+	for floor := 1; floor <= len(bastetTutoFloorNames); floor++ {
+		qid := int64(bastetTutoQuestID(floor))
+		def, ok := catalog.Find(qid)
+		if !ok {
+			return fmt.Errorf("quest %d missing from catalog", qid)
+		}
+		if def.Name != "试炼引导："+bastetTutoFloorNames[floor-1] || def.ExposedByNPC == 0 || def.IsEvent ||
+			len(def.IntData) != 1 || len(def.DungeonInfo) < 1 || def.DungeonInfo[0] != int64(bastetFirstTutoDungeonID+floor-1) {
+			return fmt.Errorf("quest %d definition mismatch: name=%q exposed=%d event=%v int=%v dungeon=%v",
+				qid, def.Name, def.ExposedByNPC, def.IsEvent, def.IntData, def.DungeonInfo)
+		}
+		record := dnfrepo.QuestRecord{CharacterID: "1", States: map[int64]dnfrepo.QuestState{}}
+		for id, st := range completed {
+			record.States[id] = st
+		}
+		ids := catalog.Acceptable(dnfquest.CharacterEligibility{Level: 70, Job: 0, GrowType: 1}, record).IDs
+		offered := map[int64]bool{}
+		for _, id := range ids {
+			offered[int64(id)] = true
+		}
+		if !offered[qid] {
+			return fmt.Errorf("quest %d not acceptable after its prerequisite", qid)
+		}
+		for other := 1; other <= len(bastetTutoFloorNames); other++ {
+			if other != floor && offered[int64(bastetTutoQuestID(other))] {
+				return fmt.Errorf("quest %d offered together with %d", bastetTutoQuestID(other), qid)
+			}
+		}
+		dgnID := int64(bastetFirstTutoDungeonID + floor - 1)
+		dgn, _ := wmTable.FindDungeon(dgnID)
+		boss := dgn.Mazes[0].Boss
+		if boss == nil {
+			return fmt.Errorf("dungeon %d has no [boss map]", dgnID)
+		}
+		cands, err := resolver.ResolveCandidates(worldmap.ResolveRequest{DungeonID: dgnID, X: boss.X, Y: boss.Y})
+		if err != nil {
+			return fmt.Errorf("resolve dungeon %d boss cell: %w", dgnID, err)
+		}
+		if len(cands) != 1 || cands[0].Map.ID != def.IntData[0] {
+			return fmt.Errorf("dungeon %d boss cell resolves %v, quest %d expects map %d", dgnID, cands, qid, def.IntData[0])
+		}
+		completed[qid] = dnfrepo.QuestState{Status: "completed"}
+		log.Printf("VERIFY OK: quest %d %q clear map %v, acceptable after its prerequisite", qid, def.Name, def.IntData)
+	}
 
 	return nil
 }

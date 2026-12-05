@@ -22,6 +22,11 @@ const (
 
 	BastetOrdealNormalDungeonID int64 = 4986 // 王室陵墓 (反复/普通)
 	BastetOrdealHardDungeonID   int64 = 4987 // 巴斯泰托的试炼 (反复/困难)
+
+	// BastetOrdealTutorialQuestFirstID..+6 are the per-floor clear-map quests
+	// added to the PVF; worldmap/20180918_bastetordeal.wdm shows floor N only
+	// while its quest is in progress and 4986/4987 after the last one.
+	BastetOrdealTutorialQuestFirstID int64 = 8918
 )
 
 // ErrBastetOrdealEntryLocked indicates that the selected Bastet Ordeal dungeon
@@ -45,6 +50,7 @@ type BastetOrdealEntryError struct {
 	HighestTutorialCleared int
 	NextTutorialFloor      int
 	NextTutorialDungeonID  int64
+	NextQuestActive        bool
 	UsedToday              int
 	DailyLimit             int
 }
@@ -69,10 +75,10 @@ func (e *BastetOrdealEntryError) Unwrap() error {
 	}
 }
 
-// BastetOrdealPolicy controls Stage B progression and daily clear limits.
+// BastetOrdealPolicy controls progression and daily clear limits.
 type BastetOrdealPolicy struct {
-	// SequentialTutorial requires clearing tutorial floors 1..7 (4979..4985)
-	// in order before entering repeatable dungeons (4986/4987).
+	// SequentialTutorial requires the character's floor quest to be in
+	// progress for 4979..4985 and the last floor quest completed for 4986/4987.
 	SequentialTutorial bool
 	// TutorialDailyLimit caps account-wide tutorial clears per service day (06:00 UTC+8).
 	// 0 means unlimited tutorial progression per day.
@@ -82,9 +88,9 @@ type BastetOrdealPolicy struct {
 	RepeatDailyLimit int
 }
 
-// DefaultBastetOrdealPolicy enforces sequential 1..7 tutorial progression,
-// allows completing tutorial floors smoothly without a multi-day lockout,
-// and applies the official 1/day shared clear cap to repeatable dungeons (4986/4987).
+// DefaultBastetOrdealPolicy enforces quest-driven 1..7 tutorial progression
+// without a daily tutorial cap and applies the official 1/day account-shared
+// clear cap to repeatable dungeons (4986/4987).
 func DefaultBastetOrdealPolicy() BastetOrdealPolicy {
 	return BastetOrdealPolicy{
 		SequentialTutorial: true,
@@ -93,7 +99,8 @@ func DefaultBastetOrdealPolicy() BastetOrdealPolicy {
 	}
 }
 
-// BastetOrdealState is the persisted account-shared progress ledger.
+// BastetOrdealState is the persisted account-shared clear ledger. Entry
+// progression comes from character quests; HighestTutorialCleared is history.
 type BastetOrdealState struct {
 	HighestTutorialCleared int   `json:"highest_tutorial_cleared"`
 	TutorialDay            int64 `json:"tutorial_day,omitempty"`
@@ -202,34 +209,86 @@ func LoadBastetOrdealState(account dnfrepo.AccountRecord) (BastetOrdealState, er
 	return state, nil
 }
 
-// ValidateBastetOrdealEntry checks whether the account may enter the requested Bastet dungeon.
-func ValidateBastetOrdealEntry(state BastetOrdealState, dungeonID int64, now time.Time, policy BastetOrdealPolicy) error {
+// BastetOrdealTutorialQuestID maps floor 1..7 to its clear-map quest.
+func BastetOrdealTutorialQuestID(floor int) int64 {
+	if floor < 1 || floor > BastetOrdealTutorialCount {
+		return 0
+	}
+	return BastetOrdealTutorialQuestFirstID + int64(floor-1)
+}
+
+// BastetOrdealQuestProgress is one character's tutorial quest state.
+type BastetOrdealQuestProgress struct {
+	Active    [BastetOrdealTutorialCount + 1]bool
+	Completed [BastetOrdealTutorialCount + 1]bool
+}
+
+// NewBastetOrdealQuestProgress reads floor quest state from active/completed quest sets.
+func NewBastetOrdealQuestProgress(active, completed map[int64]struct{}) BastetOrdealQuestProgress {
+	var p BastetOrdealQuestProgress
+	for floor := 1; floor <= BastetOrdealTutorialCount; floor++ {
+		id := BastetOrdealTutorialQuestID(floor)
+		_, p.Active[floor] = active[id]
+		_, p.Completed[floor] = completed[id]
+	}
+	return p
+}
+
+// CompletedFloors counts consecutively completed floor quests from floor 1.
+func (p BastetOrdealQuestProgress) CompletedFloors() int {
+	n := 0
+	for floor := 1; floor <= BastetOrdealTutorialCount && p.Completed[floor]; floor++ {
+		n++
+	}
+	return n
+}
+
+// ActiveFloor returns the lowest floor whose quest is in progress, or 0.
+func (p BastetOrdealQuestProgress) ActiveFloor() int {
+	for floor := 1; floor <= BastetOrdealTutorialCount; floor++ {
+		if p.Active[floor] && !p.Completed[floor] {
+			return floor
+		}
+	}
+	return 0
+}
+
+// RepeatUnlocked reports whether the last floor quest has been turned in.
+func (p BastetOrdealQuestProgress) RepeatUnlocked() bool {
+	return p.Completed[BastetOrdealTutorialCount]
+}
+
+// ValidateBastetOrdealEntry mirrors the world-map quest gates and applies the
+// account-shared repeat daily cap.
+func ValidateBastetOrdealEntry(state BastetOrdealState, progress BastetOrdealQuestProgress, dungeonID int64, now time.Time, policy BastetOrdealPolicy) error {
 	if !IsBastetOrdealDungeonID(dungeonID) {
 		return nil
 	}
 	if now.IsZero() {
 		return ErrSettlementStateInvalid
 	}
+	completedFloors := progress.CompletedFloors()
+	nextFloor := completedFloors + 1
+	blocked := func(kind BastetOrdealEntryBlockKind) error {
+		e := &BastetOrdealEntryError{
+			Kind:                   kind,
+			DungeonID:              dungeonID,
+			HighestTutorialCleared: completedFloors,
+			NextTutorialFloor:      nextFloor,
+			NextTutorialDungeonID:  BastetOrdealTutorialDungeonIDForFloor(nextFloor),
+		}
+		if nextFloor <= BastetOrdealTutorialCount {
+			e.NextQuestActive = progress.Active[nextFloor]
+		}
+		return e
+	}
 	if floor := BastetOrdealTutorialFloor(dungeonID); floor > 0 {
 		if policy.SequentialTutorial {
-			nextFloor := state.HighestTutorialCleared + 1
-			if floor <= state.HighestTutorialCleared {
-				return &BastetOrdealEntryError{
-					Kind:                   BastetOrdealBlockTutorialAlreadyCleared,
-					DungeonID:              dungeonID,
-					HighestTutorialCleared: state.HighestTutorialCleared,
-					NextTutorialFloor:      nextFloor,
-					NextTutorialDungeonID:  BastetOrdealTutorialDungeonIDForFloor(nextFloor),
-				}
+			if progress.Completed[floor] {
+				return blocked(BastetOrdealBlockTutorialAlreadyCleared)
 			}
-			if floor > nextFloor {
-				return &BastetOrdealEntryError{
-					Kind:                   BastetOrdealBlockTutorialLocked,
-					DungeonID:              dungeonID,
-					HighestTutorialCleared: state.HighestTutorialCleared,
-					NextTutorialFloor:      nextFloor,
-					NextTutorialDungeonID:  BastetOrdealTutorialDungeonIDForFloor(nextFloor),
-				}
+			if !progress.Active[floor] {
+				return blocked(BastetOrdealBlockTutorialLocked)
 			}
 		}
 		if policy.TutorialDailyLimit > 0 {
@@ -238,7 +297,7 @@ func ValidateBastetOrdealEntry(state BastetOrdealState, dungeonID int64, now tim
 				return &BastetOrdealEntryError{
 					Kind:                   BastetOrdealBlockTutorialDailyLimit,
 					DungeonID:              dungeonID,
-					HighestTutorialCleared: state.HighestTutorialCleared,
+					HighestTutorialCleared: completedFloors,
 					UsedToday:              used,
 					DailyLimit:             policy.TutorialDailyLimit,
 				}
@@ -248,15 +307,8 @@ func ValidateBastetOrdealEntry(state BastetOrdealState, dungeonID int64, now tim
 	}
 
 	// Repeatable dungeon (4986 / 4987)
-	if policy.SequentialTutorial && state.HighestTutorialCleared < BastetOrdealTutorialCount {
-		nextFloor := state.HighestTutorialCleared + 1
-		return &BastetOrdealEntryError{
-			Kind:                   BastetOrdealBlockRepeatLocked,
-			DungeonID:              dungeonID,
-			HighestTutorialCleared: state.HighestTutorialCleared,
-			NextTutorialFloor:      nextFloor,
-			NextTutorialDungeonID:  BastetOrdealTutorialDungeonIDForFloor(nextFloor),
-		}
+	if policy.SequentialTutorial && !progress.RepeatUnlocked() {
+		return blocked(BastetOrdealBlockRepeatLocked)
 	}
 	if policy.RepeatDailyLimit > 0 {
 		used := state.RepeatClearsOn(now)
@@ -264,7 +316,7 @@ func ValidateBastetOrdealEntry(state BastetOrdealState, dungeonID int64, now tim
 			return &BastetOrdealEntryError{
 				Kind:                   BastetOrdealBlockRepeatDailyLimit,
 				DungeonID:              dungeonID,
-				HighestTutorialCleared: state.HighestTutorialCleared,
+				HighestTutorialCleared: completedFloors,
 				UsedToday:              used,
 				DailyLimit:             policy.RepeatDailyLimit,
 			}

@@ -71,6 +71,15 @@ func (s *Service) loadCurrentBastetOrdealState(ctx context.Context, session *gam
 	return state, true, nil
 }
 
+func (s *Service) loadCurrentBastetOrdealQuestProgress(ctx context.Context, session *gameSession) (dnfdungeon.BastetOrdealQuestProgress, error) {
+	record, _, err := s.dungeonQuestRecord(ctx, session.selectedCharacterID)
+	if err != nil {
+		return dnfdungeon.BastetOrdealQuestProgress{}, err
+	}
+	active, completed := dungeonQuestStateSets(record)
+	return dnfdungeon.NewBastetOrdealQuestProgress(active, completed), nil
+}
+
 func (s *Service) validateCurrentBastetOrdealEntry(
 	ctx context.Context,
 	session *gameSession,
@@ -79,14 +88,15 @@ func (s *Service) validateCurrentBastetOrdealEntry(
 	if !dnfdungeon.IsBastetOrdealDungeonID(dungeon.ID) {
 		return nil
 	}
-	state, ok, err := s.loadCurrentBastetOrdealState(ctx, session)
+	state, _, err := s.loadCurrentBastetOrdealState(ctx, session)
 	if err != nil {
 		return err
 	}
-	if !ok {
-		return nil
+	progress, err := s.loadCurrentBastetOrdealQuestProgress(ctx, session)
+	if err != nil {
+		return err
 	}
-	return dnfdungeon.ValidateBastetOrdealEntry(state, dungeon.ID, s.gameplayNow(), currentBastetOrdealPolicy())
+	return dnfdungeon.ValidateBastetOrdealEntry(state, progress, dungeon.ID, s.gameplayNow(), currentBastetOrdealPolicy())
 }
 
 func (s *Service) sendCurrentBastetSystemNotice(session *gameSession, text string) {
@@ -103,6 +113,23 @@ func (s *Service) sendCurrentBastetSystemNotice(session *gameSession, text strin
 	}
 }
 
+func bastetOrdealTutorialQuestName(floor int) string {
+	return "试炼引导：" + dnfdungeon.BastetOrdealDungeonDisplayName(dnfdungeon.BastetOrdealTutorialDungeonIDForFloor(floor))
+}
+
+func formatBastetOrdealNextStep(completedFloors int, nextQuestActive bool) string {
+	if completedFloors >= dnfdungeon.BastetOrdealTutorialCount {
+		return "7个试炼引导任务已全部完成，可挑战「王室陵墓」或「巴斯泰托的试炼」。"
+	}
+	next := completedFloors + 1
+	nextName := dnfdungeon.BastetOrdealDungeonDisplayName(dnfdungeon.BastetOrdealTutorialDungeonIDForFloor(next))
+	if nextQuestActive {
+		return fmt.Sprintf("引导进度 %d/%d，当前任务对应「%s」。", completedFloors, dnfdungeon.BastetOrdealTutorialCount, nextName)
+	}
+	return fmt.Sprintf("引导进度 %d/%d，请找阿尔法接受任务「%s」，接受后选图界面会出现「%s」。",
+		completedFloors, dnfdungeon.BastetOrdealTutorialCount, bastetOrdealTutorialQuestName(next), nextName)
+}
+
 func formatBastetOrdealEntryBlockedNotice(err error) string {
 	var entryErr *dnfdungeon.BastetOrdealEntryError
 	if !errors.As(err, &entryErr) || entryErr == nil {
@@ -110,23 +137,14 @@ func formatBastetOrdealEntryBlockedNotice(err error) string {
 	}
 	switch entryErr.Kind {
 	case dnfdungeon.BastetOrdealBlockTutorialLocked:
-		nextName := dnfdungeon.BastetOrdealDungeonDisplayName(entryErr.NextTutorialDungeonID)
-		return fmt.Sprintf("【巴斯泰托的试炼】请先按顺序通关引导地下城（当前进度：%d/%d），下一层：%s。",
-			entryErr.HighestTutorialCleared, dnfdungeon.BastetOrdealTutorialCount, nextName)
+		return "【巴斯泰托的试炼】该层尚未开放。" + formatBastetOrdealNextStep(entryErr.HighestTutorialCleared, entryErr.NextQuestActive)
 	case dnfdungeon.BastetOrdealBlockTutorialAlreadyCleared:
-		if entryErr.HighestTutorialCleared >= dnfdungeon.BastetOrdealTutorialCount {
-			return "【巴斯泰托的试炼】7层引导地下城已全部通关，请进入反复地下城「王室陵墓」或「巴斯泰托的试炼」。"
-		}
-		nextName := dnfdungeon.BastetOrdealDungeonDisplayName(entryErr.NextTutorialDungeonID)
-		return fmt.Sprintf("【巴斯泰托的试炼】该引导层已通关（当前进度：%d/%d），请挑战下一层：%s。",
-			entryErr.HighestTutorialCleared, dnfdungeon.BastetOrdealTutorialCount, nextName)
+		return "【巴斯泰托的试炼】该层任务已完成。" + formatBastetOrdealNextStep(entryErr.HighestTutorialCleared, entryErr.NextQuestActive)
 	case dnfdungeon.BastetOrdealBlockTutorialDailyLimit:
 		return fmt.Sprintf("【巴斯泰托的试炼】今日引导地下城通关次数已达上限（%d/%d），明日 06:00 重置。",
 			entryErr.UsedToday, entryErr.DailyLimit)
 	case dnfdungeon.BastetOrdealBlockRepeatLocked:
-		nextName := dnfdungeon.BastetOrdealDungeonDisplayName(entryErr.NextTutorialDungeonID)
-		return fmt.Sprintf("【巴斯泰托的试炼】请先通关全部 7 层引导地下城（当前进度：%d/%d，下一层：%s）后再挑战反复地下城。",
-			entryErr.HighestTutorialCleared, dnfdungeon.BastetOrdealTutorialCount, nextName)
+		return "【巴斯泰托的试炼】完成全部7个试炼引导任务后才能挑战反复地下城。" + formatBastetOrdealNextStep(entryErr.HighestTutorialCleared, entryErr.NextQuestActive)
 	case dnfdungeon.BastetOrdealBlockRepeatDailyLimit:
 		return fmt.Sprintf("【巴斯泰托的试炼】今日反复地下城奖励次数已用完（%d/%d），明日 06:00 重置。",
 			entryErr.UsedToday, entryErr.DailyLimit)
@@ -141,15 +159,12 @@ func formatBastetOrdealClearNotice(res *dnfdungeon.BastetOrdealClearResult, poli
 	}
 	name := dnfdungeon.BastetOrdealDungeonDisplayName(res.DungeonID)
 	if res.TutorialFloor > 0 {
-		if res.UnlockedRepeatable {
-			return fmt.Sprintf("【巴斯泰托的试炼】已通关「%s」（引导 7/7 全部完成）！已解锁反复地下城「王室陵墓」与「巴斯泰托的试炼」！", name)
+		if res.TutorialFloor >= dnfdungeon.BastetOrdealTutorialCount {
+			return fmt.Sprintf("【巴斯泰托的试炼】已通关「%s」！请在任务窗口提交「%s」，提交后解锁反复地下城「王室陵墓」与「巴斯泰托的试炼」。",
+				name, bastetOrdealTutorialQuestName(res.TutorialFloor))
 		}
-		if res.HighestTutorialCleared < dnfdungeon.BastetOrdealTutorialCount {
-			nextName := dnfdungeon.BastetOrdealDungeonDisplayName(dnfdungeon.BastetOrdealTutorialDungeonIDForFloor(res.HighestTutorialCleared + 1))
-			return fmt.Sprintf("【巴斯泰托的试炼】已通关「%s」（引导进度 %d/%d），已解锁下一层：%s！",
-				name, res.HighestTutorialCleared, dnfdungeon.BastetOrdealTutorialCount, nextName)
-		}
-		return fmt.Sprintf("【巴斯泰托的试炼】已通关「%s」。", name)
+		return fmt.Sprintf("【巴斯泰托的试炼】已通关「%s」！请在任务窗口提交「%s」，然后找阿尔法接受下一层任务。",
+			name, bastetOrdealTutorialQuestName(res.TutorialFloor))
 	}
 	if policy.RepeatDailyLimit > 0 {
 		return fmt.Sprintf("【巴斯泰托的试炼】已通关「%s」！今日反复地下城奖励进度：%d/%d（明日 06:00 重置）。",
@@ -158,27 +173,21 @@ func formatBastetOrdealClearNotice(res *dnfdungeon.BastetOrdealClearResult, poli
 	return fmt.Sprintf("【巴斯泰托的试炼】已通关「%s」！", name)
 }
 
-func formatBastetOrdealSelectDungeonStatusNotice(state dnfdungeon.BastetOrdealState, now time.Time, policy dnfdungeon.BastetOrdealPolicy) string {
-	if !policy.SequentialTutorial {
-		if policy.RepeatDailyLimit > 0 {
-			used := state.RepeatClearsOn(now)
-			rem := max(0, policy.RepeatDailyLimit-used)
-			return fmt.Sprintf("【巴斯泰托的试炼】当前为自由选图模式；今日反复地下城奖励剩余 %d/%d 次。", rem, policy.RepeatDailyLimit)
-		}
-		return "【巴斯泰托的试炼】当前为自由选图模式，全部 9 个地下城均可直接进入。"
-	}
-	if state.HighestTutorialCleared < dnfdungeon.BastetOrdealTutorialCount {
-		nextName := dnfdungeon.BastetOrdealDungeonDisplayName(dnfdungeon.BastetOrdealTutorialDungeonIDForFloor(state.HighestTutorialCleared + 1))
-		return fmt.Sprintf("【巴斯泰托的试炼】引导进度 %d/%d，当前可挑战：%s。",
-			state.HighestTutorialCleared, dnfdungeon.BastetOrdealTutorialCount, nextName)
-	}
+func formatBastetOrdealSelectDungeonStatusNotice(state dnfdungeon.BastetOrdealState, progress dnfdungeon.BastetOrdealQuestProgress, now time.Time, policy dnfdungeon.BastetOrdealPolicy) string {
+	repeatRemaining := ""
 	if policy.RepeatDailyLimit > 0 {
-		used := state.RepeatClearsOn(now)
-		rem := max(0, policy.RepeatDailyLimit-used)
-		return fmt.Sprintf("【巴斯泰托的试炼】7层引导已全部完成！可挑战「王室陵墓」或「巴斯泰托的试炼」（今日反复奖励剩余 %d/%d 次）。",
-			rem, policy.RepeatDailyLimit)
+		rem := max(0, policy.RepeatDailyLimit-state.RepeatClearsOn(now))
+		repeatRemaining = fmt.Sprintf("（今日反复奖励剩余 %d/%d 次）", rem, policy.RepeatDailyLimit)
 	}
-	return "【巴斯泰托的试炼】7层引导已全部完成！可挑战「王室陵墓」或「巴斯泰托的试炼」。"
+	if !policy.SequentialTutorial {
+		return "【巴斯泰托的试炼】服务端未限制进度，选图界面仍按任务显示地下城" + repeatRemaining + "。"
+	}
+	completed := progress.CompletedFloors()
+	if progress.RepeatUnlocked() {
+		return "【巴斯泰托的试炼】7个试炼引导任务已全部完成，可挑战「王室陵墓」或「巴斯泰托的试炼」" + repeatRemaining + "。"
+	}
+	next := completed + 1
+	return "【巴斯泰托的试炼】" + formatBastetOrdealNextStep(completed, progress.Active[next])
 }
 
 func (s *Service) sendCurrentBastetSelectDungeonStatusNotice(session *gameSession, character dnfrepo.CharacterRecord) {
@@ -187,10 +196,14 @@ func (s *Service) sendCurrentBastetSelectDungeonStatusNotice(session *gameSessio
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
 	defer cancel()
-	state, ok, err := s.loadCurrentBastetOrdealState(ctx, session)
-	if err != nil || !ok {
+	state, _, err := s.loadCurrentBastetOrdealState(ctx, session)
+	if err != nil {
 		return
 	}
-	msg := formatBastetOrdealSelectDungeonStatusNotice(state, s.gameplayNow(), currentBastetOrdealPolicy())
+	progress, err := s.loadCurrentBastetOrdealQuestProgress(ctx, session)
+	if err != nil {
+		return
+	}
+	msg := formatBastetOrdealSelectDungeonStatusNotice(state, progress, s.gameplayNow(), currentBastetOrdealPolicy())
 	s.sendCurrentBastetSystemNotice(session, msg)
 }

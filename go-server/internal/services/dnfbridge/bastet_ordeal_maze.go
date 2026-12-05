@@ -10,7 +10,8 @@ import (
 // bastetOrdealRoomDistribution matches the official `[bastet ordeal map info]`
 // counts from normal_01.dgn (4986) and hard_01.dgn (4987).
 // Each regular cell in `[map specification]` lists 4 candidate map IDs in fixed order:
-//   slot 0 = normal, slot 1 = trigger (brazier), slot 2 = map piece, slot 3 = ordeal/trap.
+//
+//	slot 0 = normal, slot 1 = trigger (brazier), slot 2 = map piece, slot 3 = ordeal/trap.
 type bastetOrdealRoomDistribution struct {
 	TriggerCount int
 	MapCount     int
