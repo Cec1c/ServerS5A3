@@ -776,6 +776,7 @@ func (s *Service) commitCurrentDungeonSettlementWithPotion(
 		BattlePassNoCoinClear:  currentBattlePassDungeonClear(runtime) && !runtime.battlePassCoinUsed,
 		BattlePassSRankClear:   currentBattlePassDungeonClear(runtime) && runtime.battlePassSRankClear,
 		ReturneeDimensionClear: s.currentDimensionGateDailyEntryEnabled(runtime.Dungeon),
+		BastetOrdealClear:      dnfdungeon.IsBastetOrdealDungeonID(runtime.Dungeon.ID),
 		Clear:                  &moderation.Clear{FatigueSpent: &fatigueSpent, DungeonID: runtime.Dungeon.ID, DungeonName: runtime.Dungeon.Metadata.Name, Difficulty: int(runtime.Request.Difficulty), StartedAt: started, FinishedAt: finished, DurationMS: finished.Sub(started).Milliseconds()},
 		GuildContribution:      contribution,
 		GuildEssence:           essence, GuildEssenceRevalidate: essenceCurrent,
@@ -808,6 +809,11 @@ func (s *Service) commitCurrentDungeonSettlementWithPotion(
 		return currentDungeonSettlementCommitResult{}, err
 	}
 	runtime.settlementLuckyStar = result.LuckyStar
+	if !result.Replayed && result.BastetOrdeal != nil {
+		if notice := formatBastetOrdealClearNotice(result.BastetOrdeal, currentBastetOrdealPolicy()); notice != "" {
+			s.sendCurrentBastetSystemNotice(session, notice)
+		}
+	}
 	if err := s.sendCurrentMileageState(session); err != nil {
 		s.logGameEvent(session, "game-mileage-clear-state-deferred", "error", err)
 	}

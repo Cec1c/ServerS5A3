@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"longheng.io/server/internal/modules/dnf/moderation"
@@ -40,6 +41,7 @@ type SettlementCommand struct {
 	BattlePassDungeonKind                       uint32
 	BattlePassNoCoinClear, BattlePassSRankClear bool
 	ReturneeDimensionClear                      bool // 服务端已核实的异界终局；不依赖战令。
+	BastetOrdealClear                           bool // 2018 巴斯泰托的试炼（4979..4987）账号级通关进度与每日计数。
 	Clear                                       *moderation.Clear
 	GuildContribution                           *GuildContributionClear
 	GuildRanking                                *guild.RankingPartyClear
@@ -91,6 +93,7 @@ type SettlementResult struct {
 	LuckyStar         LuckyStarResult
 	DespairItems      []DespairGrantedItem
 	GriefItems        []GriefGrantedItem
+	BastetOrdeal      *BastetOrdealClearResult
 }
 
 // CommitSettlement atomically advances experience and the SP/TP ledger and
@@ -526,6 +529,36 @@ func (o *Owner) CommitSettlement(ctx context.Context, cmd SettlementCommand) (Se
 				return err
 			}
 		}
+		var bastetResult *BastetOrdealClearResult
+		if cmd.BastetOrdealClear && IsBastetOrdealDungeonID(cmd.DungeonID) {
+			if tx.Account == nil {
+				return ErrSettlementStateInvalid
+			}
+			account, found, err := tx.Account.Load(ctx, cmd.AccountID)
+			if err != nil {
+				return err
+			}
+			if !found || account.AccountID != cmd.AccountID {
+				return ErrSettlementStateInvalid
+			}
+			account = dnfrepo.CloneAccount(account)
+			state, err := LoadBastetOrdealState(account)
+			if err != nil {
+				return err
+			}
+			cleared, err := ApplyBastetOrdealClear(&state, cmd.DungeonID, now)
+			if err != nil {
+				return err
+			}
+			raw, err := json.Marshal(state)
+			if err != nil {
+				return err
+			}
+			if err := dnfrepo.SaveAccountMetadataEntry(ctx, tx.Account, account, BastetOrdealAccountMetadataKey, string(raw), now); err != nil {
+				return err
+			}
+			bastetResult = &cleared
+		}
 		result = SettlementResult{
 			GuildContribution: contribution,
 			GuildEssence:      essence,
@@ -539,6 +572,7 @@ func (o *Owner) CommitSettlement(ctx context.Context, cmd SettlementCommand) (Se
 			HonorExpertGain: appliedHonorExpertGain,
 			SPGain:          planned.SkillPoints.SPGain,
 			TPGain:          planned.SkillPoints.TPGain,
+			BastetOrdeal:    bastetResult,
 		}
 		if cmd.GuildOrdinaryClear {
 			mileage, err := guild.GrantDungeonMileage(ctx, tx.Settings, dnfrepo.GuildOwner{AccountID: cmd.AccountID, CharacterID: cmd.CharacterID}, now)

@@ -695,17 +695,50 @@ func patchChnProgaXUI(a *platformpvf.Archive) ([]byte, error) {
 	}
 	text := string(utf16.Decode(units))
 
+	// Stage B 3-column non-overlapping layout for all 9 168x73 bastet_slot buttons on 800x600:
+	//   Left column  (x=180): Royal Tomb Tutorial 1..2 (4979, 4980) + Repeatable Royal Tomb (4986)
+	//   Mid column   (x=400): Bastet Ordeal Tutorial 1..3 (4981, 4982, 4983)
+	//   Right column (x=620): Bastet Ordeal Tutorial 4..5 (4984, 4985) + Repeatable Ordeal (4987)
+	// Safe under both center-anchor and top-left-anchor conventions (>=52px H gap, >=22px V gap).
 	replacements := []struct {
 		oldStr string
 		newStr string
 	}{
 		{
+			oldStr: `ID="STR:IDC_WORLDMAP_BUTTON1" IsVisible="BOOL:false" Pos="VECTOR:382, 400"`,
+			newStr: `ID="STR:IDC_WORLDMAP_BUTTON1" IsVisible="BOOL:false" Pos="VECTOR:180, 145"`,
+		},
+		{
+			oldStr: `ID="STR:IDC_WORLDMAP_BUTTON2" IsVisible="BOOL:false" Pos="VECTOR:382, 355"`,
+			newStr: `ID="STR:IDC_WORLDMAP_BUTTON2" IsVisible="BOOL:false" Pos="VECTOR:180, 240"`,
+		},
+		{
+			oldStr: `ID="STR:IDC_WORLDMAP_BUTTON3" IsVisible="BOOL:false" Pos="VECTOR:384, 285"`,
+			newStr: `ID="STR:IDC_WORLDMAP_BUTTON3" IsVisible="BOOL:false" Pos="VECTOR:400, 145"`,
+		},
+		{
+			oldStr: `ID="STR:IDC_WORLDMAP_BUTTON4" IsVisible="BOOL:false" Pos="VECTOR:384, 248"`,
+			newStr: `ID="STR:IDC_WORLDMAP_BUTTON4" IsVisible="BOOL:false" Pos="VECTOR:400, 240"`,
+		},
+		{
+			oldStr: `ID="STR:IDC_WORLDMAP_BUTTON5" IsVisible="BOOL:false" Pos="VECTOR:384, 205"`,
+			newStr: `ID="STR:IDC_WORLDMAP_BUTTON5" IsVisible="BOOL:false" Pos="VECTOR:400, 335"`,
+		},
+		{
+			oldStr: `ID="STR:IDC_WORLDMAP_BUTTON6" IsVisible="BOOL:false" Pos="VECTOR:384, 160"`,
+			newStr: `ID="STR:IDC_WORLDMAP_BUTTON6" IsVisible="BOOL:false" Pos="VECTOR:620, 145"`,
+		},
+		{
+			oldStr: `ID="STR:IDC_WORLDMAP_BUTTON7" IsVisible="BOOL:false" Pos="VECTOR:384, 118"`,
+			newStr: `ID="STR:IDC_WORLDMAP_BUTTON7" IsVisible="BOOL:false" Pos="VECTOR:620, 240"`,
+		},
+		{
 			oldStr: `ID="STR:IDC_WORLDMAP_BUTTON8" IsVisible="BOOL:false" Pos="VECTOR:382, 380"`,
-			newStr: `ID="STR:IDC_WORLDMAP_BUTTON8" IsVisible="BOOL:false" Pos="VECTOR:560, 355"`,
+			newStr: `ID="STR:IDC_WORLDMAP_BUTTON8" IsVisible="BOOL:false" Pos="VECTOR:180, 365"`,
 		},
 		{
 			oldStr: `ID="STR:IDC_WORLDMAP_BUTTON9" IsVisible="BOOL:false" Pos="VECTOR:382, 200"`,
-			newStr: `ID="STR:IDC_WORLDMAP_BUTTON9" IsVisible="BOOL:false" Pos="VECTOR:560, 205"`,
+			newStr: `ID="STR:IDC_WORLDMAP_BUTTON9" IsVisible="BOOL:false" Pos="VECTOR:620, 365"`,
 		},
 	}
 	for _, r := range replacements {
@@ -869,11 +902,45 @@ func verifyStageAPVF(a *platformpvf.Archive) error {
 		u16[i] = binary.LittleEndian.Uint16(rawXUI[i*2 : i*2+2])
 	}
 	xuiText := string(utf16.Decode(u16))
-	if !strings.Contains(xuiText, `ID="STR:IDC_WORLDMAP_BUTTON8" IsVisible="BOOL:false" Pos="VECTOR:560, 355"`) ||
-		!strings.Contains(xuiText, `ID="STR:IDC_WORLDMAP_BUTTON9" IsVisible="BOOL:false" Pos="VECTOR:560, 205"`) {
-		return fmt.Errorf("chn_proga.xui updated button coordinates not found")
+	wantButtons := []struct {
+		id   string
+		x, y int
+	}{
+		{"IDC_WORLDMAP_BUTTON1", 180, 145},
+		{"IDC_WORLDMAP_BUTTON2", 180, 240},
+		{"IDC_WORLDMAP_BUTTON3", 400, 145},
+		{"IDC_WORLDMAP_BUTTON4", 400, 240},
+		{"IDC_WORLDMAP_BUTTON5", 400, 335},
+		{"IDC_WORLDMAP_BUTTON6", 620, 145},
+		{"IDC_WORLDMAP_BUTTON7", 620, 240},
+		{"IDC_WORLDMAP_BUTTON8", 180, 365},
+		{"IDC_WORLDMAP_BUTTON9", 620, 365},
 	}
-	log.Printf("VERIFY OK: worldmap/ui/chn_proga.xui button 8/9 coordinates updated cleanly")
+	for _, b := range wantButtons {
+		needle := fmt.Sprintf(`ID="STR:%s" IsVisible="BOOL:false" Pos="VECTOR:%d, %d"`, b.id, b.x, b.y)
+		if !strings.Contains(xuiText, needle) {
+			return fmt.Errorf("chn_proga.xui missing updated button %s (%d,%d)", b.id, b.x, b.y)
+		}
+	}
+	// Verify zero 168x73 bounding-box overlap among all 9 buttons.
+	const btnW, btnH = 168, 73
+	for i := 0; i < len(wantButtons); i++ {
+		for j := i + 1; j < len(wantButtons); j++ {
+			dx := wantButtons[i].x - wantButtons[j].x
+			if dx < 0 {
+				dx = -dx
+			}
+			dy := wantButtons[i].y - wantButtons[j].y
+			if dy < 0 {
+				dy = -dy
+			}
+			if dx < btnW && dy < btnH {
+				return fmt.Errorf("chn_proga.xui buttons %s and %s overlap (dx=%d dy=%d)",
+					wantButtons[i].id, wantButtons[j].id, dx, dy)
+			}
+		}
+	}
+	log.Printf("VERIFY OK: worldmap/ui/chn_proga.xui all 9 buttons arranged in 3 non-overlapping columns")
 
 	return nil
 }
