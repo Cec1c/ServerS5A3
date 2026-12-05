@@ -894,6 +894,18 @@ func (s *Service) commitCurrentCeraShopPurchase(
 					petInventoryChanged = true
 					inventoryChanged = true
 					continue
+				case container.PetArtifact:
+					// 宠物装备 → 宠物物品栏 140..188。缺这条分支时会掉进主背包装备页，
+					// 主背包满时提示"物品栏空间不足"（宠物栏其实是空的）。
+					slot, err := grantCurrentCeraShopPetArtifact(inventory, definition)
+					if err != nil {
+						return dnfcerashop.CheckoutChanges{}, err
+					}
+					change := currentCeraShopChangedSlot{ListType: container.ListType, Slot: slot, Product: product}
+					changedSlots[currentCeraShopInventorySlotKey(change.ListType, change.Slot)] = change
+					petInventoryChanged = true
+					inventoryChanged = true
+					continue
 				case container.PetConsumable:
 					slots, err := grantCurrentCeraShopPetConsumable(inventory, definition, product.Count)
 					if err != nil {
