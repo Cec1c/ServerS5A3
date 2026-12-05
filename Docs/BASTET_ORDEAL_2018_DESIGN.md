@@ -1,23 +1,18 @@
 # 2018 国庆活动地下城「远古之神的试炼（巴斯泰托的试炼）」研发方案
 
 > 文档创建日期：2026-12-05  
-> 适用分支/环境：`official-24.9` 客户端 + `ServerS5A3` Go 服务端（本地 Win10 / Docker 实例）
+> 适用分支/环境：`official-24.9` 客户端 + `ServerS5A3` Go 服务端（Docker 实例）
 
 ---
 
-## 1. 基线与备份清单（回滚锚点）
+## 1. 基线与回滚
 
-在开展任何 PVF / 服务端改动前，已完成代码提交与原始文件备份：
+构建器只接受下列固定输入，输出前逐文件校验未改内容：
 
-- **Win10 仓库回滚锚点**（`S:\90cn\ServerS5A3`）：
-  - 分支 `master` & 备份分支 `backup/20261205-pre-bastetordeal`
-  - 提交 SHA：`7fcf96a2`（`fix(inventory): reproject buff registration after bag slot swap moves`）
-- **原始客户端与 PVF 备份目录**：`S:\90cn\backups\20261205-pre-bastetordeal\`
-  - `DNF.exe`（116,269,056 bytes）：SHA256 `8df745005c3725546b8f5dcf4b1d693080ee95efd179929795a3669b29d0891e`
-  - `Script.pvf`（137,146,565 bytes）：SHA256 `102f243ee6cfbf53f8eb1f9fe9ade987faa48d4fb62611d841bd7562a6c03c9f`
-- **回滚方法**：
-  1. 将备份目录中的 `Script.pvf` 覆盖回 `S:\90cn\ServerS5A3\runtime\docker\data\Script.pvf` 与 `S:\90cn\新客户端\client\Script.pvf`；
-  2. 将代码仓切回 `backup/20261205-pre-bastetordeal` 并重新构建/重启服务端容器。
+- `DNF.exe`（116,269,056 bytes）：SHA256 `8df745005c3725546b8f5dcf4b1d693080ee95efd179929795a3669b29d0891e`
+- `Script.pvf`（137,146,565 bytes）：SHA256 `102f243ee6cfbf53f8eb1f9fe9ade987faa48d4fb62611d841bd7562a6c03c9f`
+
+回滚：服务端与客户端同时恢复构建前备份的 `Script.pvf`（客户端 EXE 同理），源码切回引入本方案前的提交并重新构建服务端。各实例的备份位置记录在被忽略的 `local-notes/`。
 
 ---
 
@@ -119,9 +114,9 @@
    - 覆盖补丁后真实 PVF 校验、NPC 落点校验、`op108` 事件 `2471` 下发、活动关闭阻断 Town `112`、以及 9 个副本 `4979..4987` 全部迷宫房间的可解析性与 `independent_drop.etc` 掉落验证。
 
 ### 3.4 阶段 A 验收清单
-- [x] `pvfbastetordeal` 成功产出补丁 `S:\90cn\backups\20261205-pre-bastetordeal\Script.bastet-stageA.pvf`（137,258,704 bytes，SHA256 `89a96908ef705d3c7779018895660fc10aa768eb7db50c7831e76c5f579d2350`）：1,169,987 个未改文件逐字节保留，476 张地图、9 个副本（326 个迷宫房间格 / 1,055 个候选图）、太阳之城（Town 112 Area 0 落点 `(1028,312)`）、4 个 NPC、2 个任务、62 个过期时间延期及 `chn_proga.xui` 坐标全部通过自动解析校验。
+- [x] `pvfbastetordeal` 成功产出补丁 `Script.bastet-stageA.pvf`（137,258,704 bytes，SHA256 `89a96908ef705d3c7779018895660fc10aa768eb7db50c7831e76c5f579d2350`）：1,169,987 个未改文件逐字节保留，476 张地图、9 个副本（326 个迷宫房间格 / 1,055 个候选图）、太阳之城（Town 112 Area 0 落点 `(1028,312)`）、4 个 NPC、2 个任务、62 个过期时间延期及 `chn_proga.xui` 坐标全部通过自动解析校验。
 - [x] Go `vet` + 单元测试 + 真实补丁/原始 PVF 对照测试全部通过，Linux 正式服务端二进制编译通过。
-- [ ] 部署到 Win10 服务端 + 同步客户端 `Script.pvf` 后实机验证：
+- [ ] 部署到服务端 + 同步客户端 `Script.pvf` 后实机验证：
   - 赛丽亚旅馆门口可见阿尔法并接取/完成 `8914`
   - 传送进入太阳之城，埃欧塔商店打开正常且兑换物品不瞬间过期
   - 进入 `worldmap 142`，9 个副本无重叠且可进图战斗、击杀 Boss 掉落材料并正常结算回城
