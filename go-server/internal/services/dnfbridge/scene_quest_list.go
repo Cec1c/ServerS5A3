@@ -192,9 +192,12 @@ func (s *Service) buildCurrentAcceptableQuestListBodyAndRecordForSession(
 	}
 	if character.CharacterID == strconv.Itoa(int(session.selectedCharacterID)) && strings.TrimSpace(character.AccountID) == s.accountIDForSession(session) && record.CharacterID == character.CharacterID {
 		eligibility, policyErr = catalog.WithEpicRoadEvent350Eligibility(eligibility, s.currentEpicRoadActivityAvailable())
+		if policyErr == nil {
+			eligibility, policyErr = catalog.WithBastetOrdealEvent2471Eligibility(eligibility, s.currentBastetOrdealActivityAvailable())
+		}
 	}
 	if policyErr != nil {
-		s.logGameEvent(session, "game-upper-current-acceptable-quest-list-skipped", "reason", "epic350_prerequisite_resource_mismatch", "error", policyErr)
+		s.logGameEvent(session, "game-upper-current-acceptable-quest-list-skipped", "reason", "event_prerequisite_resource_mismatch", "error", policyErr)
 		return nil, dnfrepo.QuestRecord{}, false, false
 	}
 	// 每日任务的跨日投影必须和本次会话的玩法时钟一致，不能另取墙上时钟。

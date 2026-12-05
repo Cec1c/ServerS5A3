@@ -77,6 +77,10 @@ func (s *Service) acceptCurrentStorySuccessorQuest(session *gameSession, questID
 	if err != nil {
 		return storySuccessorAcceptFailed, err
 	}
+	eligibility, err = catalog.WithBastetOrdealEvent2471Eligibility(eligibility, s.currentBastetOrdealActivityAvailable())
+	if err != nil {
+		return storySuccessorAcceptFailed, err
+	}
 	result, err := owner.ApplyAccept(ctx, catalog, eligibility, dnfquest.NewQuestIDCommand(alignedcmd.Request{
 		AccountID:           s.accountIDForSession(session),
 		SelectedCharacterID: session.selectedCharacterID,

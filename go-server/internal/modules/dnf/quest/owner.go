@@ -238,7 +238,7 @@ func (o *Owner) applyAcceptAt(ctx context.Context, catalog *Catalog, eligibility
 	record = dnfrepo.CloneQuest(record)
 	// The explicitly enabled350 prerequisites retain exact physical ownership.
 	// This narrow policy does not change ordinary legacy quest acceptance.
-	if cmd.QuestID == 5578 || cmd.QuestID == 5579 {
+	if cmd.QuestID == 5578 || cmd.QuestID == 5579 || cmd.QuestID == 8914 || cmd.QuestID == 8915 {
 		if strings.TrimSpace(character.CharacterID) != characterID || strings.TrimSpace(cmd.AccountID) == "" || strings.TrimSpace(character.AccountID) != strings.TrimSpace(cmd.AccountID) {
 			return AcceptResult{}, ErrCharacterNotFound
 		}
