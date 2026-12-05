@@ -1,11 +1,12 @@
-"""Exact 2026-12-03 client offline Bastet tutorial retry candidate; no deployment or live access."""
+"""Exact-input offline Bastet tutorial retry candidate; no deployment or live access."""
 import argparse, json, struct, sys
 from pathlib import Path
 sys.dont_write_bytecode=True
 sys.path.insert(0,str(Path(__file__).resolve().parent.parent/'luke-phase2-retry'))
 import pe_support as pe
-SHA='8df745005c3725546b8f5dcf4b1d693080ee95efd179929795a3669b29d0891e'
-SIZE=116269056
+# Both carry the same Luke .lkrtry section and hook sites at identical addresses.
+INPUTS={'8df745005c3725546b8f5dcf4b1d693080ee95efd179929795a3669b29d0891e':(116269056,'2026-12-03 local client'),
+        '1b457d1e7e77a844279529adf25158eb236caaaf924a08b560e3076e48f3b400':(113922048,'V218 Pack A')}
 SECTION=b'.lkrtry\0'
 SECTION_VA=0x6EB1000
 SECTION_USED=0x203
@@ -64,7 +65,7 @@ def section(src):
         if src[h:h+8]==SECTION:return h,opt
     raise AssertionError('missing .lkrtry')
 def build(src):
-    assert len(src)==SIZE and pe.sha(src)==SHA,'exact 2026-12-03 client required'
+    sha=pe.sha(src);assert sha in INPUTS and len(src)==INPUTS[sha][0],'unsupported input EXE'
     opt,secs=pe.headers(src);hdr,_=section(src)
     vsize,rva,rawsize,raw=struct.unpack_from('<IIII',src,hdr+8)
     assert (pe.IMAGE_BASE+rva,vsize,rawsize,struct.unpack_from('<I',src,hdr+36)[0])==(SECTION_VA,SECTION_USED,0x1000,0x60000020)
@@ -84,7 +85,7 @@ def build(src):
     last=0
     for lo,hi in sorted(ranges):assert src[last:lo]==out[last:lo];last=hi
     assert src[last:]==out[last:]
-    return out,{'input_sha256':SHA,'output_sha256':pe.sha(out),'size':len(out),'code_va':hex(CODE_VA),'code_size':len(code),
+    return out,{'input_sha256':sha,'input':INPUTS[sha][1],'output_sha256':pe.sha(out),'size':len(out),'code_va':hex(CODE_VA),'code_size':len(code),
                 'entries':{k:hex(v) for k,v in entries.items()},'sites':{k:hex(v[0]) for k,v in SITES.items()},
                 'allowed_ranges':sorted(ranges),'dungeons':[FIRST,LAST],'status':'offline_candidate_not_deployed',
                 'scope':'Shared result panel (any state) and current dungeon 4979..4985: retry button disabled (grey) and index0 submission blocked by the existing Luke input hooks. Luke behavior and other dungeons unchanged.'}
