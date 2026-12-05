@@ -7,6 +7,7 @@ import (
 	"time"
 
 	dnfdungeon "longheng.io/server/internal/modules/dnf/dungeon"
+	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 )
 
 func bastetProgressForTest(activeFloor, completedFloors int) dnfdungeon.BastetOrdealQuestProgress {
@@ -48,6 +49,36 @@ func TestBastetOrdealEntryFailureReasonMapping(t *testing.T) {
 	}
 	if notice := formatBastetOrdealEntryBlockedNotice(limitErr); !strings.Contains(notice, "1/1") {
 		t.Fatalf("unexpected limit notice: %q", notice)
+	}
+}
+
+func TestBastetOrdealClearMapObjectiveMetBlocksReplay(t *testing.T) {
+	quest := dnfdungeon.BastetOrdealTutorialQuestID(2)
+	record := dnfrepo.QuestRecord{States: map[int64]dnfrepo.QuestState{
+		dnfdungeon.BastetOrdealTutorialQuestID(1): {Status: "completed"},
+		quest: {Status: "active", ProgressValue: 1},
+	}}
+	if bastetOrdealClearMapObjectiveMet(record, quest) {
+		t.Fatal("trigger 1 is not a met clear-map objective")
+	}
+	record.States[quest] = dnfrepo.QuestState{Status: "active", ProgressValue: 0}
+	if !bastetOrdealClearMapObjectiveMet(record, quest) {
+		t.Fatal("trigger 0 on an active clear-map quest is a met objective")
+	}
+	if bastetOrdealClearMapObjectiveMet(record, dnfdungeon.BastetOrdealTutorialQuestID(1)) {
+		t.Fatal("a turned-in quest is not pending")
+	}
+
+	progress := bastetProgressForTest(2, 1)
+	progress.ObjectiveMet[2] = true
+	now := time.Date(2026, 12, 5, 18, 0, 0, 0, time.FixedZone("CST", 8*3600))
+	err := dnfdungeon.ValidateBastetOrdealEntry(dnfdungeon.BastetOrdealState{}, progress, 4980, now, dnfdungeon.DefaultBastetOrdealPolicy())
+	reason, class := currentSelectDungeonEntryFailureReason(err)
+	if reason != currentSelectDungeonMissingPermissionReason || class != "entry_bastet_progression_locked" {
+		t.Fatalf("pending turn-in mapping got=(%#x, %q) err=%v", reason, class, err)
+	}
+	if notice := formatBastetOrdealEntryBlockedNotice(err); !strings.Contains(notice, "不能重复挑战") || !strings.Contains(notice, "提交「试炼引导：王室陵墓 第2层」") {
+		t.Fatalf("unexpected pending notice: %q", notice)
 	}
 }
 

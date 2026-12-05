@@ -77,7 +77,28 @@ func (s *Service) loadCurrentBastetOrdealQuestProgress(ctx context.Context, sess
 		return dnfdungeon.BastetOrdealQuestProgress{}, err
 	}
 	active, completed := dungeonQuestStateSets(record)
-	return dnfdungeon.NewBastetOrdealQuestProgress(active, completed), nil
+	progress := dnfdungeon.NewBastetOrdealQuestProgress(active, completed)
+	for floor := 1; floor <= dnfdungeon.BastetOrdealTutorialCount; floor++ {
+		progress.ObjectiveMet[floor] = progress.Active[floor] && !progress.Completed[floor] &&
+			bastetOrdealClearMapObjectiveMet(record, dnfdungeon.BastetOrdealTutorialQuestID(floor))
+	}
+	return progress, nil
+}
+
+// bastetOrdealClearMapObjectiveMet reports an active clear-map quest whose
+// trigger PlanClearMapCompletion has already driven to zero.
+func bastetOrdealClearMapObjectiveMet(record dnfrepo.QuestRecord, questID int64) bool {
+	for _, states := range []map[int64]dnfrepo.QuestState{record.States, record.Progress} {
+		state, ok := states[questID]
+		if !ok {
+			continue
+		}
+		switch normalizeDungeonQuestStatus(state.Status) {
+		case "active", "accepted", "inprogress", "progress":
+			return state.ProgressValue == 0
+		}
+	}
+	return false
 }
 
 func (s *Service) validateCurrentBastetOrdealEntry(
@@ -97,6 +118,17 @@ func (s *Service) validateCurrentBastetOrdealEntry(
 		return err
 	}
 	return dnfdungeon.ValidateBastetOrdealEntry(state, progress, dungeon.ID, s.gameplayNow(), currentBastetOrdealPolicy())
+}
+
+// currentBastetOrdealRetryRefusal applies the Bastet entry gate to a result
+// page retry before the completed run is retired.
+func (s *Service) currentBastetOrdealRetryRefusal(session *gameSession, dungeonID int64) error {
+	if !dnfdungeon.IsBastetOrdealDungeonID(dungeonID) {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
+	defer cancel()
+	return s.validateCurrentBastetOrdealEntry(ctx, session, worldmap.Dungeon{ID: dungeonID})
 }
 
 func (s *Service) sendCurrentBastetSystemNotice(session *gameSession, text string) {
@@ -138,6 +170,9 @@ func formatBastetOrdealEntryBlockedNotice(err error) string {
 	switch entryErr.Kind {
 	case dnfdungeon.BastetOrdealBlockTutorialLocked:
 		return "【巴斯泰托的试炼】该层尚未开放。" + formatBastetOrdealNextStep(entryErr.HighestTutorialCleared, entryErr.NextQuestActive)
+	case dnfdungeon.BastetOrdealBlockTutorialPendingTurnIn:
+		return fmt.Sprintf("【巴斯泰托的试炼】「%s」已通关，引导关不能重复挑战。请在任务窗口提交「%s」，再找阿尔法接取下一层任务。",
+			dnfdungeon.BastetOrdealDungeonDisplayName(entryErr.DungeonID), bastetOrdealTutorialQuestName(entryErr.Floor))
 	case dnfdungeon.BastetOrdealBlockTutorialAlreadyCleared:
 		return "【巴斯泰托的试炼】该层任务已完成。" + formatBastetOrdealNextStep(entryErr.HighestTutorialCleared, entryErr.NextQuestActive)
 	case dnfdungeon.BastetOrdealBlockTutorialDailyLimit:

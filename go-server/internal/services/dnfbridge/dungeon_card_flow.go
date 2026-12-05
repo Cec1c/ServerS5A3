@@ -948,6 +948,18 @@ func (s *Service) retryCurrentCompletedDungeonWithNativeAdmission(session *gameS
 		enterReason = "pvf_luke_normal_sequence_next_dungeon"
 	}
 	request.DungeonID = uint32(enterDungeonID)
+	// Refuse while the completed run still owns the result page; a refusal
+	// after retirement would leave the client without a run or a town.
+	if bastetErr := s.currentBastetOrdealRetryRefusal(session, enterDungeonID); bastetErr != nil {
+		s.logGameEvent(session, "game-dungeon-card-exit-retry-blocked",
+			"char_id", characterID,
+			"dungeon_id", dungeonID,
+			"reason", "bastet_ordeal_entry_refused",
+			"source", source,
+			"error", bastetErr)
+		s.sendCurrentBastetSystemNotice(session, formatBastetOrdealEntryBlockedNotice(bastetErr))
+		return nil
+	}
 	// Readiness is asynchronous, but retiring/restoring completed runs is one
 	// synchronous transaction. Keep every completed owner intact while waiting;
 	// only the bound leader continuation may retire them and commit a new run.

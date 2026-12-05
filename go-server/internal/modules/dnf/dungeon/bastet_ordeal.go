@@ -38,6 +38,7 @@ type BastetOrdealEntryBlockKind string
 const (
 	BastetOrdealBlockTutorialLocked         BastetOrdealEntryBlockKind = "tutorial_locked"
 	BastetOrdealBlockTutorialAlreadyCleared BastetOrdealEntryBlockKind = "tutorial_already_cleared"
+	BastetOrdealBlockTutorialPendingTurnIn  BastetOrdealEntryBlockKind = "tutorial_pending_turn_in"
 	BastetOrdealBlockTutorialDailyLimit     BastetOrdealEntryBlockKind = "tutorial_daily_limit"
 	BastetOrdealBlockRepeatLocked           BastetOrdealEntryBlockKind = "repeat_locked"
 	BastetOrdealBlockRepeatDailyLimit       BastetOrdealEntryBlockKind = "repeat_daily_limit"
@@ -51,6 +52,7 @@ type BastetOrdealEntryError struct {
 	NextTutorialFloor      int
 	NextTutorialDungeonID  int64
 	NextQuestActive        bool
+	Floor                  int
 	UsedToday              int
 	DailyLimit             int
 }
@@ -218,9 +220,12 @@ func BastetOrdealTutorialQuestID(floor int) int64 {
 }
 
 // BastetOrdealQuestProgress is one character's tutorial quest state.
+// ObjectiveMet marks an active floor quest whose clear-map trigger is done
+// but which has not been turned in yet.
 type BastetOrdealQuestProgress struct {
-	Active    [BastetOrdealTutorialCount + 1]bool
-	Completed [BastetOrdealTutorialCount + 1]bool
+	Active       [BastetOrdealTutorialCount + 1]bool
+	ObjectiveMet [BastetOrdealTutorialCount + 1]bool
+	Completed    [BastetOrdealTutorialCount + 1]bool
 }
 
 // NewBastetOrdealQuestProgress reads floor quest state from active/completed quest sets.
@@ -286,6 +291,11 @@ func ValidateBastetOrdealEntry(state BastetOrdealState, progress BastetOrdealQue
 		if policy.SequentialTutorial {
 			if progress.Completed[floor] {
 				return blocked(BastetOrdealBlockTutorialAlreadyCleared)
+			}
+			if progress.ObjectiveMet[floor] {
+				e := blocked(BastetOrdealBlockTutorialPendingTurnIn).(*BastetOrdealEntryError)
+				e.Floor = floor
+				return e
 			}
 			if !progress.Active[floor] {
 				return blocked(BastetOrdealBlockTutorialLocked)

@@ -50,13 +50,18 @@ func TestBastetOrdealQuestGatedProgressionAndDailyReset(t *testing.T) {
 		if _, err := ApplyBastetOrdealClear(&state, id, day1); err != nil {
 			t.Fatalf("apply clear floor %d: %v", floor, err)
 		}
-		// The clear alone does not advance; turning the quest in does.
-		if err := ValidateBastetOrdealEntry(state, progress(), id, day1, policy); err != nil {
-			t.Fatalf("floor %d before turn-in should stay enterable, got %v", floor, err)
+		// A cleared floor cannot be replayed while its quest awaits turn-in.
+		met := progress()
+		met.ObjectiveMet[floor] = true
+		err := ValidateBastetOrdealEntry(state, met, id, day1, policy)
+		var pending *BastetOrdealEntryError
+		if !errors.Is(err, ErrBastetOrdealEntryLocked) || !errors.As(err, &pending) ||
+			pending.Kind != BastetOrdealBlockTutorialPendingTurnIn || pending.Floor != floor {
+			t.Fatalf("floor %d replay before turn-in: got %v", floor, err)
 		}
 		delete(active, quest)
 		completed[quest] = struct{}{}
-		err := ValidateBastetOrdealEntry(state, progress(), id, day1, policy)
+		err = ValidateBastetOrdealEntry(state, progress(), id, day1, policy)
 		var entryErr *BastetOrdealEntryError
 		if !errors.As(err, &entryErr) || entryErr.Kind != BastetOrdealBlockTutorialAlreadyCleared || entryErr.HighestTutorialCleared != floor {
 			t.Fatalf("floor %d re-entry after turn-in: got %v", floor, err)

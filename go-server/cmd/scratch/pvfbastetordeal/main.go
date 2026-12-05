@@ -43,6 +43,7 @@ const (
 	bastetFirstTutoDungeonID  = 4979
 	bastetNormalRepeatDungeon = 4986
 	bastetHardRepeatDungeon   = 4987
+	bastetAlphaMoveDialogFace = 106
 )
 
 var bastetTutoFloorNames = []string{
@@ -461,7 +462,61 @@ func buildStageAScriptAdditions(a *platformpvf.Archive) ([]platformpvf.ScriptAdd
 		AppendTokens:          wdmPatched,
 	})
 
+	// 13. Dialog portrait: the original table maps the Seria-room Alpha as
+	// 20462 -> 106; this PVF renumbers that NPC to 20467.
+	dlgPath := "etc/dialogwindowimageindex.etc"
+	dlgToks, err := a.ReadScriptTokens(dlgPath)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if _, ok := foreignNPCDialogFace(dlgToks, bastetMoveNPCID); ok {
+		return nil, nil, nil, fmt.Errorf("%s already maps NPC %d", dlgPath, bastetMoveNPCID)
+	}
+	if face, ok := foreignNPCDialogFace(dlgToks, bastetTownAlphaNPCID); !ok || face != 107 {
+		return nil, nil, nil, fmt.Errorf("%s: NPC %d face = %d (found %v), want 107", dlgPath, bastetTownAlphaNPCID, face, ok)
+	}
+	dlgPatched, err := insertBeforeTag(dlgToks, "[/foreign npc image index pair]", []platformpvf.ScriptToken{
+		{Type: 0, Value: bastetMoveNPCID},
+		{Type: 0, Value: bastetAlphaMoveDialogFace},
+	})
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("%s: %w", dlgPath, err)
+	}
+	add(platformpvf.ScriptAddition{
+		Path:                  dlgPath,
+		AppendToExisting:      true,
+		ReplaceExistingTokens: true,
+		AppendTokens:          dlgPatched,
+	})
+
 	return adds, changed, added, nil
+}
+
+// foreignNPCDialogFace returns the Interface/NPC_Dialogue_Face_cn.img frame
+// mapped to npcID in [foreign npc image index pair].
+func foreignNPCDialogFace(tokens []platformpvf.ScriptToken, npcID int32) (int32, bool) {
+	in := false
+	var ints []int32
+	for _, tok := range tokens {
+		if tok.Type == 3 {
+			if tok.Text == "[foreign npc image index pair]" {
+				in = true
+				continue
+			}
+			if in {
+				break
+			}
+		}
+		if in && tok.Type == 0 {
+			ints = append(ints, tok.Value)
+		}
+	}
+	for i := 0; i+1 < len(ints); i += 2 {
+		if ints[i] == npcID {
+			return ints[i+1], true
+		}
+	}
+	return 0, false
 }
 
 func bastetTutoQuestID(floor int) int32 {
@@ -501,11 +556,12 @@ func bastetTutoQuestTokens(floor int, bossMapID int32) []platformpvf.ScriptToken
 		tag("[depend message]"), str(depend),
 		tag("[condition message]"), str(fmt.Sprintf("    通关『%s』。完成后打开任务窗口提交任务。", name)),
 		tag("[solve message]"), str(solve),
-		tag("[grade]"), str("[sub]"),
+		tag("[grade]"), str("[special]"),
 		tag("[difficulty]"), str("G"),
 		tag("[npc index]"), num(bastetTownAlphaNPCID),
 		tag("[complete npc index]"), num(-1),
 		tag("[pre required quest]"), num(pre), tag("[/pre required quest]"),
+		tag("[event]"), num(1),
 		tag("[first exposed by npc]"), num(1),
 		tag("[exposed by npc]"), num(1),
 		tag("[dungeon info]"), num(int32(bastetFirstTutoDungeonID + floor - 1)), num(-1), tag("[/dungeon info]"),
@@ -520,6 +576,7 @@ func bastetTutoQuestTokens(floor int, bossMapID int32) []platformpvf.ScriptToken
 		tag("[reward int data]"), num(0), num(100), tag("[/reward int data]"),
 		tag("[reward selection int data]"), tag("[/reward selection int data]"),
 		tag("[searching information]"), num(0),
+		tag("[show quest on event]"), num(bastetEventID),
 	}
 }
 
@@ -1069,6 +1126,10 @@ func verifyStageAPVF(a *platformpvf.Archive) error {
 	if err != nil {
 		return fmt.Errorf("load quest catalog: %w", err)
 	}
+	eligibility, err := catalog.WithBastetOrdealEvent2471Eligibility(dnfquest.CharacterEligibility{Level: 70, Job: 0, GrowType: 1}, true)
+	if err != nil {
+		return fmt.Errorf("bastet 2471 eligibility: %w", err)
+	}
 	completed := map[int64]dnfrepo.QuestState{
 		bastetQuest1ID: {Status: "completed"},
 		bastetQuest2ID: {Status: "completed"},
@@ -1079,7 +1140,7 @@ func verifyStageAPVF(a *platformpvf.Archive) error {
 		if !ok {
 			return fmt.Errorf("quest %d missing from catalog", qid)
 		}
-		if def.Name != "试炼引导："+bastetTutoFloorNames[floor-1] || def.ExposedByNPC == 0 || def.IsEvent ||
+		if def.Name != "试炼引导："+bastetTutoFloorNames[floor-1] || def.ExposedByNPC == 0 || !def.IsEvent || def.ShowQuestOnEvent != bastetEventID || def.Grade != "[special]" ||
 			len(def.IntData) != 1 || len(def.DungeonInfo) < 1 || def.DungeonInfo[0] != int64(bastetFirstTutoDungeonID+floor-1) {
 			return fmt.Errorf("quest %d definition mismatch: name=%q exposed=%d event=%v int=%v dungeon=%v",
 				qid, def.Name, def.ExposedByNPC, def.IsEvent, def.IntData, def.DungeonInfo)
@@ -1088,7 +1149,7 @@ func verifyStageAPVF(a *platformpvf.Archive) error {
 		for id, st := range completed {
 			record.States[id] = st
 		}
-		ids := catalog.Acceptable(dnfquest.CharacterEligibility{Level: 70, Job: 0, GrowType: 1}, record).IDs
+		ids := catalog.Acceptable(eligibility, record).IDs
 		offered := map[int64]bool{}
 		for _, id := range ids {
 			offered[int64(id)] = true
@@ -1117,6 +1178,16 @@ func verifyStageAPVF(a *platformpvf.Archive) error {
 		completed[qid] = dnfrepo.QuestState{Status: "completed"}
 		log.Printf("VERIFY OK: quest %d %q clear map %v, acceptable after its prerequisite", qid, def.Name, def.IntData)
 	}
+
+	// 10. Seria-room Alpha uses the explorer dialog portrait.
+	dlgToks, err := a.ReadScriptTokens("etc/dialogwindowimageindex.etc")
+	if err != nil {
+		return err
+	}
+	if face, ok := foreignNPCDialogFace(dlgToks, bastetMoveNPCID); !ok || face != bastetAlphaMoveDialogFace {
+		return fmt.Errorf("dialog portrait for NPC %d = %d (found %v), want %d", bastetMoveNPCID, face, ok, bastetAlphaMoveDialogFace)
+	}
+	log.Printf("VERIFY OK: NPC %d dialog portrait -> NPC_Dialogue_Face_cn.img frame %d", bastetMoveNPCID, bastetAlphaMoveDialogFace)
 
 	return nil
 }

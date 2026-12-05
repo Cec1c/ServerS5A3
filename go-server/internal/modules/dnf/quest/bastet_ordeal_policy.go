@@ -1,6 +1,9 @@
 package quest
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // WithBastetOrdealEvent2471Eligibility is an explicit server operating policy
 // for the two real prerequisites (8914/8915) of the enabled 2471 Bastet Ordeal
@@ -35,4 +38,11 @@ func (c *Catalog) WithBastetOrdealEvent2471Eligibility(character CharacterEligib
 	character.bastetOrdealEvent2471Recognized = true
 	character.bastetOrdealEvent2471Enabled = enabled
 	return character, nil
+}
+
+// bastetOrdealTutorialQuest recognizes the server-local per-floor 2471 event
+// quests 8918..8924 added by cmd/scratch/pvfbastetordeal.
+func bastetOrdealTutorialQuest(d Definition) bool {
+	return d.ID >= 8918 && d.ID <= 8924 && d.IsEvent && d.ShowQuestOnEvent == 2471 &&
+		strings.HasPrefix(d.Path, "n_quest/gcontents/180917_bastetordeal/bastetordeal_tuto_")
 }
