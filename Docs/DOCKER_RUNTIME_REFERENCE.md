@@ -101,6 +101,7 @@ DNFBRIDGE_DUNGEON_TOURNAMENT=vendor
 | `DNFBRIDGE_TOWN_NPC_EVENT_CATALOG` | `"on"` | 下发城镇活动 NPC 目录附加项（同时使活动 2395 红尾乔纳森默认开启） |
 | `DNFBRIDGE_LOGIN_AREA_GATES` | `"strict"` | 登录落点按角色已解锁区域门槛严格校验 |
 | `DNFBRIDGE_HOTKEY_SEEDED_LAYOUT` | `"off"` | 关闭自定义种子键位覆盖，保持客户端原生键位布局 |
+| `DNFBRIDGE_HOTKEY_ACCOUNT_SYNC` | `"off"` | 开启账号级键位同步：保存一次后重放到同账号其他角色，新角色继承最近布局（见 [账号级键位同步](HOTKEY_ACCOUNT_SYNC.md)） |
 | `DNFBRIDGE_SKILL_SWITCH_CANDIDATE_PAIRS` / `DNFBRIDGE_SKILL_SWITCH_DOWNLINK_SHAPE` / `DNFBRIDGE_SKILL_SWITCH_ANSWER_AT_SCENE_READY` | `"off"` | 双天赋/技能切换下行实验项保持保守关闭 |
 | `DNFBRIDGE_LOGIN_SKILL_SWITCH_LOADOUT_AFTER_COMMIT` | `"before_transition_only"` | 仅在切场景前应用登录后技能切换配装，避免过图竞态 |
 | `DNFBRIDGE_PEER_SKILL_PAGE_TOWN` | `"off"` | 城镇非战斗场景不重复广播队友技能页切换 |
