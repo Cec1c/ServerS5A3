@@ -34,14 +34,17 @@ func (s *Service) currentDungeonFriendlyAPCDeath(runtime *runtimeDungeonState, s
 		return false
 	}
 	tutorial := isPVFTutorialDungeon(runtime)
-	target, _ := runtime.Room.MonsterByReference(
-		scene.RuntimeObjects[request.RuntimeObjectKey],
-		runtimeDungeonMonsterAnnounced,
-		runtimeDungeonMonsterDefeated,
-	)
-	if target.State == runtimeDungeonMonsterAnnounced {
-		if _, ok := currentDungeonAnnouncedOrdinaryMonsterTarget(runtime, scene, request.RuntimeObjectKey); !ok {
-			return false
+	targetRef := scene.RuntimeObjects[request.RuntimeObjectKey]
+	if targetRef.Kind == worldmap.HostileMonster {
+		target, _ := runtime.Room.MonsterByReference(
+			targetRef,
+			runtimeDungeonMonsterAnnounced,
+			runtimeDungeonMonsterDefeated,
+		)
+		if target.State == runtimeDungeonMonsterAnnounced {
+			if _, ok := currentDungeonAnnouncedOrdinaryMonsterTarget(runtime, scene, request.RuntimeObjectKey); !ok {
+				return false
+			}
 		}
 	}
 	for offset := 0; offset < len(request.CombatEntries); offset += dungeoncmd.Official249DieMonsterEntrySize {
@@ -67,17 +70,27 @@ func (s *Service) currentDungeonFriendlyAPCDeath(runtime *runtimeDungeonState, s
 				"proof", "same_room_retirement_receipt")
 			return true
 		}
-		if tutorial {
-			// The reported tutorial APC does not follow across rooms. Do not
-			// extend the new tutorial allowance to a stale contributor from an
-			// earlier room visit.
-			continue
+		if !tutorial && kind == 0x211 && currentDungeonRoomConfirmedDefeatedFriendlyMonster(runtime.Room, scene, key, false) {
+			return true
 		}
 		// Followers retain the original key and faction after leaving their
 		// spawning room. Use that visit's PVF scene, not the destination's rows.
+		// For tutorial dungeons, only admit an earlier-room APC when that room
+		// explicitly declared `[apc follow type] follow` in PVF.
 		for _, visit := range runtime.Rooms {
-			if visit != nil && visit.Room != nil && visit.Room != runtime.Room &&
-				currentDungeonRoomContainsFriendlyContributor(visit.Room, visit.Scene, kind, key, false) {
+			if visit == nil || visit.Room == nil || visit.Room == runtime.Room {
+				continue
+			}
+			if tutorial {
+				if kind == 0x111 && currentDungeonSceneDeclaresAPCFollow(visit.Scene) &&
+					currentDungeonRoomContainsFriendlyContributor(visit.Room, visit.Scene, kind, key, false) {
+					return true
+				}
+				continue
+			}
+			if currentDungeonRoomContainsFriendlyContributor(visit.Room, visit.Scene, kind, key, false) ||
+				(kind == 0x111 && currentDungeonRoomConfirmedRetiredFriendlyAPC(visit.Room, visit.Scene, key)) ||
+				(kind == 0x211 && currentDungeonRoomConfirmedDefeatedFriendlyMonster(visit.Room, visit.Scene, key, true)) {
 				return true
 			}
 		}
@@ -107,6 +120,55 @@ func currentDungeonRoomConfirmedRetiredFriendlyAPC(room *runtimeDungeonRoom, sce
 	return err == nil && bytes.Equal(room.deathBodies[key], expected)
 }
 
+func currentDungeonRoomConfirmedDefeatedFriendlyMonster(room *runtimeDungeonRoom, scene worldmap.DungeonRoomScene, key uint32, requireMonsterFollow bool) bool {
+	if room == nil || key == 0 {
+		return false
+	}
+	room.mu.RLock()
+	defer room.mu.RUnlock()
+	if room.coordinate != scene.Coordinate || room.mapID != scene.Map.Map.ID {
+		return false
+	}
+	index, found := room.byObjectKey[key]
+	if !found || index < 0 || index >= len(room.monsters) {
+		return false
+	}
+	monster := room.monsters[index]
+	if monster.ObjectKey != key || monster.State != runtimeDungeonMonsterDefeated ||
+		monster.Reference.Kind != worldmap.HostileMonster {
+		return false
+	}
+	if len(room.deathBodies[key]) == 0 {
+		return false
+	}
+	refIdx := monster.Reference.Index
+	if refIdx < 0 || refIdx >= len(scene.Map.Map.MonsterTeam) || scene.Map.Map.MonsterTeam[refIdx] != 0 ||
+		refIdx >= len(scene.Map.Map.Monsters) || scene.Map.Map.Monsters[refIdx].MonsterID != monster.Spawn.MonsterID {
+		return false
+	}
+	if requireMonsterFollow &&
+		(refIdx >= len(scene.Map.Map.MonsterFollowType) ||
+			!strings.EqualFold(strings.TrimSpace(scene.Map.Map.MonsterFollowType[refIdx]), "follow")) {
+		return false
+	}
+	reference, bound := scene.RuntimeObjects[key]
+	return bound && reference == monster.Reference
+}
+
+func currentDungeonSceneDeclaresAPCFollow(scene worldmap.DungeonRoomScene) bool {
+	for _, sec := range scene.Map.Map.SourceSections {
+		if !strings.EqualFold(strings.TrimSpace(sec.Name), "apc follow type") {
+			continue
+		}
+		for _, tok := range sec.Tokens {
+			if strings.EqualFold(strings.TrimSpace(strings.Trim(tok.Value, "`[]")), "follow") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // currentDungeonFriendlyOwnerDeath proves the real object key path written by
 // the current client. The target remains a live or already-authoritative
 // ordinary hostile in the current room. A current-room friend may be an
@@ -129,9 +191,10 @@ func (s *Service) currentDungeonFriendlyOwnerDeath(
 	if currentDungeonRoomContainsFriendlyOwner(runtime.Room, scene, owner, false) {
 		return true
 	}
-	// A client-local hit can carry its server-announced story APC as a
-	// contributor, or its parent can retire before the hit arrives.
-	if storyNPCDeathSource(runtime.Room, scene, request, storyNPCOrdinaryHostile) {
+	// A client-local hit can carry its server-announced story APC (in this room
+	// or following from an earlier room) as a contributor, or its parent can
+	// retire before the hit arrives.
+	if storyNPCDeathSourceInRuntime(runtime, scene, request, storyNPCOrdinaryHostile) {
 		return true
 	}
 	for _, visit := range runtime.Rooms {
@@ -158,8 +221,22 @@ func currentDungeonFriendlyDeathTarget(
 		return false
 	}
 	reference, bound := scene.RuntimeObjects[targetKey]
-	if !bound || reference.Kind != worldmap.HostileMonster ||
-		!runtimeSceneContainsHostile(scene.ExpectedHostiles, reference) ||
+	if !bound || !runtimeSceneContainsHostile(scene.ExpectedHostiles, reference) {
+		return false
+	}
+	if reference.Kind == worldmap.HostileAICharacter {
+		for _, actor := range room.ExtendedActors {
+			if actor.ObjectKey == targetKey &&
+				actor.Kind == runtimeDungeonActorAICharacter &&
+				actor.HostileReference != nil &&
+				*actor.HostileReference == reference &&
+				(actor.State == runtimeDungeonMonsterAnnounced || actor.State == runtimeDungeonMonsterDefeated) {
+				return true
+			}
+		}
+		return false
+	}
+	if reference.Kind != worldmap.HostileMonster ||
 		reference.Index < 0 || reference.Index >= len(scene.Map.Map.Monsters) {
 		return false
 	}

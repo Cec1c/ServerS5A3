@@ -122,6 +122,7 @@ type dungeonPartyInstance struct {
 	secretShopEncounter       *currentSecretShopEncounter
 	ridableTerminals          *currentDungeonRidableTerminalOwner
 	ridableSelectionSignature [32]byte
+	puppetLease               *currentDungeonPuppetLease
 
 	semesterRun     *currentSemesterRun
 	mu              sync.Mutex

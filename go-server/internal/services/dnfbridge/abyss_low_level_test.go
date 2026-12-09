@@ -39,7 +39,7 @@ func TestAbyssLowLevelRealEquipment(t *testing.T) {
 	for _, tc := range []struct {
 		id    int64
 		count int
-	}{{86, 462}, {87, 395}, {190, 138}, {310, 248}} {
+	}{{86, 462}, {87, 395}, {190, 394}, {192, 394}, {310, 248}} {
 		t.Run(fmt.Sprint(tc.id), func(t *testing.T) {
 			d, ok := table.FindDungeon(tc.id)
 			if !ok {
@@ -65,16 +65,23 @@ func TestAbyssLowLevelDeathPickup(t *testing.T) {
 		name           string
 		minimum, basis int
 		high           bool
-	}{{"sea_train_86", 71, 74, false}, {"sea_train_87", 72, 75, false}, {"high_190", 85, 88, true}, {"high_310", 87, 90, true}} {
+	}{{"sea_train_86", 71, 74, false}, {"sea_train_87", 72, 75, false}, {"steel_arm_192", 85, 88, false}, {"high_310", 87, 90, true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			source := bridgeAbyssEpicFragmentPVF()
 			// Fixture definitions use grades observed in the real PVF: 70/76,
-			// 75/81 and 90/96. IDs, waves and room topology remain synthetic.
-			for i, v := range []struct{ level, grade int }{{70, 76}, {75, 81}, {90, 96}} {
+			// 80/86 and 90/96. IDs, waves and room topology remain synthetic.
+			for i, v := range []struct{ level, grade int }{{70, 76}, {80, 86}, {90, 96}} {
 				p := fmt.Sprintf("equipment/piece/%d.equ", 450100+i)
 				source[p] = strings.Replace(source[p], "[minimum level]\n85\n", fmt.Sprintf("[minimum level]\n%d\n", v.level), 1)
 				source[p] = strings.Replace(source[p], "[grade]\n90\n", fmt.Sprintf("[grade]\n%d\n", v.grade), 1)
 			}
+			// Provide realistic [item drop ref table] rows for sea train, steel arm, and metro center.
+			source[hellPartyRewardDropInfoPath] = strings.Replace(
+				source[hellPartyRewardDropInfoPath],
+				"[item drop ref table]\n",
+				"[item drop ref table]\n74 7 3\n75 7 3\n88 6 1\n90 0 7\n",
+				1,
+			)
 			for p, body := range source {
 				if strings.HasSuffix(p, ".dgn") {
 					body = strings.ReplaceAll(body, fmt.Sprintf("[minimum required level]\n%d\n", hellPartyRewardTestMinimumLevel), fmt.Sprintf("[minimum required level]\n%d\n", tc.minimum))

@@ -141,6 +141,36 @@ func currentDungeonRoomAnnouncedLiveHostile(
 	return false
 }
 
+// currentDungeonRoomAnnouncedLiveSpecialMonster 判定 op39 的目标是不是本房间
+// 已经宣告、尚未退役的 `[special passive object]` 子怪（例如熔岩穴棺材刷出的僵尸）。
+// 它只读服务端自己的状态，且退役路径不触发清房、不给普通经验和普通掉落。
+func currentDungeonRoomAnnouncedLiveSpecialMonster(
+	runtime *runtimeDungeonState,
+	scene worldmap.DungeonRoomScene,
+	objectKey uint32,
+) bool {
+	if runtime == nil || runtime.Room == nil || runtime.Session == nil ||
+		objectKey == 0 || objectKey > uint32(^uint16(0)) {
+		return false
+	}
+	if isPVFTutorialDungeon(runtime) || currentDungeonPathUsesTutorialNamespace(runtime.Dungeon.Path) {
+		return false
+	}
+	room := runtime.Room.Snapshot()
+	if room.Coordinate != scene.Coordinate || room.MapID != scene.Map.Map.ID {
+		return false
+	}
+	for _, actor := range room.ExtendedActors {
+		if actor.ObjectKey == objectKey &&
+			actor.Kind == runtimeDungeonActorSpecialMonster &&
+			actor.HostileReference == nil &&
+			actor.State == runtimeDungeonMonsterAnnounced {
+			return true
+		}
+	}
+	return false
+}
+
 // dungeonDeathRoomProofActive 汇总"本会话是否可以用在册目标放行"。默认档下恒为 false，
 // 因此默认路径与改动前完全一致。
 func (s *Service) dungeonDeathRoomProofActive() bool {
