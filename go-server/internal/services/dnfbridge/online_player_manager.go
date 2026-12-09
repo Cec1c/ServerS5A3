@@ -1246,6 +1246,7 @@ func (s *Service) broadcastTownPlayerEnterRoster(newPlayer *onlinePlayerInfo, ot
 		}
 		s.scheduleTownVisualRefresh(*newPlayer)
 		s.projectCurrentExpertJobStoresToNewcomer(newPlayer.Session, newPlayer, "town_area_entry_store_projection")
+		s.projectCurrentUpgradeRoomsToNewcomer(newPlayer.Session, newPlayer)
 		return
 	}
 	peers := append([]onlinePlayerInfo(nil), others...)
@@ -1314,6 +1315,7 @@ func (s *Service) broadcastTownPlayerEnterRoster(newPlayer *onlinePlayerInfo, ot
 		newPlayer,
 		"town_area_entry_store_projection",
 	)
+	s.projectCurrentUpgradeRoomsToNewcomer(newPlayer.Session, newPlayer)
 }
 
 // sendTownRemotePartyActors restores party members that are online in another
@@ -1638,6 +1640,7 @@ func (s *Service) cleanupOnlinePlayer(session *gameSession) {
 		return
 	}
 	s.closeCurrentExpertJobStoreSession(session, false)
+	s.cleanupUpgradeRoomSession(session)
 	_, others, removed := s.onlinePlayers.LeaveAreaSession(session.selectedCharacterID, session)
 	if !removed {
 		return

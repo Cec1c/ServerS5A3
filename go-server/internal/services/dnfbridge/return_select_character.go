@@ -84,6 +84,7 @@ func (s *Service) resetGameSessionForCharacterSelect(session *gameSession) (uint
 	guildClock := s.ensureGameplayTimeQueue()
 	s.closeCurrentPVPSession(session)
 	s.closeCurrentExpertJobStoreSession(session, true)
+	s.cleanupUpgradeRoomSession(session)
 	s.retireCurrentLukeSessionRun(session)
 	closed := time.Now()
 	s.detachRuntimePartySession(session, "return_select_character")

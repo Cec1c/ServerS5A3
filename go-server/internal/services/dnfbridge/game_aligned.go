@@ -1044,6 +1044,7 @@ func (s *Service) sendAlignedUpperResponses(session *gameSession, result aligned
 	if err := s.broadcastCurrentEquipmentUpgradeNotice(session, result.EquipmentUpgradeNotice); err != nil {
 		return err
 	}
+	s.notifyUpgradeRoomUpgradeResult(session, result.EquipmentUpgradeOutcome)
 
 	for listType := range authoritativeLists {
 		if handledLists[listType] {

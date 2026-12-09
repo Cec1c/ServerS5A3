@@ -142,6 +142,8 @@ type Service struct {
 	expertJobStoreNextID        uint64
 	expertJobStores             map[uint16]*currentExpertJobStore
 	expertJobVisitors           map[*gameSession]uint16
+	upgradeRoomMu               sync.Mutex
+	upgradeRooms                *upgradeRoomRegistry
 	raidMu                      sync.Mutex
 	raids                       map[uint32]*runtimeRaidState
 	raidKeyByMember             map[uint16]uint32 // protected by raidMu
