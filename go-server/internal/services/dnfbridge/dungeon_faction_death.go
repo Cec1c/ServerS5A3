@@ -29,34 +29,51 @@ func (s *Service) currentDungeonRoomFactionDeath(
 	}
 	if request.OwnerObjectKey != ^uint16(0) ||
 		request.Layout != dungeoncmd.DieMonsterRequestLayoutVariableCombat ||
-		request.CombatEntryCount != 1 ||
-		len(request.CombatEntries) != dungeoncmd.Official249DieMonsterEntrySize ||
+		request.CombatEntryCount == 0 ||
+		len(request.CombatEntries) != int(request.CombatEntryCount)*dungeoncmd.Official249DieMonsterEntrySize ||
 		len(request.OpaqueTail) != 0 {
 		return false
 	}
-	entry := request.CombatEntries
-	if binary.LittleEndian.Uint16(entry) != currentDungeonPuppetContributionKindMonster ||
-		binary.LittleEndian.Uint64(entry[4:]) == 0 {
-		return false
-	}
-	contributor := uint32(binary.LittleEndian.Uint16(entry[2:]))
 	target := request.RuntimeObjectKey
-	if contributor == 0 || contributor == target {
+	liveHostile := currentDungeonRoomAnnouncedLiveHostile(runtime, scene, target)
+	liveSpecial := !liveHostile && currentDungeonRoomAnnouncedLiveSpecialMonster(runtime, scene, target)
+	if !liveHostile && !liveSpecial {
 		return false
 	}
-	if !currentDungeonRoomAnnouncedLiveHostile(runtime, scene, target) {
-		return false
+	if liveHostile {
+		reference, bound := scene.RuntimeObjects[target]
+		if !bound || !runtimeSceneContainsHostile(scene.ExpectedHostiles, reference) {
+			return false
+		}
 	}
-	reference, bound := scene.RuntimeObjects[target]
-	if !bound || !runtimeSceneContainsHostile(scene.BlockingHostiles, reference) {
-		return false
+	var contributor uint32
+	var rejectedCandidate uint32
+	for offset := 0; offset < len(request.CombatEntries); offset += dungeoncmd.Official249DieMonsterEntrySize {
+		entry := request.CombatEntries[offset:]
+		if binary.LittleEndian.Uint16(entry) != currentDungeonPuppetContributionKindMonster ||
+			binary.LittleEndian.Uint64(entry[4:]) == 0 {
+			continue
+		}
+		candidate := uint32(binary.LittleEndian.Uint16(entry[2:]))
+		if candidate == 0 || candidate == target {
+			continue
+		}
+		if currentDungeonRoomKnownMonsterActor(runtime, candidate) {
+			contributor = candidate
+			break
+		}
+		if rejectedCandidate == 0 {
+			rejectedCandidate = candidate
+		}
 	}
-	if !currentDungeonRoomKnownMonsterActor(runtime, contributor) {
-		s.logInfo("dnfbridge room faction death rejected",
-			"dungeon_id", runtime.Dungeon.ID,
-			"target_key", target,
-			"contributor_key", contributor,
-			"reason", "contributor_not_announced_monster_actor")
+	if contributor == 0 {
+		if rejectedCandidate != 0 {
+			s.logInfo("dnfbridge room faction death rejected",
+				"dungeon_id", runtime.Dungeon.ID,
+				"target_key", target,
+				"contributor_key", rejectedCandidate,
+				"reason", "contributor_not_announced_monster_actor")
+		}
 		return false
 	}
 	// 阵营只用于日志：PVF [monster team] 在部分房间行数不足或与运行期投放的

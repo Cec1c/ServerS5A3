@@ -33,6 +33,12 @@ func (room *currentPVPRoom) relayFighter(seat int) bool {
 		(m.selected[0] == byte(seat) || m.selected[1] == byte(seat))
 }
 
+func (room *currentPVPRoom) relaySelectedSurvivor(seat int) bool {
+	m := room.match.relay
+	return room.combatant(seat) && !room.match.dead[seat] &&
+		(m.selected[0] == byte(seat) || m.selected[1] == byte(seat))
+}
+
 func currentPVPRelayTimerName(room *currentPVPRoom, match *currentPVPMatch) string {
 	return fmt.Sprintf("dnf-pvp-relay:%d:%p", room.id, match)
 }
@@ -90,24 +96,31 @@ func (s *Service) scheduleCurrentPVPRelaySelectionLocked(room *currentPVPRoom) e
 
 func (s *Service) rollCurrentPVPRelayLocked(room *currentPVPRoom) {
 	m := room.match.relay
+	if !m.choosing {
+		return
+	}
 	var candidates [2][]byte
 	for side, selected := range m.selected {
-		if selected == 255 || room.match.dead[selected] {
+		// 存活的守擂方在换人窗口始终留场（发送 255 触发原生 vfunc108(-1) 继承血蓝），
+		// 只有尚未选人或当前出战者已阵亡的一方才会掷骰选出下一位出战者。
+		if selected != 255 && !room.match.dead[selected] {
+			continue
+		}
+		for seat, requested := range m.requested {
+			if requested && room.combatant(seat) && !room.match.dead[seat] && room.seatState[seat] == byte(side+1) {
+				candidates[side] = append(candidates[side], byte(seat))
+			}
+		}
+		if len(candidates[side]) == 0 {
 			for seat := range room.members {
 				if room.combatant(seat) && !room.match.dead[seat] && room.seatState[seat] == byte(side+1) {
-					candidates[side] = append(candidates[side], byte(seat))
-				}
-			}
-		} else {
-			for seat, requested := range m.requested {
-				if requested && room.combatant(seat) && !room.match.dead[seat] && room.seatState[seat] == byte(side+1) {
 					candidates[side] = append(candidates[side], byte(seat))
 				}
 			}
 		}
 	}
 	if len(candidates[0])+len(candidates[1]) == 0 {
-		return // All substitution requests were withdrawn.
+		return
 	}
 	var w packetWriter
 	w.writeByte(2)
@@ -177,7 +190,7 @@ func (s *Service) handleCurrentPVPRelayRequestFight(session *gameSession, body [
 		// load packets. Start the shared selection window on the first
 		// request; teammates need not all click to become dice candidates.
 		m.requestDriven = true
-	} else if (!m.loaded[seat] && !m.requestDriven) || m.choosing || room.relayFighter(seat) {
+	} else if (!m.loaded[seat] && !m.requestDriven) || room.relaySelectedSurvivor(seat) {
 		return nil
 	}
 	m.requested[seat] = !m.requested[seat]
@@ -192,7 +205,13 @@ func (s *Service) handleCurrentPVPRelayRequestFight(session *gameSession, body [
 	}
 	s.logGameEvent(session, "game-pvp-relay-request", "room_id", room.id,
 		"char_id", session.selectedCharacterID, "seat", seat, "initial", initial,
-		"requested", m.requested[seat], "selection_pending", m.pending)
+		"requested", m.requested[seat], "choosing", m.choosing, "selection_pending", m.pending)
+	// 原生 0x036f4ba0 / 0x036f4f40 允许场下替补在战斗进行中按空格预申请「下一场」出战。
+	// 对战进行中（!m.choosing）只能切换申请标记并广播 C0/113，绝不能触发 5 秒定时器
+	// 下发 C0/112（0x036f4ac0 会强行 SetState(7) 中断当前对决导致奇怪换场）。
+	if !m.choosing {
+		return nil
+	}
 	return s.scheduleCurrentPVPRelaySelectionLocked(room)
 }
 
@@ -202,6 +221,12 @@ func (s *Service) finishCurrentPVPRelayRoundLocked(room *currentPVPRoom) error {
 	m.phase++
 	m.pending = false
 	m.choosing = true
-	m.requested = [currentPVPRoomSeatCount]bool{}
+	// 客户端仅在收到 C0/112 (0x036f4ad4) 时清零 [this+0x2e4] 申请数组；
+	// 阵亡切入 5 秒选人期时保留存活替补在场下预先按空格的申请状态，仅清理已阵亡席位。
+	for seat := range m.requested {
+		if room.match.dead[seat] || !room.combatant(seat) {
+			m.requested[seat] = false
+		}
+	}
 	return s.scheduleCurrentPVPRelaySelectionLocked(room)
 }

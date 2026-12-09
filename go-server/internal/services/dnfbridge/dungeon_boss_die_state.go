@@ -190,8 +190,20 @@ func (s *Service) handleDungeonBossDieCheckLocked(
 	}
 
 	playerObjectKey := currentSceneActorObjectKey(session.selectedCharacterID)
-	if request.RelatedActorObjectKey != playerObjectKey &&
-		!dungeonRuntimeContainsDeathOwnerObjectKey(runtime, uint32(request.RelatedActorObjectKey)) {
+	bossOwnerAllowed := request.RelatedActorObjectKey == playerObjectKey ||
+		dungeonRuntimeContainsDeathOwnerObjectKey(runtime, uint32(request.RelatedActorObjectKey)) ||
+		s.resolveCurrentDungeonPartyHitOwner(session, runtime, request.RelatedActorObjectKey, s.dungeonPartyHitOwnerGate()).accepted
+	if !bossOwnerAllowed {
+		if request.RelatedActorObjectKey == ^uint16(0) &&
+			(currentDungeonRuntimeDeclaresFriendlyAlly(runtime, scene) || s.hasActiveCurrentDungeonPuppetLease(session, runtime)) {
+			bossOwnerAllowed = true
+		} else if request.RelatedActorObjectKey != 0 &&
+			request.RelatedActorObjectKey != request.TargetObjectKey &&
+			s.hasActiveCurrentDungeonPuppetLease(session, runtime) {
+			bossOwnerAllowed = true
+		}
+	}
+	if !bossOwnerAllowed {
 		s.logGameEvent(session, "game-dungeon-boss-die-check-blocked",
 			"dungeon_id", runtime.Dungeon.ID,
 			"related_actor_object_key", request.RelatedActorObjectKey,

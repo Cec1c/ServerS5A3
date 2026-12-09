@@ -29,12 +29,12 @@ func (s *Service) sendCurrentPVPDojoQuestSkillRefresh(session *gameSession, resu
 	if err != nil {
 		return true, err
 	}
-	// 剑影完成普通道场阶段时，荣誉经验更新只需角色状态。技能页在
-	// 进道场时已初始化。实际改变点数的 2674 领奖仍恢复道场技能。
-	s.questCatalogMu.Lock()
-	swordGhostTraining := s.questCatalog.IsSwordGhostPVPTrainingQuest(character, result.QuestID)
-	s.questCatalogMu.Unlock()
-	stateOnly := dojo && swordGhostTraining &&
+	// 原生 C1/34 (0x01fe32e1..0x01fe32fc) 仅在完成 2674 / 2678 时调用 0x012ee8c0
+	// 卸下道场技能表并恢复普通技能表。其余任务（如 2676 决斗场上的风云儿 2/4）完成时，
+	// 角色仍直接持有道场技能表指针 [0x566a0e8+4]；此时发送 C0/1230 会触发 0x012ed5e0
+	// delete 旧技能表而不更新角色指针，造成客户端立即悬空指针闪退。
+	dojoDetached := result.QuestID == 2674 || result.QuestID == 2678
+	stateOnly := dojo && !dojoDetached &&
 		result.NewLevel == result.PreviousLevel && result.SPDelta == 0 && result.TPDelta == 0 && !result.HasExpertJob
 	var backup, body []byte
 	if !stateOnly {
@@ -42,9 +42,11 @@ func (s *Service) sendCurrentPVPDojoQuestSkillRefresh(session *gameSession, resu
 		if err != nil {
 			return true, err
 		}
-		backup, err = buildCurrentPVPDojoSkills(record)
-		if err != nil {
-			return true, err
+		if dojo && dojoDetached {
+			backup, err = buildCurrentPVPDojoSkills(record)
+			if err != nil {
+				return true, err
+			}
 		}
 		commands := s.loadSkillCommandProjection(ctx, repos, character.CharacterID)
 		body, _, err = buildCurrentSceneSkillInfoBody(record, record.Layouts[repo.ActiveSkillTree(record)], commands)
@@ -62,7 +64,7 @@ func (s *Service) sendCurrentPVPDojoQuestSkillRefresh(session *gameSession, resu
 	if stateOnly {
 		return true, nil
 	}
-	if dojo {
+	if dojo && dojoDetached {
 		if err := s.sendGameUpperRawClass(session, currentPVPDojoSkillStateMsgID, []byte{0}, 0); err != nil {
 			return true, err
 		}

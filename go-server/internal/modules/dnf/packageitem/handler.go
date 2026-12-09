@@ -264,14 +264,20 @@ func buildMagicBoxFailureAck() []byte {
 	return []byte{0x00}
 }
 
-// buildMagicBoxSingleAck follows the current EXE's sub_1D05A60 read order.
+// buildMagicBoxSingleAck follows the paired 58e EXE's 0x01FB6580 reader.
 // The class1 dispatcher consumes result=1 first; the handler then always
 // reads u8 clientType and u8 doubleFlag before switching on clientType.
 // Direct Seria opens use case 4, which reads i16 boxSlot and materialSlot at
-// 0x01D06815/0x01D06821, then sub_1D057B0 reads u16 rewardCount and complete
-// 0x77-byte rows at 0x01D0698A. Omitting doubleFlag shifts both slots and the
+// 0x01FB7335/0x01FB7341, then 0x01FB62D0 reads u16 rewardCount and complete
+// 0x77-byte rows. Its 0x01FB6457 branch accepts slot=0xffff and constructs a
+// transient display object, so contract/mail awards need no fake bag slot.
+// Omitting doubleFlag shifts both slots and the
 // reward count, leaving every result row in the client's "loading" state.
 func buildMagicBoxSingleAck(result MagicBoxResult) []byte {
+	rewards := result.Rewards
+	if result.Popup != nil {
+		rewards = result.Popup.All
+	}
 	doubleFlag := byte(0)
 	if result.SeriaLuckDoubleTriggered {
 		doubleFlag = 1
@@ -279,8 +285,8 @@ func buildMagicBoxSingleAck(result MagicBoxResult) []byte {
 	out := []byte{1, result.ClientType, doubleFlag}
 	out = appendI16(out, result.BoxSlotIndex)
 	out = appendI16(out, result.MaterialSlotIndex)
-	out = appendI16(out, int16(len(result.Rewards)))
-	for _, reward := range result.Rewards {
+	out = appendI16(out, int16(len(rewards)))
+	for _, reward := range rewards {
 		out = append(out, buildMagicBoxBatchRewardRow(reward)...)
 	}
 	return out
@@ -305,8 +311,12 @@ func appendI32(out []byte, value int32) []byte {
 // 客户端走 0x36B 赛丽亚抽奖双栏窗口；doubleFlag=0 时走 0x145 单栏结果。
 // 行宽 0x77 是当前 EXE 列表读取器 sub_1D057B0 的硬编码。
 func buildMagicBoxSeriaBatchAck(result MagicBoxResult) []byte {
+	primary, double := result.DisplayRewards, result.DoubleRewards
+	if result.Popup != nil {
+		primary, double = result.Popup.Primary, result.Popup.Double
+	}
 	doubleFlag := byte(0)
-	if len(result.DoubleRewards) > 0 {
+	if len(double) > 0 {
 		doubleFlag = 1
 	}
 	out := []byte{4, 4, doubleFlag}
@@ -315,13 +325,13 @@ func buildMagicBoxSeriaBatchAck(result MagicBoxResult) []byte {
 	out = appendI16(out, result.MaterialSlotIndex)
 	// 左栏（普通）= 基础抽取 DisplayRewards，右栏（双倍）= DoubleRewards；
 	// 两个列表重复会让客户端合并清空左栏（86JP GetPrimaryRewards 契约）。
-	out = appendI16(out, int16(len(result.DisplayRewards)))
-	for _, reward := range result.DisplayRewards {
+	out = appendI16(out, int16(len(primary)))
+	for _, reward := range primary {
 		out = append(out, buildMagicBoxBatchRewardRow(reward)...)
 	}
 	out = appendI16(out, 0)
-	out = appendI16(out, int16(len(result.DoubleRewards)))
-	for _, reward := range result.DoubleRewards {
+	out = appendI16(out, int16(len(double)))
+	for _, reward := range double {
 		out = append(out, buildMagicBoxBatchRewardRow(reward)...)
 	}
 	return out
