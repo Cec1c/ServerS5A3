@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 )
 
@@ -182,6 +183,10 @@ func (s *Service) tryCurrentFiendWarEncounterWithDiagnostic(p *gameSession, diag
 			diagnostic.setReason("claim_busy")
 			return nil
 		}
+		if errors.Is(err, errCurrentFiendWarAdmissionBackoff) {
+			diagnostic.setReason("admission_backoff")
+			return nil
+		}
 		diagnostic.setReason("claim_rejected")
 		return err
 	}
@@ -213,9 +218,9 @@ func (s *Service) tryCurrentFiendWarEncounterWithDiagnostic(p *gameSession, diag
 		diagnostic.setReason("temporary_party_missing")
 		return fmt.Errorf("超时空遭遇战临时队伍已更换")
 	}
-	entered := false
+	var entered atomic.Bool
 	retire := func() {
-		if !entered {
+		if !entered.Load() {
 			s.retireCurrentFiendWarPartySnapshot(p, temporary, "entry_not_committed")
 		}
 	}
@@ -235,9 +240,10 @@ func (s *Service) tryCurrentFiendWarEncounterWithDiagnostic(p *gameSession, diag
 	enter := func(proof *partyNativeConnectionProof, d *currentFiendWarAdmissionDiagnostic) error {
 		err := s.handleDungeonSelectUpperPlannedWithNativeAdmission(p, body, nil, true, nil, true, proof)
 		p.dungeon.mu.Lock()
-		entered = p.dungeon.runtime != nil && p.dungeon.runtime.raidEntry != nil && p.dungeon.runtime.raidEntry.InstanceID == b.InstanceID && p.dungeon.runtime.Dungeon.ID == int64(a.Dungeon)
+		committed := p.dungeon.runtime != nil && p.dungeon.runtime.raidEntry != nil && p.dungeon.runtime.raidEntry.InstanceID == b.InstanceID && p.dungeon.runtime.Dungeon.ID == int64(a.Dungeon)
 		p.dungeon.mu.Unlock()
-		if entered {
+		entered.Store(committed)
+		if committed {
 			if err != nil {
 				d.setReason("entry_committed_with_error")
 			} else {
@@ -273,6 +279,7 @@ func (s *Service) tryCurrentFiendWarEncounterWithDiagnostic(p *gameSession, diag
 		diagnostic.setReason("connection_query_unavailable")
 		return err
 	}
+	proof.retryUntilReady = true
 	result := newCurrentFiendWarAdmissionDiagnostic(p, uint32(a.Dungeon))
 	result.captureRaid(state)
 	if diagnostic != nil {
@@ -293,7 +300,11 @@ func (s *Service) tryCurrentFiendWarEncounterWithDiagnostic(p *gameSession, diag
 	transferred, err = s.startPartyNativeConnectionQuery(proof, nil, true, func() {
 		retire()
 		rollback()
-		release()
+		if !entered.Load() {
+			s.releaseCurrentFiendWarEncounterClaimWithBackoff(state, claim, currentFiendWarAdmissionFailureBackoff)
+		} else {
+			release()
+		}
 	})
 	if err != nil {
 		diagnostic.setReason("connection_query_unavailable")

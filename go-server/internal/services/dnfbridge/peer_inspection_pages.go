@@ -65,7 +65,7 @@ func (s *Service) handleCurrentPeerInspectionPage(session *gameSession, body []b
 		session.peerBuffInspectMu.Lock()
 		defer session.peerBuffInspectMu.Unlock()
 
-		r := csharpLegacyUserInfoReader{ctx: ctx, service: s, session: actor.session, characterID: targetID}
+		r := csharpLegacyUserInfoReader{ctx: withRemoteActorEquipmentProjection(ctx), service: s, session: actor.session, characterID: targetID}
 		end := r.beginNativeBuffOwnedSerialization()
 		defer end()
 		projection, err := r.loadNativeBuffOwnedProjection()

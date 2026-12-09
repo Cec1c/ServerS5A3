@@ -886,6 +886,7 @@ func (s *Service) sendTownRemoteActorStateAttempt(target *gameSession, actor onl
 				character,
 				hasCharacter,
 			)
+			ctx = withRemoteActorEquipmentProjection(ctx)
 			if peerSkillPageTownEnabled() {
 				// Mark this ctx as "the body built from it goes to a peer" so the mode1 tail
 				// carries the real skill/switch page (same gate the dungeon-party path uses).

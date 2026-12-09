@@ -1,7 +1,6 @@
 package dnfbridge
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"strconv"
@@ -109,8 +108,8 @@ func committedDungeonPickupProof(drop *runtimeDungeonDrop, picker uint16) bool {
 	if binary.LittleEndian.Uint16(drop.PickupResponseBody[4:6]) != picker {
 		return false
 	}
-	proof, err := buildCurrentDungeonNormalPickupResultBody(drop.ObjectKey, picker, drop.DestinationSlot)
-	return err == nil && bytes.Equal(proof, drop.PickupResponseBody)
+	owner, ok := currentDungeonCommittedPickupProof(drop)
+	return ok && owner == picker
 }
 
 func committedDungeonPickupUsedUp(drop *runtimeDungeonDrop, inventory dnfrepo.InventoryRecord) bool {
