@@ -8,6 +8,7 @@ import (
 
 	dnffatigue "longheng.io/server/internal/modules/dnf/fatigue"
 	dnfpvf "longheng.io/server/internal/modules/dnf/pvf"
+	dnfpvp "longheng.io/server/internal/modules/dnf/pvp"
 	repo "longheng.io/server/internal/modules/dnf/repository"
 	"longheng.io/server/internal/modules/dnf/worldmap"
 )
@@ -147,6 +148,27 @@ func (s *Service) handleCurrentLuckyFatigueToggle(session *gameSession, body []b
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), currentSpendTimeWriteTimeout)
 	defer cancel()
+	// 决斗场频道中，原生 0x03703f89 / 0x03704059 / 0x02248e21 复用 C2S 562 同步
+	// 「消耗疲劳值」复选框；若按 PvE 幸运角色活动 1054 校验并回 [0, 0x16]，
+	// 原生 0x020885a0 会把 0x16 译成 22311「所需疲劳值不足」。实际扣费仍在 op1271。
+	if session != nil && isPVPChannel(session.channel) {
+		if session.selectedCharacterID == 0 || session.loginRevoked.Load() {
+			return fail()
+		}
+		r, ok := s.repositoryGroup()
+		if !ok || r.CharacterSettlement == nil {
+			return fail()
+		}
+		id, generation, account := session.selectedCharacterID, session.characterGeneration, s.accountIDForSession(session)
+		if err := dnfpvp.SaveFatigueAcceleration(ctx, r, account, strconv.Itoa(int(id)), body[0] == 1, s.gameplayNow()); err != nil {
+			s.logGameEvent(session, "决斗场疲劳加速开关保存失败", "error", err)
+			return fail()
+		}
+		if session.selectedCharacterID != id || session.characterGeneration != generation || session.loginRevoked.Load() {
+			return fail()
+		}
+		return s.sendGameUpperRawClass(session, currentLuckyFatigueToggleID, []byte{1}, 1)
+	}
 	_, c, err := s.currentReturneeLuckyCatalogs(ctx)
 	if err != nil || c == nil {
 		return fail()

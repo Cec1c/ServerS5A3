@@ -8,6 +8,9 @@ import (
 )
 
 var errCurrentFiendWarAdmissionBusy = errors.New("fiendwar encounter admission already claimed")
+var errCurrentFiendWarAdmissionBackoff = errors.New("fiendwar encounter admission target area backing off")
+
+const currentFiendWarAdmissionFailureBackoff = 5 * time.Second
 
 type currentFiendWarAdmissionMember struct {
 	CharacterID uint16
@@ -114,6 +117,12 @@ func (s *Service) claimCurrentFiendWarEncounter(captured runtimeRaidState, p *ga
 	if b.FiendWarAdmissionClaim.active() {
 		return currentFiendWarAdmissionClaim{}, errCurrentFiendWarAdmissionBusy
 	}
+	if until := b.FiendWarAdmissionBackoff[target]; !until.IsZero() {
+		if time.Now().Before(until) {
+			return currentFiendWarAdmissionClaim{}, errCurrentFiendWarAdmissionBackoff
+		}
+		delete(b.FiendWarAdmissionBackoff, target)
+	}
 	if len(members) > area.MemberMax {
 		return currentFiendWarAdmissionClaim{}, fmt.Errorf("fiendwar admission exceeds PVF member max")
 	}
@@ -216,6 +225,13 @@ func (s *Service) currentFiendWarAdmissionAllowsPeer(leader *gameSession, peerID
 }
 
 func (s *Service) releaseCurrentFiendWarEncounterClaim(captured runtimeRaidState, claim currentFiendWarAdmissionClaim) {
+	s.releaseCurrentFiendWarEncounterClaimWithBackoff(captured, claim, 0)
+}
+
+// Release the exact battle-wide claim token and, when requested for an
+// uncommitted asynchronous admission failure, record a target-area backoff
+// atomically under the same lock so stale claims can never poison newer ones.
+func (s *Service) releaseCurrentFiendWarEncounterClaimWithBackoff(captured runtimeRaidState, claim currentFiendWarAdmissionClaim, backoff time.Duration) {
 	if s == nil || captured.Battle == nil || !claim.active() {
 		return
 	}
@@ -227,6 +243,15 @@ func (s *Service) releaseCurrentFiendWarEncounterClaim(captured runtimeRaidState
 	}
 	if state.Battle.FiendWarAdmissionClaim.equal(claim) {
 		state.Battle.FiendWarAdmissionClaim = currentFiendWarAdmissionClaim{}
+		if backoff > 0 {
+			if state.Battle.FiendWarAdmissionBackoff == nil {
+				state.Battle.FiendWarAdmissionBackoff = make(map[int]time.Time)
+			}
+			until := time.Now().Add(backoff)
+			if until.After(state.Battle.FiendWarAdmissionBackoff[claim.TargetArea]) {
+				state.Battle.FiendWarAdmissionBackoff[claim.TargetArea] = until
+			}
+		}
 	}
 }
 

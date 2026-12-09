@@ -38,7 +38,7 @@ func (s *Service) sendCurrentFinishLoadingCharacterState(session *gameSession, s
 	}
 	stateNeeded := !gates.State
 	completionNeeded := !gates.Completion && !currentTownReturnOmitsSceneActivation(session)
-	deferredGuardianRefreshNeeded := session.pendingGuardianGemAwaitFinishLoading
+	deferredGuardianRefreshNeeded := hasDeferredSelectedActorGuardianGemRowRefresh(session)
 	followupsNeeded := completionNeeded || !gates.PostFinish || deferredGuardianRefreshNeeded
 	if !stateNeeded && !followupsNeeded {
 		s.resyncMailboxAlarmAfterSceneReady(session, source)
@@ -69,9 +69,6 @@ func (s *Service) sendCurrentFinishLoadingCharacterState(session *gameSession, s
 		return err
 	}
 	s.resyncMailboxAlarmAfterSceneReady(session, source)
-	if err := s.sendDeferredSelectedActorGuardianGemRowRefresh(session, source+"_after_finish_loading_state"); err != nil {
-		return err
-	}
 	if err := s.sendCurrentTagTournamentInitialRoleAfterLoading(session); err != nil {
 		return err
 	}
@@ -93,6 +90,11 @@ func (s *Service) sendCurrentFinishLoadingCharacterState(session *gameSession, s
 	// 这里在 finish-loading 之后补发一次，详见 town_copresence_actor_resend.go。
 	s.resendTownCopresencePeerActorsAfterFinishLoading(session, "finish_loading_after_player_state")
 	if err := s.sendBuffSwapReapply(session, source+"_after_finish_loading_player_state"); err != nil {
+		return err
+	}
+	// 勋章守护珠 list-3 slot-32 刷新必须落在 op37/op30/op19/op120 以及 buff-swap
+	// 全部完成后再发送，避免进图收尾阶段的装备/换装初始化覆盖守护珠槽位。
+	if err := s.sendDeferredSelectedActorGuardianGemRowRefresh(session, source+"_after_finish_loading_state"); err != nil {
 		return err
 	}
 	if currentDungeonSceneActive(session) {

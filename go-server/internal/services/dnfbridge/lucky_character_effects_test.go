@@ -77,6 +77,63 @@ func TestLuckyFatigueTogglePersistsAndUsesNativePacketShapes(t *testing.T) {
 	}
 }
 
+func TestPVPFatigueToggleSucceedsWithoutLuckyCatalogOrEligibility(t *testing.T) {
+	r := memory.NewMemoryGroup()
+	ctx := context.Background()
+	if err := r.Account.Save(ctx, repo.AccountRecord{AccountID: "pvp-acc"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Character.Save(ctx, repo.CharacterRecord{
+		CharacterID: "77", AccountID: "pvp-acc", Job: "5", Level: 90,
+		Stats: map[string]int64{"grow_type": 1, "fatigue": 0, "fatigue_limit": 156},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s := &Service{
+		options:            options{accountID: "pvp-acc", gameUpperBodyCodec: gameUpperBodyCodecPlain},
+		repositoryProvider: func() (repo.Group, bool) { return r, true },
+	}
+	conn := &bufferConn{}
+	q := &gameSession{selectedCharacterID: 77, accountID: "pvp-acc", conn: conn}
+	q.channel.Group = "pvp"
+	q.channel.Type = 8
+
+	for _, enabled := range []byte{1, 0, 1} {
+		conn.write.Reset()
+		if err := s.handleCurrentLuckyFatigueToggle(q, []byte{enabled}); err != nil {
+			t.Fatal(err)
+		}
+		ack, rest := splitGameServerUpperPacket(t, conn.write.Bytes())
+		if ack.Header.MsgID != 562 || ack.Header.Classification != 1 || !bytes.Equal(ack.Body, []byte{1}) || len(rest) != 0 {
+			t.Fatalf("决斗场562不应回0x16所需疲劳值不足: ack=%+v rest=%x", ack, rest)
+		}
+		ch, _, _ := r.Character.Load(ctx, "77")
+		if ch.Stats["fatigue_acceleration"] != int64(enabled) || ch.Stats["fatigue"] != 0 {
+			t.Fatalf("决斗场562偏好未保存或误扣疲劳: %v", ch.Stats)
+		}
+	}
+	// 畸形与已失效会话仍返回 0x16 且不写入。
+	for _, body := range [][]byte{nil, {2}, {0, 0}} {
+		conn.write.Reset()
+		if err := s.handleCurrentLuckyFatigueToggle(q, body); err != nil {
+			t.Fatal(err)
+		}
+		ack, rest := splitGameServerUpperPacket(t, conn.write.Bytes())
+		if !bytes.Equal(ack.Body, []byte{0, 0x16}) || len(rest) != 0 {
+			t.Fatalf("畸形请求应拒绝: %x", ack.Body)
+		}
+	}
+	q.loginRevoked.Store(true)
+	conn.write.Reset()
+	if err := s.handleCurrentLuckyFatigueToggle(q, []byte{0}); err != nil {
+		t.Fatal(err)
+	}
+	ch, _, _ := r.Character.Load(ctx, "77")
+	if ch.Stats["fatigue_acceleration"] != 1 {
+		t.Fatal("已失效决斗场会话写入了角色")
+	}
+}
+
 func TestLuckyFatigueStateClearsOnSpecialChannelAndDoesNotSpam(t *testing.T) {
 	s, q, _ := luckyEffectsTestService(t, 10)
 	conn := q.conn.(*bufferConn)

@@ -63,7 +63,7 @@ func (s *Service) buildNativePeerBuffCarrier(ctx context.Context, target *gameSe
 	if len(detail) < mode3PublicStateEnd || detail[0] != 3 {
 		return nil
 	}
-	r := csharpLegacyUserInfoReader{ctx: ctx, service: s, session: target, characterID: strconv.Itoa(int(targetID))}
+	r := csharpLegacyUserInfoReader{ctx: withRemoteActorEquipmentProjection(ctx), service: s, session: target, characterID: strconv.Itoa(int(targetID))}
 	end := r.beginNativeBuffOwnedSerialization()
 	defer end()
 	var w packetWriter

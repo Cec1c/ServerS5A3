@@ -443,6 +443,10 @@ func (s *Service) synchronizeRuntimePartyMembersEnterSelect(initiator *gameSessi
 				}
 				sourceArea, _ := s.townPresenceAreaText(initiator.selectedCharacterID)
 				memberArea, _ := s.townPresenceAreaText(member.UserID)
+				memberSession.dungeon.mu.Lock()
+				memberInDungeon := memberSession.dungeon.runtime != nil
+				memberSession.dungeon.mu.Unlock()
+				memberTownReady, _ := s.currentTownEnterSelectReady(memberSession)
 				s.logGameEvent(initiator, "game-party-enter-select-member-skipped",
 					"char_id", initiator.selectedCharacterID,
 					"member_char_id", member.UserID,
@@ -451,6 +455,8 @@ func (s *Service) synchronizeRuntimePartyMembersEnterSelect(initiator *gameSessi
 					"member_channel", memberChannel,
 					"source_area", sourceArea,
 					"member_area", memberArea,
+					"member_in_dungeon", memberInDungeon,
+					"member_town_ready", memberTownReady,
 					"reason", reason)
 			}
 			continue
