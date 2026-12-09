@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"longheng.io/server/internal/modules/dnf/alignedcmd"
@@ -41,11 +42,16 @@ const (
 	currentDungeonPuppetDefaultLifetime = 15 * time.Minute
 )
 
-// currentDungeonPuppetLease 是某个角色的召唤源凭证。
+// currentDungeonPuppetLease 是某个角色的召唤源凭证；在组队副本中也会共享到
+// dungeonPartyInstance.puppetLease 供队友并发上报击杀。
+//
+// CharacterID / ItemID / APC / ExpiresAt 构造后只读不变；
+// Room / Keys / Accepted / Echoed 由 mu 保护，锁内仅更新状态与生成快照，不执行网络 I/O。
 //
 // 键按房间分组：换房时客户端会重建召唤物 actor 并重新分配键，因此进入新房间后重新收集；
 // 同一房间内允许多个键（人偶本体的键 + 各台召唤物的键），但有数量上限。
 type currentDungeonPuppetLease struct {
+	mu          sync.Mutex
 	CharacterID uint16
 	ItemID      uint32
 	APC         int64
@@ -114,12 +120,13 @@ func (s *Service) activeCurrentDungeonPuppetLease(
 	runtime *runtimeDungeonState,
 	now time.Time,
 ) (*currentDungeonPuppetLease, string) {
+	localExpired := false
 	if session != nil && session.puppetLease != nil && session.puppetLease.CharacterID == session.selectedCharacterID {
 		if now.Before(session.puppetLease.ExpiresAt) {
 			return session.puppetLease, ""
 		}
 		session.puppetLease = nil
-		return nil, "lease_expired"
+		localExpired = true
 	}
 	if runtime != nil {
 		if inst := runtime.lockPartyDungeonInstance(); inst != nil {
@@ -134,6 +141,9 @@ func (s *Service) activeCurrentDungeonPuppetLease(
 				return lease, ""
 			}
 		}
+	}
+	if localExpired {
+		return nil, "lease_expired"
 	}
 	return nil, "no_lease"
 }
@@ -251,14 +261,14 @@ func (s *Service) currentDungeonPuppetAllyDeath(
 	if lease == nil {
 		return reject(leaseErr)
 	}
-	if !currentDungeonPuppetLeaseAdmits(lease, room, key) {
+	accepted, admitted := lease.admitAndAccept(room, key)
+	if !admitted {
 		return reject("lease_key_budget_exhausted")
 	}
 	// Boss 与清房条件目标也放行：人偶把人打死之后如果拒收，客户端会留一只白 Boss，
 	// 本局直接作废——这比"人偶能打 Boss"的收益严重得多。边界仍由租约、本房在册、
 	// 期望敌怪/特殊怪守住；结算走原有 Boss / 特殊怪链路（bossDieCheck / 深渊掉落照旧）。
 	bossTarget, _, _ := currentDungeonRuntimeObjectBossActor(runtime, request.RuntimeObjectKey, runtimeDungeonMonsterAnnounced)
-	lease.Accepted++
 	s.logInfo("dnfbridge puppet ally contribution accepted",
 		"char_id", session.selectedCharacterID,
 		"dungeon_id", runtime.Dungeon.ID,
@@ -270,7 +280,7 @@ func (s *Service) currentDungeonPuppetAllyDeath(
 		"target_is_boss", bossTarget,
 		"target_is_special_monster", liveSpecial,
 		"item_id", lease.ItemID,
-		"accepted", lease.Accepted)
+		"accepted", accepted)
 	return true
 }
 
@@ -290,19 +300,14 @@ func (s *Service) echoCurrentDungeonPuppetClientSpawnedDeath(
 	if lease == nil {
 		return
 	}
-	if lease.Room != room {
-		lease.Room = room
-		lease.Keys = nil
-		lease.Echoed = 0
-	}
-	if lease.Echoed >= currentDungeonPuppetNotificationOnlyLimit {
-		return
-	}
 	body, err := buildCurrentDungeonDeathNotificationBodyWithDrops(objectKey, currentDungeonDeathResponseMonster, nil)
 	if err != nil {
 		return
 	}
-	lease.Echoed++
+	echoed, allowed := lease.reserveNotificationEcho(room)
+	if !allowed {
+		return
+	}
 	if err := s.replayPartyDungeonAuthoritativeDeathWithBodyLocked(session, runtime, objectKey, body,
 		"client_only_room_monster_under_puppet_lease"); err != nil {
 		s.logInfo("dnfbridge puppet ally notification-only failed",
@@ -316,20 +321,19 @@ func (s *Service) echoCurrentDungeonPuppetClientSpawnedDeath(
 		"dungeon_id", runtime.Dungeon.ID,
 		"room", room,
 		"target_key", objectKey,
-		"echoed", lease.Echoed)
+		"echoed", echoed)
 }
 
-// currentDungeonPuppetLeaseAdmits 实现"每房一组键"：换房时客户端会重建召唤物 actor 并
-// 重新分配键，所以进入新房间后清空重新收集；同一房间内允许多个键（人偶本体 + 各台召唤物），
-// 但不超过 currentDungeonPuppetLeaseKeysPerRoom。
-func currentDungeonPuppetLeaseAdmits(lease *currentDungeonPuppetLease, room string, key uint32) bool {
-	if lease == nil || key == 0 {
-		return false
-	}
+func (lease *currentDungeonPuppetLease) resetRoomLocked(room string) {
 	if lease.Room != room {
 		lease.Room = room
 		lease.Keys = nil
+		lease.Echoed = 0
 	}
+}
+
+func (lease *currentDungeonPuppetLease) admitKeyLocked(room string, key uint32) bool {
+	lease.resetRoomLocked(room)
 	if lease.Keys == nil {
 		lease.Keys = make(map[uint32]struct{}, 8)
 	}
@@ -341,6 +345,54 @@ func currentDungeonPuppetLeaseAdmits(lease *currentDungeonPuppetLease, room stri
 	}
 	lease.Keys[key] = struct{}{}
 	return true
+}
+
+func (lease *currentDungeonPuppetLease) admitAndAccept(room string, key uint32) (int, bool) {
+	if lease == nil || key == 0 {
+		return 0, false
+	}
+	lease.mu.Lock()
+	defer lease.mu.Unlock()
+	if !lease.admitKeyLocked(room, key) {
+		return 0, false
+	}
+	lease.Accepted++
+	return lease.Accepted, true
+}
+
+func (lease *currentDungeonPuppetLease) reserveNotificationEcho(room string) (int, bool) {
+	if lease == nil {
+		return 0, false
+	}
+	lease.mu.Lock()
+	defer lease.mu.Unlock()
+	lease.resetRoomLocked(room)
+	if lease.Echoed >= currentDungeonPuppetNotificationOnlyLimit {
+		return 0, false
+	}
+	lease.Echoed++
+	return lease.Echoed, true
+}
+
+func (lease *currentDungeonPuppetLease) snapshotStats() (room string, keyCount int, accepted int, echoed int) {
+	if lease == nil {
+		return "", 0, 0, 0
+	}
+	lease.mu.Lock()
+	defer lease.mu.Unlock()
+	return lease.Room, len(lease.Keys), lease.Accepted, lease.Echoed
+}
+
+// currentDungeonPuppetLeaseAdmits 实现"每房一组键"：换房时客户端会重建召唤物 actor 并
+// 重新分配键，所以进入新房间后清空重新收集；同一房间内允许多个键（人偶本体 + 各台召唤物），
+// 但不超过 currentDungeonPuppetLeaseKeysPerRoom。
+func currentDungeonPuppetLeaseAdmits(lease *currentDungeonPuppetLease, room string, key uint32) bool {
+	if lease == nil || key == 0 {
+		return false
+	}
+	lease.mu.Lock()
+	defer lease.mu.Unlock()
+	return lease.admitKeyLocked(room, key)
 }
 
 // currentDungeonSceneDeclaresFriendlyAICharacter 判断当前房间是否声明了非敌对 AI 角色。

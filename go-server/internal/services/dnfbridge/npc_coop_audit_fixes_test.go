@@ -2,6 +2,8 @@ package dnfbridge
 
 import (
 	"encoding/binary"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -275,4 +277,218 @@ func TestAuditBossDieCheckAllowsPuppetAndFriendlyAllySentinel(t *testing.T) {
 			}
 		})
 	}
+}
+
+type puppetLeaseWriteProbeConn struct {
+	bufferConn
+	lease         *currentDungeonPuppetLease
+	inst          *dungeonPartyInstance
+	leaseHeldOnIO atomic.Bool
+	instHeldOnIO  atomic.Bool
+}
+
+func (c *puppetLeaseWriteProbeConn) Write(p []byte) (int, error) {
+	if c.lease != nil {
+		if !c.lease.mu.TryLock() {
+			c.leaseHeldOnIO.Store(true)
+		} else {
+			c.lease.mu.Unlock()
+		}
+	}
+	if c.inst != nil {
+		if !c.inst.mu.TryLock() {
+			c.instHeldOnIO.Store(true)
+		} else {
+			c.inst.mu.Unlock()
+		}
+	}
+	return c.bufferConn.Write(p)
+}
+
+// TestAuditSharedPartyPuppetLeaseConcurrentAccess verifies that two party members
+// sharing one dungeonPartyInstance and one *currentDungeonPuppetLease—while each
+// event loop holds only its own session.dungeon.mu—can concurrently register keys,
+// enforce per-room key/echo budgets, reset across rooms, and send wire notifications
+// without data races, panics, or holding lease/instance locks during I/O.
+func TestAuditSharedPartyPuppetLeaseConcurrentAccess(t *testing.T) {
+	t.Run("same_room_key_budget_and_accepted_count", func(t *testing.T) {
+		sA, pA, rtA := puppetLeaseFixture(t)
+		_, pB, rtB := puppetLeaseFixture(t)
+		pB.selectedCharacterID = 100
+
+		sharedLease := &currentDungeonPuppetLease{
+			CharacterID: pA.selectedCharacterID,
+			ItemID:      2600264,
+			APC:         25301,
+			ExpiresAt:   time.Now().Add(time.Minute),
+		}
+		sharedInst := &dungeonPartyInstance{puppetLease: sharedLease}
+		// Member A armed the lease locally and published it to the shared party instance;
+		// Member B inherits it via sharedInst.puppetLease.
+		pA.puppetLease = sharedLease
+		rtA.partyInstance = sharedInst
+		rtB.partyInstance = sharedInst
+
+		start := make(chan struct{})
+		var admittedTotal atomic.Int64
+		var wg sync.WaitGroup
+		runMember := func(s *Service, sess *gameSession, rt *runtimeDungeonState, keyBase uint32) {
+			defer wg.Done()
+			<-start
+			now := time.Now()
+			for i := uint32(0); i < 60; i++ {
+				sess.dungeon.mu.Lock()
+				lease, errReason := s.activeCurrentDungeonPuppetLease(sess, rt, now)
+				if lease == nil {
+					sess.dungeon.mu.Unlock()
+					t.Errorf("activeCurrentDungeonPuppetLease returned nil (%s)", errReason)
+					return
+				}
+				if _, ok := lease.admitAndAccept("1:1", keyBase+i); ok {
+					admittedTotal.Add(1)
+				}
+				// Also contend on a shared repeat key already in the room.
+				if _, ok := lease.admitAndAccept("1:1", 2); ok {
+					admittedTotal.Add(1)
+				}
+				sess.dungeon.mu.Unlock()
+			}
+		}
+		wg.Add(2)
+		go runMember(sA, pA, rtA, 100)
+		go runMember(sA, pB, rtB, 200)
+		close(start)
+		wg.Wait()
+
+		room, keyCount, accepted, _ := sharedLease.snapshotStats()
+		if room != "1:1" {
+			t.Fatalf("room=%q want %q", room, "1:1")
+		}
+		if keyCount != currentDungeonPuppetLeaseKeysPerRoom {
+			t.Fatalf("keyCount=%d want cap %d", keyCount, currentDungeonPuppetLeaseKeysPerRoom)
+		}
+		if int64(accepted) != admittedTotal.Load() {
+			t.Fatalf("accepted=%d != admittedTotal=%d", accepted, admittedTotal.Load())
+		}
+	})
+
+	t.Run("same_room_echo_budget_and_no_lock_during_io", func(t *testing.T) {
+		sA, pA, rtA := puppetLeaseFixture(t)
+		_, pB, rtB := puppetLeaseFixture(t)
+		pB.selectedCharacterID = 100
+
+		sharedLease := &currentDungeonPuppetLease{
+			CharacterID: pA.selectedCharacterID,
+			ItemID:      2600264,
+			APC:         25301,
+			ExpiresAt:   time.Now().Add(time.Minute),
+		}
+		sharedInst := &dungeonPartyInstance{puppetLease: sharedLease}
+		pA.puppetLease = sharedLease
+		rtA.partyInstance = sharedInst
+		rtB.partyInstance = sharedInst
+
+		probeA := &puppetLeaseWriteProbeConn{lease: sharedLease, inst: sharedInst}
+		pA.conn = probeA
+		// First verify deterministically (single goroutine) that neither lease.mu nor inst.mu
+		// is held when wire I/O runs inside echoCurrentDungeonPuppetClientSpawnedDeath.
+		pA.dungeon.mu.Lock()
+		sA.echoCurrentDungeonPuppetClientSpawnedDeath(pA, rtA, 59999, "1:1")
+		pA.dungeon.mu.Unlock()
+		if probeA.leaseHeldOnIO.Load() {
+			t.Fatal("lease.mu was held during wire I/O")
+		}
+		if probeA.instHeldOnIO.Load() {
+			t.Fatal("inst.mu was held during wire I/O")
+		}
+
+		// Now switch to plain buffers and verify exact shared budget under dual-member concurrency.
+		bufA := &bufferConn{}
+		bufB := &bufferConn{}
+		pA.conn = bufA
+		pB.conn = bufB
+
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		runEcho := func(sess *gameSession, rt *runtimeDungeonState, objBase uint32) {
+			defer wg.Done()
+			<-start
+			for i := uint32(0); i < 80; i++ {
+				sess.dungeon.mu.Lock()
+				sA.echoCurrentDungeonPuppetClientSpawnedDeath(sess, rt, objBase+i, "1:1")
+				sess.dungeon.mu.Unlock()
+			}
+		}
+		wg.Add(2)
+		go runEcho(pA, rtA, 60000)
+		go runEcho(pB, rtB, 61000)
+		close(start)
+		wg.Wait()
+
+		_, _, _, echoed := sharedLease.snapshotStats()
+		if echoed != currentDungeonPuppetNotificationOnlyLimit {
+			t.Fatalf("echoed=%d want limit %d", echoed, currentDungeonPuppetNotificationOnlyLimit)
+		}
+		// 1 packet sent on probeA + remaining packets across bufA and bufB must total exactly the per-room limit.
+		totalSent := len(abyssOp38Bodies(t, probeA.write.Bytes())) +
+			len(abyssOp38Bodies(t, bufA.write.Bytes())) +
+			len(abyssOp38Bodies(t, bufB.write.Bytes()))
+		if totalSent != currentDungeonPuppetNotificationOnlyLimit {
+			t.Fatalf("total op38 notifications=%d want %d", totalSent, currentDungeonPuppetNotificationOnlyLimit)
+		}
+	})
+
+	t.Run("cross_room_reset_under_concurrency", func(t *testing.T) {
+		sA, pA, rtA := puppetLeaseFixture(t)
+		_, pB, rtB := puppetLeaseFixture(t)
+		pB.selectedCharacterID = 100
+
+		sharedLease := &currentDungeonPuppetLease{
+			CharacterID: pA.selectedCharacterID,
+			ItemID:      2600264,
+			APC:         25301,
+			ExpiresAt:   time.Now().Add(time.Minute),
+		}
+		sharedInst := &dungeonPartyInstance{puppetLease: sharedLease}
+		pA.puppetLease = sharedLease
+		rtA.partyInstance = sharedInst
+		rtB.partyInstance = sharedInst
+
+		rooms := []string{"0:1", "1:1", "1:2", "2:2"}
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		runSwitch := func(sess *gameSession, rt *runtimeDungeonState, keyBase uint32) {
+			defer wg.Done()
+			<-start
+			now := time.Now()
+			for i := 0; i < 120; i++ {
+				rm := rooms[i%len(rooms)]
+				sess.dungeon.mu.Lock()
+				lease, _ := sA.activeCurrentDungeonPuppetLease(sess, rt, now)
+				if lease != nil {
+					currentDungeonPuppetLeaseAdmits(lease, rm, keyBase+uint32(i%16))
+					_, _ = lease.admitAndAccept(rm, keyBase+uint32(i%8)+1)
+					_, _ = lease.reserveNotificationEcho(rm)
+				}
+				sess.dungeon.mu.Unlock()
+			}
+		}
+		wg.Add(2)
+		go runSwitch(pA, rtA, 300)
+		go runSwitch(pB, rtB, 400)
+		close(start)
+		wg.Wait()
+
+		// After concurrent churn, moving into a brand new room must cleanly reset per-room keys & echo quota.
+		if _, ok := sharedLease.admitAndAccept("9:9", 77); !ok {
+			t.Fatal("fresh room admission failed after concurrent room resets")
+		}
+		if echoed, ok := sharedLease.reserveNotificationEcho("9:9"); !ok || echoed != 1 {
+			t.Fatalf("fresh room echo reserve = (%d, %t), want (1, true)", echoed, ok)
+		}
+		room, keyCount, _, echoed := sharedLease.snapshotStats()
+		if room != "9:9" || keyCount != 1 || echoed != 1 {
+			t.Fatalf("unexpected post-reset state: room=%q keys=%d echoed=%d", room, keyCount, echoed)
+		}
+	})
 }
