@@ -184,3 +184,5 @@ python3 -m unittest discover -s deploy/docker -p "test_*.py" -v
 本项目起源于 [16ww/servers5a3](https://gitgud.io/16ww/servers5a3)，当前公开权威仓库为 [GitHub Cec1c/ServerS5A3](https://github.com/Cec1c/ServerS5A3)，根目录构建脚本与产物目录组织参考了 [rewio/ServerS4A21](https://gitgud.io/rewio/ServerS4A21)。感谢上游作者与所有贡献者持续完善协议和玩法。
 
 本项目采用 **GNU General Public License v3.0（GPL-3.0-only）** 开源，完整条款见 [LICENSE](LICENSE)；第三方组件保留各自原有许可证与版权声明。
+
+相关项目：DNF 95 服务端参考仓库 [Cec1c/ServerS5A9](https://github.com/Cec1c/ServerS5A9)
