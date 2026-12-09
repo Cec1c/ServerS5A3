@@ -285,6 +285,9 @@ func (s *Service) handleSaveGameOption2(session *gameSession, body []byte) error
 				"error", err)
 		}
 	}
+	if hotkeyAccountSyncEnabled() && gameOptionSaveWindowOpen(session) && accountID != "" {
+		s.syncHotkeyConfigToAccount(session, accountID, characterID, blob)
+	}
 	s.logGameEvent(session, "game-character-hotkey-config-saved",
 		"char_id", characterID,
 		"account_id", accountID,

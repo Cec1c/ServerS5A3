@@ -174,6 +174,19 @@ func (a *accountAPIServer) handleGameAdmin(w http.ResponseWriter, r *http.Reques
 			out.Error = err.Error()
 		}
 
+	case "account_hotkey_mode":
+		if req.CharacterID != 0 || req.Revision != 0 || len(req.Changes) != 0 || req.ListType != 0 || req.Slot != 0 || req.Stack != nil {
+			out.OK = false
+			out.Error = "invalid account hotkey mode request"
+			break
+		}
+		mode, err := s.adminAccountHotkeyMode(r.Context(), req.AccountID, req.HotkeyMode)
+		if err != nil {
+			out.OK = false
+			out.Error = err.Error()
+			break
+		}
+		out.HotkeyMode = mode
 	case "online_snapshot":
 		if req.CharacterID != 0 || req.Revision != 0 || len(req.Changes) != 0 || req.ListType != 0 || req.Slot != 0 || req.Stack != nil {
 			out.OK = false

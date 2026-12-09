@@ -49,6 +49,7 @@ type Request struct {
 	ModerationQuery *moderation.Query                  `json:"moderationQuery,omitempty"`
 	BanChange       *moderation.BanChange              `json:"banChange,omitempty"`
 	AccountID       string                             `json:"accountId,omitempty"`
+	HotkeyMode      string                             `json:"hotkeyMode,omitempty"`
 	Version         int                                `json:"version"`
 	Action          string                             `json:"action"`
 	CharacterID     uint16                             `json:"characterId,omitempty"`
@@ -78,6 +79,7 @@ type Response struct {
 	Ban                *moderation.Ban                           `json:"ban,omitempty"`
 	ModerationAccounts *moderation.AccountPage                   `json:"moderationAccounts,omitempty"`
 	CharacterEdit      *CharacterEditStatus                      `json:"characterEdit,omitempty"`
+	HotkeyMode         string                                    `json:"hotkeyMode,omitempty"`
 	AccountEdit        *AccountEditStatus                        `json:"accountEdit,omitempty"`
 	OnlineSnapshot     *OnlineSnapshot                           `json:"onlineSnapshot,omitempty"`
 	ActivitySummary    *repository.ActivitySummary               `json:"activitySummary,omitempty"`
