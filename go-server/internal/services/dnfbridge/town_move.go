@@ -510,6 +510,7 @@ func (s *Service) handleTownSetUserAreaWithCommit(session *gameSession, body []b
 		// removing the owner's old-area presence so every old peer receives the
 		// native close notification and stale visitors are detached.
 		s.closeCurrentExpertJobStoreSession(session, true)
+		s.cleanupUpgradeRoomSession(session)
 		finalRaidInstance, finalRaidBattle, finalAdmitted, releaseCommitRaid := s.lockCurrentAntonWaitingAreaScope(session, request.TownID, request.AreaID)
 		if !finalAdmitted || finalRaidInstance != raidInstance || finalRaidBattle != raidBattle {
 			releaseCommitRaid()
@@ -532,6 +533,7 @@ func (s *Service) handleTownSetUserAreaWithCommit(session *gameSession, body []b
 		s.promoteResidentGameSession(session, characterID)
 		s.broadcastTownPlayerEnterRoster(playerInfo, newOthers, visibleRoster)
 		s.replayCurrentExpertJobStores(session, request.TownID, request.AreaID)
+		s.replayCurrentUpgradeRooms(session, request.TownID, request.AreaID)
 	}
 	// SET_USER_AREA rebuilds the current EXE's scene-owned party manager. Peer
 	// actor projections alone are not sufficient: whichever member crosses the

@@ -3323,6 +3323,11 @@ func upgradeGoldCostOf(stack dnfrepo.ItemStack, mode string, oldLevel byte) int6
 	)
 }
 
+// UpgradeLevelOfStack 返回道具堆叠当前的强化/增幅等级（0..31），供外部只读投影复用。
+func UpgradeLevelOfStack(stack dnfrepo.ItemStack) byte {
+	return upgradeLevelOf(stack)
+}
+
 func upgradeLevelOf(stack dnfrepo.ItemStack) byte {
 	packed := packedUpgradeAttrOf(stack)
 	if packed != 0 {

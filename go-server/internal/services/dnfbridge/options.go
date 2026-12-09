@@ -892,7 +892,8 @@ func optionsFromConfig(cfg config.ServiceConfig) options {
 			envString(equipAppearanceTrailingEnv, ""),
 		),
 		// 强化直播（576 家族）的客户端回包档，见 upgrade_room.go。
-		// 默认 reference_drop = 与 86JP/A21/厂商 9.16 相同（不回包，只记具名事件）；
+		// 默认 reference_drop（关闭，不回包只记具名事件）：原版 90CN 客户端缺少对应下行放行逻辑；
+		// 配套客户端 74B RX 放行补丁后可显式设 DNFBRIDGE_UPGRADE_ROOM_REPLY=native 开启完整原生协议；
 		// echo_failure 是形状未证实的受控实验档。
 		upgradeRoomReplyMode: normalizeUpgradeRoomReplyMode(
 			envString(upgradeRoomReplyModeEnv, upgradeRoomReplyReferenceDrop),

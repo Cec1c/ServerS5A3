@@ -816,7 +816,15 @@ func ownerAppliedUpgradeResult(ctx context.Context, settings dnfrepo.SettingsRep
 		// upgrade_protect_ticket.go。
 		UpgradeProtectTicket:   upgradeProtectTicketPayload(result, upgradeProtectTicketMode()),
 		EquipmentUpgradeNotice: announcement,
-		UpperResponses:         responses,
+		EquipmentUpgradeOutcome: &alignedcmd.EquipmentUpgradeOutcome{
+			Mode:      result.Mode,
+			ItemID:    uint32(result.TargetItemTemplateID),
+			OldLevel:  result.OldLevel,
+			NewLevel:  result.NewLevel,
+			Succeeded: result.UpgradeSucceeded,
+			Destroyed: result.ResultCode == 3,
+		},
+		UpperResponses: responses,
 	}
 }
 
