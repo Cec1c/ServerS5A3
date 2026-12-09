@@ -42,7 +42,13 @@ func TestAbyssLowLevelRealFragments(t *testing.T) {
 		id     int64
 		count  int
 		levels map[int64]int
-	}{{86, 462, map[int64]int{65: 67, 70: 200, 75: 195}}, {87, 395, map[int64]int{70: 200, 75: 195}}, {190, 248, map[int64]int{85: 138, 90: 110}}, {310, 248, map[int64]int{85: 138, 90: 110}}} {
+	}{
+		{86, 462, map[int64]int{65: 67, 70: 200, 75: 195}},
+		{87, 395, map[int64]int{70: 200, 75: 195}},
+		{190, 394, map[int64]int{80: 256, 85: 138}},
+		{192, 394, map[int64]int{80: 256, 85: 138}},
+		{310, 248, map[int64]int{85: 138, 90: 110}},
+	} {
 		t.Run(fmt.Sprint(tc.id), func(t *testing.T) {
 			d, ok := table.FindDungeon(tc.id)
 			if !ok {
@@ -68,8 +74,12 @@ func TestAbyssLowLevelRealFragments(t *testing.T) {
 				if !known || lv != def.minimumLevel || def.rarity != 4 {
 					t.Fatalf("unresolved/mismatched output %d", output)
 				}
-				if tc.id == 86 || tc.id == 87 {
-					if def.grade < minimum || def.grade > basis+7 {
+				if tc.id == 86 || tc.id == 87 || tc.id == 190 || tc.id == 192 {
+					maxGrade := basis + 7
+					if maxGrade > abyssLowLevelGradeMaxCap {
+						maxGrade = abyssLowLevelGradeMaxCap
+					}
+					if def.grade < minimum || def.grade > maxGrade {
 						t.Fatalf("out of real grade band output=%d grade=%d", output, def.grade)
 					}
 				}
@@ -114,7 +124,8 @@ func TestAbyssLowLevelPolicyBoundaries(t *testing.T) {
 		grade                bool
 	}{
 		{"default_low", "", "", 71, 74, true}, {"boundary_low", "", "", 84, 84, true},
-		{"high_minimum", "", "", 85, 84, false}, {"high_basis", "", "", 84, 85, false},
+		{"castle_of_dead_192", "", "", 85, 88, true}, {"castle_of_dead_194", "", "", 86, 89, true},
+		{"high_basis_90", "", "", 87, 90, false}, {"high_basis_92", "", "", 89, 92, false},
 		{"unknown_minimum", "", "", 0, 74, false}, {"unknown_basis", "", "", 71, 0, false},
 		{"explicit_floor", "85", "", 71, 74, false}, {"explicit_ceiling", "", "90", 71, 74, false},
 		{"custom_band", "70", "75", 71, 74, false}, {"invalid", "junk", "", 71, 74, false},
@@ -167,6 +178,102 @@ func TestAbyssLowLevelPolicyBoundaries(t *testing.T) {
 			}
 			if len(pieces) != 0 {
 				t.Fatalf("invalid output admitted: %v", pieces)
+			}
+		})
+	}
+}
+
+func TestAbyssSteelArm192AndLowLevelNativeDropConsistency(t *testing.T) {
+	path := os.Getenv("DNFBRIDGE_REAL_PVF_SMOKE")
+	if path == "" {
+		t.Skip("set DNFBRIDGE_REAL_PVF_SMOKE to an explicit PVF")
+	}
+	t.Setenv(abyssItemLevelFloorEnv, "")
+	t.Setenv(abyssItemLevelCeilingEnv, "")
+	archive, err := platformpvf.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	table, err := worldmap.LoadSource(context.Background(), archive, worldmap.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dropCatalog, err := newPVFDungeonDropCatalog(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mc, err := newPVFDungeonMonsterCatalog(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat, err := currentEpicPieceCatalogFor(mc)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		id         int64
+		wantLevels map[int64]bool
+	}{
+		{85, map[int64]bool{65: true}},
+		{86, map[int64]bool{65: true, 70: true}},
+		{87, map[int64]bool{65: true, 70: true}},
+		{104, map[int64]bool{75: true, 80: true}},
+		{7530, map[int64]bool{75: true, 80: true}},
+		{190, map[int64]bool{80: true}},
+		{192, map[int64]bool{80: true}}, // 钢铁之臂：不再产出Lv90碎片，且正常掉落Lv80史诗装备
+		{194, map[int64]bool{80: true}},
+		{310, map[int64]bool{85: true, 90: true}},
+		{314, map[int64]bool{85: true, 90: true}},
+	}
+	for _, tc := range cases {
+		t.Run(fmt.Sprintf("dungeon_%d", tc.id), func(t *testing.T) {
+			d, ok := table.FindDungeon(tc.id)
+			if !ok {
+				t.Fatalf("missing dungeon %d", tc.id)
+			}
+			minLv := d.Metadata.MinimumRequiredLevel.Value
+			basisLv := d.Metadata.BasisLevel.Value
+			res, err := currentNativePVFHellReward(hellPartyRewardRequest{
+				GroupID:              1,
+				RewardRollCount:      10,
+				AbyssPartyDifficulty: 1,
+				DungeonDifficulty:    0,
+				DungeonMinimumLevel:  minLv,
+				DungeonBasisLevel:    basisLv,
+				dropCatalog:          dropCatalog,
+				rng:                  newCurrentDungeonDropLCG(42),
+			})
+			if err != nil {
+				t.Fatalf("native hell reward failed: %v", err)
+			}
+			if res.RarityCandidates[4] == 0 {
+				t.Fatalf("dungeon %d (basis=%d, grade=%d..%d) has 0 epic equipment candidates!", tc.id, basisLv, res.GradeMin, res.GradeMax)
+			}
+			refLo, refHi, _ := currentHellPartyRefGradeWindow(dropCatalog, basisLv)
+			band := abyssItemLevelBandFromEnv().forDungeonWithGradeRange(minLv, basisLv, refLo, refHi)
+			pieces, idx, err := currentAbyssEpicPieceLevelCandidates(mc, cat, band)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(pieces) == 0 {
+				t.Fatalf("dungeon %d has 0 epic fragment candidates (band=%s)", tc.id, band.String())
+			}
+			gotLevels := map[int64]bool{}
+			for _, piece := range pieces {
+				lv, ok := idx.levelOf(piece)
+				if !ok {
+					t.Fatalf("unresolved piece %d", piece)
+				}
+				gotLevels[lv] = true
+			}
+			if len(gotLevels) != len(tc.wantLevels) {
+				t.Fatalf("dungeon %d fragment levels=%v want=%v (equCandidates=%d)", tc.id, gotLevels, tc.wantLevels, res.RarityCandidates[4])
+			}
+			for lv := range tc.wantLevels {
+				if !gotLevels[lv] {
+					t.Fatalf("dungeon %d fragment levels=%v missing lv%d", tc.id, gotLevels, lv)
+				}
 			}
 		})
 	}

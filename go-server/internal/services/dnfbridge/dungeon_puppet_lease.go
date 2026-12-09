@@ -90,11 +90,16 @@ func (s *Service) recordCurrentDungeonPuppetLease(session *gameSession, opcode u
 	if runtime == nil || !dungeonRuntimeOwnsCharacter(runtime, session.selectedCharacterID) {
 		return
 	}
-	session.puppetLease = &currentDungeonPuppetLease{
+	lease := &currentDungeonPuppetLease{
 		CharacterID: session.selectedCharacterID,
 		ItemID:      uint32(fact.ItemID),
 		APC:         apc,
 		ExpiresAt:   now.Add(lifetime),
+	}
+	session.puppetLease = lease
+	if inst := runtime.lockPartyDungeonInstance(); inst != nil {
+		inst.puppetLease = lease
+		unlockPartyDungeonInstance(inst)
 	}
 	s.logInfo("dnfbridge puppet summon lease armed",
 		"char_id", session.selectedCharacterID,
@@ -104,9 +109,46 @@ func (s *Service) recordCurrentDungeonPuppetLease(session *gameSession, opcode u
 		"lifetime_ms", lifetime.Milliseconds())
 }
 
+func (s *Service) activeCurrentDungeonPuppetLease(
+	session *gameSession,
+	runtime *runtimeDungeonState,
+	now time.Time,
+) (*currentDungeonPuppetLease, string) {
+	if session != nil && session.puppetLease != nil && session.puppetLease.CharacterID == session.selectedCharacterID {
+		if now.Before(session.puppetLease.ExpiresAt) {
+			return session.puppetLease, ""
+		}
+		session.puppetLease = nil
+		return nil, "lease_expired"
+	}
+	if runtime != nil {
+		if inst := runtime.lockPartyDungeonInstance(); inst != nil {
+			lease := inst.puppetLease
+			if lease != nil && !now.Before(lease.ExpiresAt) {
+				inst.puppetLease = nil
+				unlockPartyDungeonInstance(inst)
+				return nil, "lease_expired"
+			}
+			unlockPartyDungeonInstance(inst)
+			if lease != nil {
+				return lease, ""
+			}
+		}
+	}
+	return nil, "no_lease"
+}
+
+func (s *Service) hasActiveCurrentDungeonPuppetLease(session *gameSession, runtime *runtimeDungeonState) bool {
+	if s == nil {
+		return false
+	}
+	lease, _ := s.activeCurrentDungeonPuppetLease(session, runtime, s.currentDungeonPuppetNow())
+	return lease != nil
+}
+
 // currentDungeonPuppetAllyDeath 判定一条 sentinel+贡献 的 op39 是否由"已证明存在"的
-// 动态友方（人偶本体或其召唤物）发出。租约是唯一放行来源，且目标必须是本房已宣告、
-// 仍存活、阻挡型的普通怪。
+// 动态友方（人偶本体或其召唤物）发出。支持单贡献者及玩家+人偶/多召唤物联合贡献，
+// 覆盖本房已宣告存活的普通敌怪与运行期特殊怪（深渊波次怪、地图机关子怪等）。
 // 调用方持有 session.dungeon.mu（handleDungeonMonsterDeath 已加锁）。
 func (s *Service) currentDungeonPuppetAllyDeath(
 	session *gameSession,
@@ -120,23 +162,44 @@ func (s *Service) currentDungeonPuppetAllyDeath(
 	}
 	if request.OwnerObjectKey != ^uint16(0) ||
 		request.Layout != dungeoncmd.DieMonsterRequestLayoutVariableCombat ||
-		request.CombatEntryCount != 1 ||
-		len(request.CombatEntries) != dungeoncmd.Official249DieMonsterEntrySize ||
+		request.CombatEntryCount == 0 ||
+		len(request.CombatEntries) != int(request.CombatEntryCount)*dungeoncmd.Official249DieMonsterEntrySize ||
 		len(request.OpaqueTail) != 0 {
 		return false
 	}
-	entry := request.CombatEntries
-	kind := binary.LittleEndian.Uint16(entry)
-	if kind != currentDungeonPuppetContributionKindAICharacter &&
-		kind != currentDungeonPuppetContributionKindMonster {
+	var matchedKind uint16
+	var matchedKey uint32
+	sawAnnouncedKey := false
+	sawInvalidKey := false
+	sawPuppetShape := false
+	for offset := 0; offset < len(request.CombatEntries); offset += dungeoncmd.Official249DieMonsterEntrySize {
+		entry := request.CombatEntries[offset:]
+		kind := binary.LittleEndian.Uint16(entry)
+		if kind != currentDungeonPuppetContributionKindAICharacter &&
+			kind != currentDungeonPuppetContributionKindMonster {
+			continue
+		}
+		if binary.LittleEndian.Uint64(entry[4:]) == 0 {
+			continue
+		}
+		sawPuppetShape = true
+		key := uint32(binary.LittleEndian.Uint16(entry[2:]))
+		if key == 0 || key == request.RuntimeObjectKey {
+			sawInvalidKey = true
+			continue
+		}
+		// 冒用本房已宣告 actor 的键：那是另一条已被严格校验的路径，不在这里兜底。
+		if runtime.Room.ContainsAnnouncedActorObjectKey(key) {
+			sawAnnouncedKey = true
+			continue
+		}
+		matchedKind = kind
+		matchedKey = key
+		break
+	}
+	if !sawPuppetShape {
 		return false
 	}
-	if binary.LittleEndian.Uint64(entry[4:]) == 0 {
-		return false
-	}
-	// 形状已吻合。此后每一步失败都记录原因：这些事件只出现在"有召唤源形状但没被接受"
-	// 的场合，量很小，且下一次现场复现可以凭一行日志定位卡点。
-	key := uint32(binary.LittleEndian.Uint16(entry[2:]))
 	room := runtime.Room.Snapshot().Coordinate.String()
 	reject := func(reason string) bool {
 		s.logInfo("dnfbridge puppet ally contribution rejected",
@@ -145,49 +208,55 @@ func (s *Service) currentDungeonPuppetAllyDeath(
 			"map_id", runtime.Room.Snapshot().MapID,
 			"room", room,
 			"target_key", request.RuntimeObjectKey,
-			"contribution_kind", kind,
-			"contribution_key", key,
+			"contribution_kind", matchedKind,
+			"contribution_key", matchedKey,
 			"reason", reason)
 		return false
 	}
-	if key == 0 || key == request.RuntimeObjectKey {
-		return reject("key_invalid")
+	if matchedKey == 0 {
+		if sawAnnouncedKey {
+			return reject("key_is_announced_actor")
+		}
+		if sawInvalidKey {
+			return reject("key_invalid")
+		}
+		return false
 	}
-	// 冒用本房已宣告 actor 的键：那是另一条已被严格校验的路径，不在这里兜底。
-	if runtime.Room.ContainsAnnouncedActorObjectKey(key) {
-		return reject("key_is_announced_actor")
+	kind := matchedKind
+	key := matchedKey
+	// 目标证明覆盖两类服务端在册活怪：
+	//   1. 普通 [monster] / 敌对扩展 actor（ExpectedHostiles）；
+	//   2. 运行期 [special passive object] 投放的特殊怪（如深渊波次怪、熔岩穴棺材僵尸）。
+	// 若两者都不是且房间在册表里也没有该 key，才视作客户端本地 .act 召唤怪只回发收尸通知。
+	liveHostile := currentDungeonRoomAnnouncedLiveHostile(runtime, scene, request.RuntimeObjectKey)
+	liveSpecial := !liveHostile && currentDungeonRoomAnnouncedLiveSpecialMonster(runtime, scene, request.RuntimeObjectKey)
+	if !liveHostile && !liveSpecial {
+		if !roomHasRegisteredNPCDeathTarget(runtime.Room, request.RuntimeObjectKey) {
+			s.echoCurrentDungeonPuppetClientSpawnedDeath(session, runtime, request.RuntimeObjectKey, room)
+			return reject("target_not_in_room_table_notified")
+		}
+		return reject("target_registered_not_live")
 	}
-	// 目标证明用房间级"在册活怪"：普通 [monster] 行与运行期扩展 actor（例如地图
-	// [special passive object] 投放出来的怪）都覆盖。只认普通怪行会漏掉后者，
-	// 现场表现就是"同一房间前几只结算、后几只仍白"。
-	if !currentDungeonRoomAnnouncedLiveHostile(runtime, scene, request.RuntimeObjectKey) {
-		// 完全不在册：地图 act 脚本 [SUMMON MONSTER] 在客户端本地召出来的怪。服务端
-		// 没有实体，结算不了；只回发一条死亡通知让客户端收尸，不改服务端状态。
-		s.echoCurrentDungeonPuppetClientSpawnedDeath(session, runtime, request.RuntimeObjectKey, room)
-		return reject("target_not_in_room_table_notified")
-	}
-	reference, bound := scene.RuntimeObjects[request.RuntimeObjectKey]
-	if !bound {
-		return reject("target_unbound")
-	}
-	if !runtimeSceneContainsHostile(scene.BlockingHostiles, reference) {
-		return reject("target_not_blocking")
+	if liveHostile {
+		reference, bound := scene.RuntimeObjects[request.RuntimeObjectKey]
+		if !bound {
+			return reject("target_unbound")
+		}
+		if !runtimeSceneContainsHostile(scene.ExpectedHostiles, reference) {
+			return reject("target_not_expected_hostile")
+		}
 	}
 	now := s.currentDungeonPuppetNow()
-	lease := session.puppetLease
-	if lease == nil || lease.CharacterID != session.selectedCharacterID {
-		return reject("no_lease")
-	}
-	if !now.Before(lease.ExpiresAt) {
-		session.puppetLease = nil
-		return reject("lease_expired")
+	lease, leaseErr := s.activeCurrentDungeonPuppetLease(session, runtime, now)
+	if lease == nil {
+		return reject(leaseErr)
 	}
 	if !currentDungeonPuppetLeaseAdmits(lease, room, key) {
 		return reject("lease_key_budget_exhausted")
 	}
 	// Boss 与清房条件目标也放行：人偶把人打死之后如果拒收，客户端会留一只白 Boss，
 	// 本局直接作废——这比"人偶能打 Boss"的收益严重得多。边界仍由租约、本房在册、
-	// 阻挡怪三条守住；结算走原有 Boss 链路（bossDieCheck / 清房条件照旧）。
+	// 期望敌怪/特殊怪守住；结算走原有 Boss / 特殊怪链路（bossDieCheck / 深渊掉落照旧）。
 	bossTarget, _, _ := currentDungeonRuntimeObjectBossActor(runtime, request.RuntimeObjectKey, runtimeDungeonMonsterAnnounced)
 	lease.Accepted++
 	s.logInfo("dnfbridge puppet ally contribution accepted",
@@ -199,6 +268,7 @@ func (s *Service) currentDungeonPuppetAllyDeath(
 		"contribution_kind", kind,
 		"contribution_key", key,
 		"target_is_boss", bossTarget,
+		"target_is_special_monster", liveSpecial,
 		"item_id", lease.ItemID,
 		"accepted", lease.Accepted)
 	return true
@@ -216,8 +286,8 @@ func (s *Service) echoCurrentDungeonPuppetClientSpawnedDeath(
 	room string,
 ) {
 	now := s.currentDungeonPuppetNow()
-	lease := session.puppetLease
-	if lease == nil || lease.CharacterID != session.selectedCharacterID || !now.Before(lease.ExpiresAt) {
+	lease, _ := s.activeCurrentDungeonPuppetLease(session, runtime, now)
+	if lease == nil {
 		return
 	}
 	if lease.Room != room {

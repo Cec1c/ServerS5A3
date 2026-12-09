@@ -10,10 +10,11 @@ import (
 	dnfpvf "longheng.io/server/internal/modules/dnf/pvf"
 )
 
-// 默认85/90是高级深渊的既定物品等级策略，不能推广成所有副本的全局门槛。
-// 未显式配置且两个副本等级均为正、均低于85时，碎片成品与装备共用既有
-// hellPartyRewardGradeRangeForLevels 的grade闭区间；读取真实.equ grade，
-// 不从使用等级猜grade。不完整副本等级不启用低级适配。
+// 默认85/90是90级魔界深渊（basis >= 90）的既定物品等级策略，不能推广成低级副本的全局门槛。
+// 未显式配置且副本 basis < 90（如海上列车、时空之门、发电站、寂静城/钢铁之臂等）时，
+// 装备与碎片共用该副本在 PVF `etc/itemdropinfo_monster_hell.etc` `[item drop ref table]` 中的
+// 真实 grade 闭区间（缺表时回落到 hellPartyRewardGradeRangeForLevels 并截断在 <96 防止 Lv90 泄漏）；
+// 读取真实 .equ grade，不从使用等级猜 grade。不完整副本等级不启用低级适配。
 // 显式整数、非法配置的默认回落及legacy保持原语义。高级装备的历史未知
 // minimum level兼容行为保持；新增低级分支只接受已知物品等级/grade。
 const (
@@ -23,6 +24,8 @@ const (
 	// abyssItemLevelFloorDefault / CeilingDefault = 操作者口径「应该是 85-90」。
 	abyssItemLevelFloorDefault   = 85
 	abyssItemLevelCeilingDefault = 90
+	// abyssLowLevelGradeMaxCap 防止低级图（basis < 90）在无 ref 表回落时漏入 Lv90（grade=96）。
+	abyssLowLevelGradeMaxCap = 95
 
 	// abyssItemLevelLegacyValue 是唯一被承认的回退字面量。
 	abyssItemLevelLegacyValue = "legacy"
@@ -98,20 +101,72 @@ func abyssItemLevelBandFromEnv() abyssItemLevelBand {
 	return readAbyssItemLevelBand(os.Getenv(abyssItemLevelFloorEnv), os.Getenv(abyssItemLevelCeilingEnv))
 }
 
-// forDungeon only adapts the unconfigured default. Explicit operator bands
-// remain authoritative; missing metadata never broadens the candidate set.
+// forDungeon only adapts the unconfigured default for dungeons below the 90-cap
+// threshold (basis < 90). Explicit operator bands remain authoritative; missing
+// metadata never broadens the candidate set.
 func (band abyssItemLevelBand) forDungeon(minimum, basis int64) abyssItemLevelBand {
 	if !band.Active || !band.DefaultConfig ||
-		minimum <= 0 || basis <= 0 || minimum >= abyssItemLevelFloorDefault || basis >= abyssItemLevelFloorDefault {
+		minimum <= 0 || basis <= 0 || basis >= abyssItemLevelCeilingDefault {
 		return band
 	}
 	lo, hi, ok := hellPartyRewardGradeRangeForLevels(minimum, basis)
 	if !ok {
 		return band
 	}
+	if hi > abyssLowLevelGradeMaxCap {
+		hi = abyssLowLevelGradeMaxCap
+	}
+	if hi < lo {
+		return band
+	}
 	band.Floor, band.Ceiling = 1, hellPartyRewardPoolGradeCeiling
 	band.GradeMin, band.GradeMax = lo, hi
 	return band
+}
+
+// forDungeonWithGradeRange adapts the unconfigured default for low-level
+// dungeons (basis < 90) to the exact PVF [item drop ref table] grade window
+// [gradeMin..gradeMax], so epic equipment and epic fragments share the exact
+// same PVF drop band (e.g. Castle of the Dead / Steel Arm basis=88 -> [82..88]
+// drops Lv80 epics & fragments with zero Lv90 leakage and zero empty intersection).
+func (band abyssItemLevelBand) forDungeonWithGradeRange(minimum, basis, gradeMin, gradeMax int64) abyssItemLevelBand {
+	if !band.Active || !band.DefaultConfig ||
+		minimum <= 0 || basis <= 0 || basis >= abyssItemLevelCeilingDefault {
+		return band
+	}
+	if gradeMin > 0 && gradeMax >= gradeMin {
+		if gradeMax > abyssLowLevelGradeMaxCap {
+			gradeMax = abyssLowLevelGradeMaxCap
+		}
+		if gradeMax >= gradeMin {
+			band.Floor, band.Ceiling = 1, hellPartyRewardPoolGradeCeiling
+			band.GradeMin, band.GradeMax = gradeMin, gradeMax
+			return band
+		}
+	}
+	return band.forDungeon(minimum, basis)
+}
+
+func currentHellPartyRefGradeWindow(dropCatalog *pvfDungeonDropCatalog, basis int64) (int64, int64, bool) {
+	if dropCatalog == nil || basis <= 0 {
+		return 0, 0, false
+	}
+	info, err := dropCatalog.hellPartyRewardDropInfo()
+	if err != nil {
+		return 0, 0, false
+	}
+	ref, found := info.GradeRanges[basis]
+	if !found || ref.Down < 0 || ref.Up < 0 {
+		return 0, 0, false
+	}
+	low, high := basis-ref.Down, basis+ref.Up-1
+	if low < 1 {
+		low = 1
+	}
+	if high < low || high > 200 {
+		return 0, 0, false
+	}
+	return low, high, true
 }
 
 // admits 报告"等级已知的这个数值在不在生效带内"（回退档下恒 true）。

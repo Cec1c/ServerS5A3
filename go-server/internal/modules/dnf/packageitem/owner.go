@@ -52,13 +52,17 @@ type MagicBoxResult struct {
 	// 轮），用于赛丽亚批量回包左栏；右栏用 DoubleRewards。两个列表重复会
 	// 让客户端把左栏合并清空（2026-07-26 实测）。
 	DisplayRewards []MagicBoxGrantedReward
-	MainRefresh    map[string]dnfrepo.ItemStack
+	// Popup includes committed Seria entitlements even when they activate an
+	// account contract or go to mail. A -1 slot selects the current client's
+	// transient display object; it is never an inventory mutation.
+	Popup       *MagicBoxPopupRewards
+	MainRefresh map[string]dnfrepo.ItemStack
 	// CommittedItemSlots records actual slot mutations in this transaction.
 	// Callers may use it only after ApplyMagicBox/Expand returns without error.
 	CommittedItemSlots []alignedcmd.ItemSlotRefresh
 	// OverflowMailID identifies the system mail created when a main-inventory
-	// reward cannot be placed. The packet result omits those rows because the
-	// current EXE requires a real slot for every magic-box result entry.
+	// reward cannot be placed. Rewards retains inventory-backed rows; Seria's
+	// Popup also presents the mailed entitlement through native transient rows.
 	OverflowMailID string
 	// ContractActivations 是本次开箱直接叠加到账号上的契约时长（契约物品不占格、
 	// 不进邮件）；bridge 必须为每条激活补发当前 EXE 的契约激活通知。
@@ -70,6 +74,12 @@ type MagicBoxResult struct {
 	SeriaLuckDoubleTriggered bool
 	SeriaLuckBefore          int64
 	SeriaLuckAfter           int64
+}
+
+type MagicBoxPopupRewards struct {
+	All     []MagicBoxGrantedReward
+	Primary []MagicBoxGrantedReward
+	Double  []MagicBoxGrantedReward
 }
 
 // currentSeriaLuckItemID 是 86JP SeriaLuckItemConstants.ItemTemplateId 对应
@@ -690,8 +700,8 @@ func (o *Owner) applyMagicBoxInTransaction(
 	result.Rewards = make([]MagicBoxGrantedReward, 0, len(rewardIDs))
 	for _, itemID := range rewardIDs {
 		if _, isContract := contractRewards[itemID]; isContract {
-			// 契约物品没有背包行：当前 EXE 的魔盒结果行要求真实槽位，所以它们
-			// 只出现在契约激活通知里（与 overflow 行同样不发结果行）。
+			// Rewards remains inventory-backed. Seria's separate Popup includes
+			// this committed account entitlement without inventing a bag slot.
 			continue
 		}
 		delivered := granted[itemID] - overflowCounts[itemID]
@@ -733,6 +743,23 @@ func (o *Owner) applyMagicBoxInTransaction(
 			}
 			result.DisplayRewards = append(result.DisplayRewards, magicBoxResultReward(rewardItems[itemID], displayGranted[itemID], magicBoxRewardSlot(record.Slots, itemID)))
 		}
+		popupRows := func(amounts map[int64]int64) []MagicBoxGrantedReward {
+			ids := make([]int64, 0, len(amounts))
+			for id := range amounts {
+				ids = append(ids, id)
+			}
+			sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+			rows := make([]MagicBoxGrantedReward, 0, len(ids))
+			for _, id := range ids {
+				slot := magicBoxRewardSlot(record.Slots, id)
+				if _, contract := contractRewards[id]; contract || overflowCounts[id] > 0 {
+					slot = -1
+				}
+				rows = append(rows, magicBoxResultReward(rewardItems[id], amounts[id], slot))
+			}
+			return rows
+		}
+		result.Popup = &MagicBoxPopupRewards{All: popupRows(granted), Primary: popupRows(displayGranted), Double: popupRows(doubleGranted)}
 	}
 	result.Success = true
 	result.OpenCount = opens

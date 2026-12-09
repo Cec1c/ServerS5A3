@@ -50,6 +50,7 @@ var (
 	ErrRepairCostInvalid             = errors.New("repair cost evidence is invalid")
 	ErrDeleteRequiresEquipmentOwner  = errors.New("equipment delete requires a typed equipment owner and proven ACK")
 	ErrPetInventoryOwnerRequired     = errors.New("pet inventory mutation requires a typed pet owner")
+	ErrPetEquippedCannotDelete       = errors.New("equipped pet cannot be deleted")
 	ErrUseStackableContractRequired  = errors.New("use stackable requires PVF-proven [waste] provenance and stable item identity")
 	ErrInventoryTransactionRequired  = errors.New("inventory mutation requires a character item transaction")
 	ErrCharacterAssetTxnRequired     = errors.New("inventory mutation requires a character asset transaction")
@@ -439,6 +440,9 @@ func (o *Owner) Delete(ctx context.Context, cmd Command) (DeleteResult, error) {
 	if len(mutations) == 0 {
 		return DeleteResult{}, ErrSlotNotFound
 	}
+	if cmd.SourceListType == listTypePet {
+		return o.deletePetInventory(ctx, characterID, mutations)
+	}
 	usesAccountShared := false
 	for _, mutation := range mutations {
 		if dnfrepo.IsAccountSharedInventorySlot(mutation.listType, mutation.slotIndex) {
@@ -583,6 +587,177 @@ func (o *Owner) Delete(ctx context.Context, cmd Command) (DeleteResult, error) {
 	}
 	result.Changed = true
 	return result, nil
+}
+
+func (o *Owner) deletePetInventory(ctx context.Context, characterID string, mutations []deleteMutation) (DeleteResult, error) {
+	if o.petItems == nil || o.pets == nil {
+		return DeleteResult{}, ErrPetInventoryOwnerRequired
+	}
+	var result DeleteResult
+	err := o.petItems.WithinCharacterPets(ctx, characterID, func(inventoryRepo dnfrepo.InventoryRepository, equipmentRepo dnfrepo.EquipmentRepository, petRepo dnfrepo.PetRepository) error {
+		record, ok, err := inventoryRepo.Load(ctx, characterID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ErrInventoryNotFound
+		}
+		record = dnfrepo.CloneInventory(record)
+		record.CharacterID = characterID
+		if record.Slots == nil {
+			record.Slots = make(map[string]dnfrepo.ItemStack)
+		}
+
+		var equipmentRecord dnfrepo.EquipmentRecord
+		if equipmentRepo != nil {
+			if loadedEq, eqFound, eqErr := equipmentRepo.Load(ctx, characterID); eqErr != nil {
+				return eqErr
+			} else if eqFound {
+				equipmentRecord = loadedEq
+			}
+		}
+		wornPetSerial := int64(0)
+		if worn, wornFound := equipmentRecord.Entries[strconv.Itoa(int(currentPetWornEquipmentSlot))]; wornFound && worn.ItemID > 0 {
+			wornPetSerial = petDeleteExtraSerial(worn.Extra)
+		}
+
+		petRecord, petFound, err := petRepo.Load(ctx, characterID)
+		if err != nil {
+			return err
+		}
+		if petFound {
+			petRecord = dnfrepo.ClonePet(petRecord)
+			petRecord.CharacterID = characterID
+			if petRecord.Entries == nil {
+				petRecord.Entries = make(map[string]dnfrepo.PetEntry)
+			}
+		}
+
+		changedSlots := false
+		changedPets := false
+		local := DeleteResult{CharacterID: characterID, Removed: make([]DeletedItem, 0, len(mutations))}
+		for _, mutation := range mutations {
+			seg := petInventorySlotSegment(mutation.slotIndex)
+			if seg == 0 {
+				return fmt.Errorf("%w: list=%d slot=%d", ErrSlotNotFound, mutation.listType, mutation.slotIndex)
+			}
+			key := slotKey(listTypePet, mutation.slotIndex)
+			stack, exists := record.Slots[key]
+			if !exists {
+				return fmt.Errorf("%w: list=%d slot=%d", ErrSlotNotFound, listTypePet, mutation.slotIndex)
+			}
+			if isEquipmentLocked(stack) {
+				return fmt.Errorf("%w: list=%d slot=%d", ErrItemLocked, listTypePet, mutation.slotIndex)
+			}
+			if mutation.itemID != 0 && stack.ItemID != int64(mutation.itemID) {
+				return fmt.Errorf("%w: list=%d slot=%d want=%d got=%d", ErrItemMismatch, listTypePet, mutation.slotIndex, mutation.itemID, stack.ItemID)
+			}
+
+			if seg == petInventorySegmentCreature {
+				serial := petDeleteExtraSerial(stack.Extra)
+				if serial > 0 && wornPetSerial > 0 && serial == wornPetSerial {
+					return fmt.Errorf("%w: list=%d slot=%d serial=%d", ErrPetEquippedCannotDelete, listTypePet, mutation.slotIndex, serial)
+				}
+				if petFound {
+					matchedKey := findPetEntryKeyForDelete(petRecord, serial, mutation.slotIndex, stack.ItemID)
+					if matchedKey != "" {
+						if strings.TrimSpace(petRecord.EquippedKey) != "" && petRecord.EquippedKey == matchedKey {
+							return fmt.Errorf("%w: list=%d slot=%d pet=%s", ErrPetEquippedCannotDelete, listTypePet, mutation.slotIndex, matchedKey)
+						}
+						delete(petRecord.Entries, matchedKey)
+						changedPets = true
+					}
+				}
+			}
+
+			applied := normalizeDeleteCount(stack.Count, mutation.count)
+			remaining := stack.Count - applied
+			if remaining <= 0 {
+				delete(record.Slots, key)
+				remaining = 0
+			} else {
+				stack.Count = remaining
+				record.Slots[key] = stack
+			}
+			changedSlots = true
+			local.Removed = append(local.Removed, DeletedItem{
+				ListType:       listTypePet,
+				SlotIndex:      mutation.slotIndex,
+				ItemID:         stack.ItemID,
+				RequestedCount: mutation.count,
+				AppliedCount:   applied,
+				RemainingCount: remaining,
+			})
+		}
+
+		if !changedSlots {
+			result = local
+			return nil
+		}
+		now := time.Now()
+		record.UpdatedAt = now
+		if err := dnfrepo.SaveInventoryFields(ctx, inventoryRepo, record, dnfrepo.InventoryFieldSlots); err != nil {
+			return err
+		}
+		if changedPets {
+			petRecord.UpdatedAt = now
+			if err := dnfrepo.SavePetFields(ctx, petRepo, petRecord, dnfrepo.PetFieldEntries); err != nil {
+				return err
+			}
+		}
+		local.Changed = true
+		result = local
+		return nil
+	})
+	return result, err
+}
+
+func petDeleteExtraSerial(extra map[string]string) int64 {
+	for _, key := range []string{
+		"creature_serial_or_handle",
+		"creature_key",
+		"creature_serial",
+		"pet_serial",
+		"serial",
+		"handle",
+		"instance_value",
+		"item_uid",
+	} {
+		raw := strings.TrimSpace(extra[key])
+		if raw == "" {
+			continue
+		}
+		if v, err := strconv.ParseInt(raw, 0, 64); err == nil && v > 0 {
+			return v
+		}
+	}
+	return 0
+}
+
+func findPetEntryKeyForDelete(record dnfrepo.PetRecord, serial int64, slot int16, itemID int64) string {
+	if serial > 0 {
+		direct := strconv.FormatInt(serial, 10)
+		if entry, ok := record.Entries[direct]; ok && (entry.ItemID == 0 || entry.ItemID == itemID) {
+			return direct
+		}
+		for key, entry := range record.Entries {
+			if entry.CreatureKey != 0 && int64(entry.CreatureKey) == serial {
+				return key
+			}
+			if parsed, err := strconv.ParseInt(strings.TrimSpace(entry.PetKey), 0, 64); err == nil && parsed == serial {
+				return key
+			}
+			if extraSerial := petDeleteExtraSerial(entry.Extra); extraSerial == serial {
+				return key
+			}
+		}
+	}
+	for key, entry := range record.Entries {
+		if entry.SourceListType == listTypePet && entry.SourceSlotIndex == slot && entry.ItemID == itemID {
+			return key
+		}
+	}
+	return ""
 }
 
 // Sell 校验出售价格证据并扣减物品。
@@ -3283,6 +3458,9 @@ func deleteMutations(cmd Command) []deleteMutation {
 func checkDeleteListType(listType byte) error {
 	if listType == listTypeEquipment {
 		return fmt.Errorf("%w: %d", ErrDeleteRequiresEquipmentOwner, listType)
+	}
+	if listType == listTypePet {
+		return nil
 	}
 	return checkInventoryRemovalListType(listType)
 }

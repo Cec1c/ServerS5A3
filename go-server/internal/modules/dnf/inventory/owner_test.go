@@ -2803,17 +2803,6 @@ func TestOwnerPetInventoryDeleteSellSortFailClosedWithoutStateMutation(t *testin
 		run  func(context.Context, *Owner) error
 	}{
 		{
-			name: "delete",
-			run: func(ctx context.Context, owner *Owner) error {
-				_, err := owner.Delete(ctx, NewDeleteCommand(alignedcmd.Request{SelectedCharacterID: 91}, DeleteRequest{
-					ListType:  listTypePet,
-					SlotIndex: 5,
-					Count:     1,
-				}))
-				return err
-			},
-		},
-		{
 			name: "sell",
 			run: func(ctx context.Context, owner *Owner) error {
 				_, err := owner.Sell(ctx, NewSellCommand(alignedcmd.Request{SelectedCharacterID: 91}, DeleteOrSellRequest{
@@ -2862,7 +2851,6 @@ func TestHandlerPetInventoryDeleteSellSortFailClosedWithoutStateMutation(t *test
 		body      []byte
 		operation string
 	}{
-		{name: "delete", opcode: dnfenum.CmdPacketDeleteItem, body: []byte{listTypePet, 5, 0, 1, 0}, operation: "delete_item"},
 		{name: "sell", opcode: dnfenum.CmdPacketSellItem, body: []byte{listTypePet, 5, 0, 1, 0}, operation: "sell_item"},
 		{name: "sort", opcode: dnfenum.CmdPacketSortItem, body: []byte{listTypePet, 5, 0}, operation: "sort_item"},
 	}
@@ -2891,6 +2879,112 @@ func TestHandlerPetInventoryDeleteSellSortFailClosedWithoutStateMutation(t *test
 			}
 			assertPetInventoryGuardFixtureUnchanged(t, ctx, repos)
 		})
+	}
+}
+
+func TestHandlerPetInventoryDeleteRemovesSlotAndPetRecord(t *testing.T) {
+	ctx := context.Background()
+	repos := dnfrepomemory.NewMemoryGroup()
+	savePetInventoryGuardFixture(t, ctx, repos)
+
+	// 1. Delete unequipped pet in list 7 slot 5 -> removes both inventory slot and PetRecord entry, returns op18 ACK
+	got, err := NewHandler().Handle(ctx, alignedcmd.Request{
+		Opcode:              uint16(dnfenum.CmdPacketDeleteItem),
+		Body:                []byte{listTypePet, 5, 0, 1, 0},
+		AccountID:           "acc-pet-guard",
+		SelectedCharacterID: 91,
+		Repositories:        repos,
+	})
+	if err != nil {
+		t.Fatalf("Handle error = %v", err)
+	}
+	if !got.Handled || !got.ResponseAllowed || got.Operation != "delete_item" || len(got.UpperResponses) != 1 {
+		t.Fatalf("result = %+v", got)
+	}
+	if got.UpperResponses[0].MsgID != uint16(dnfenum.CmdPacketDeleteItem) || got.UpperResponses[0].Body[0] != 1 {
+		t.Fatalf("unexpected ack: %+v", got.UpperResponses[0])
+	}
+	inv := loadTestInventory(t, ctx, repos, "91")
+	if _, exists := inv.Slots[slotKey(listTypePet, 5)]; exists {
+		t.Fatalf("expected pet slot 7:5 deleted, still present: %+v", inv.Slots)
+	}
+	petRec, found, err := repos.Pet.Load(ctx, "91")
+	if err != nil || !found {
+		t.Fatalf("Load pet found=%t err=%v", found, err)
+	}
+	if _, exists := petRec.Entries["37"]; exists {
+		t.Fatalf("expected pet entry 37 deleted, still present: %+v", petRec.Entries)
+	}
+
+	// 2. Reject deleting equipped pet without mutation
+	savePetInventoryGuardFixture(t, ctx, repos)
+	petRec, _, _ = repos.Pet.Load(ctx, "91")
+	petRec.EquippedKey = "37"
+	if err := repos.Pet.Save(ctx, petRec); err != nil {
+		t.Fatal(err)
+	}
+	got, err = NewHandler().Handle(ctx, alignedcmd.Request{
+		Opcode:              uint16(dnfenum.CmdPacketDeleteItem),
+		Body:                []byte{listTypePet, 5, 0, 1, 0},
+		AccountID:           "acc-pet-guard",
+		SelectedCharacterID: 91,
+		Repositories:        repos,
+	})
+	if err != nil {
+		t.Fatalf("Handle error = %v", err)
+	}
+	if !strings.Contains(got.Reason, ErrPetEquippedCannotDelete.Error()) || len(got.UpperResponses) != 1 || got.UpperResponses[0].Body[0] != 0 {
+		t.Fatalf("expected equipped pet delete rejection with failure ack, got %+v", got)
+	}
+	inv = loadTestInventory(t, ctx, repos, "91")
+	if _, exists := inv.Slots[slotKey(listTypePet, 5)]; !exists {
+		t.Fatalf("equipped pet slot was unexpectedly deleted")
+	}
+
+	// 3. Reject deleting locked pet without mutation
+	savePetInventoryGuardFixture(t, ctx, repos)
+	inv = loadTestInventory(t, ctx, repos, "91")
+	locked := inv.Slots[slotKey(listTypePet, 5)]
+	locked.Extra["equipment_lock_state"] = "1"
+	inv.Slots[slotKey(listTypePet, 5)] = locked
+	saveTestInventory(t, ctx, repos, inv)
+	got, err = NewHandler().Handle(ctx, alignedcmd.Request{
+		Opcode:              uint16(dnfenum.CmdPacketDeleteItem),
+		Body:                []byte{listTypePet, 5, 0, 1, 0},
+		AccountID:           "acc-pet-guard",
+		SelectedCharacterID: 91,
+		Repositories:        repos,
+	})
+	if err != nil {
+		t.Fatalf("Handle error = %v", err)
+	}
+	if !strings.Contains(got.Reason, ErrItemLocked.Error()) || len(got.UpperResponses) != 1 || got.UpperResponses[0].Body[0] != 0 {
+		t.Fatalf("expected locked pet delete rejection, got %+v", got)
+	}
+	inv = loadTestInventory(t, ctx, repos, "91")
+	if _, exists := inv.Slots[slotKey(listTypePet, 5)]; !exists {
+		t.Fatalf("locked pet slot was unexpectedly deleted")
+	}
+
+	// 4. Deleting pet consumable (slot 190) decrements stack cleanly
+	inv.Slots[slotKey(listTypePet, 190)] = dnfrepo.ItemStack{ItemID: 2600001, Count: 3}
+	saveTestInventory(t, ctx, repos, inv)
+	got, err = NewHandler().Handle(ctx, alignedcmd.Request{
+		Opcode:              uint16(dnfenum.CmdPacketDeleteItem),
+		Body:                []byte{listTypePet, 190, 0, 1, 0},
+		AccountID:           "acc-pet-guard",
+		SelectedCharacterID: 91,
+		Repositories:        repos,
+	})
+	if err != nil {
+		t.Fatalf("Handle error = %v", err)
+	}
+	if !got.ResponseAllowed || len(got.UpperResponses) != 1 || got.UpperResponses[0].Body[0] != 1 {
+		t.Fatalf("expected pet consumable delete success, got %+v", got)
+	}
+	inv = loadTestInventory(t, ctx, repos, "91")
+	if stack := inv.Slots[slotKey(listTypePet, 190)]; stack.Count != 2 {
+		t.Fatalf("expected pet consumable remaining count 2, got %+v", stack)
 	}
 }
 

@@ -89,6 +89,7 @@ type dungeonDropItemDefinition struct {
 	PriceFound                 bool
 	ActionType                 string
 	GuildMileageItem           *inventory.GuildMileageItemDefinition
+	MileageItem                *inventory.MileageItemDefinition
 	// UsableEquipTypes is the stackable's PVF [usable equip type] whitelist
 	// (品级调整箱按武器/防具/首饰/特殊装备分箱就靠它；缺段/空表 = 不限部位).
 	UsableEquipTypes []string
@@ -388,6 +389,9 @@ func (c *pvfDungeonDropCatalog) ResolveItem(itemID uint32) (dungeonDropItemDefin
 		}
 		if err := parseCurrentGuildMileageItem(document, &definition); err != nil {
 			return dungeonDropItemDefinition{}, fmt.Errorf("parse drop item=%d path=%s guild mileage: %w", itemID, docPath, err)
+		}
+		if err := parseCurrentMileageItem(document, &definition); err != nil {
+			return dungeonDropItemDefinition{}, fmt.Errorf("parse drop item=%d path=%s mileage: %w", itemID, docPath, err)
 		}
 	}
 	if row, found := c.giftBoxHistory[strings.ToLower(docPath)]; found {

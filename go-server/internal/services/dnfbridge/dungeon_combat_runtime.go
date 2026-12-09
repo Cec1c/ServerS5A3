@@ -190,9 +190,14 @@ func (s *Service) handleDungeonMonsterDeathRequest(
 	// 这条 op39 的目标是不是本房间在册、仍在场的敌对 actor。默认档（strict）下恒为
 	// false；已验证的友好 APC 贡献兼容路径另作窄范围判断。见 dungeon_death_room_proof.go。
 	roomProvenHostile := false
+	roomProvenSpecialMonster := false
 	if hasScene && s.dungeonDeathRoomProofActive() {
 		roomProvenHostile = currentDungeonRoomAnnouncedLiveHostile(runtime, scene, request.RuntimeObjectKey)
+		if !roomProvenHostile {
+			roomProvenSpecialMonster = currentDungeonRoomAnnouncedLiveSpecialMonster(runtime, scene, request.RuntimeObjectKey)
+		}
 	}
+	roomProvenTarget := roomProvenHostile || roomProvenSpecialMonster
 	if hasScene {
 		if handled, err := s.notifyStoryNPCClientMonsterDeath(session, runtime, scene, request); handled {
 			return err
@@ -245,7 +250,7 @@ func (s *Service) handleDungeonMonsterDeathRequest(
 		}
 		// 动态友方（消耗品人偶）与本图声明的剧情 APC：贡献键由客户端分配，服务端
 		// 只能证明"本局/本图存在友方来源"，因此单独走有界租约，见 dungeon_puppet_lease.go。
-		puppetAllyDeath = hasScene && !storyProcDeath && !friendlyAPCDeath && !ekernFactionDeath &&
+		puppetAllyDeath = hasScene && !storyProcDeath && !friendlyAPCDeath && !ekernFactionDeath && !factionDeath &&
 			s.currentDungeonPuppetAllyDeath(session, runtime, scene, request)
 		if puppetAllyDeath {
 			if _, defeated := runtime.Room.DefeatedDeathTarget(request.RuntimeObjectKey); defeated {
@@ -266,7 +271,7 @@ func (s *Service) handleDungeonMonsterDeathRequest(
 			}
 		}
 		if (request.Layout != dungeoncmd.DieMonsterRequestLayoutVariableCombat || request.CombatEntryCount != 0) && !friendlyAPCDeath && !storyProcDeath && !ekernFactionDeath && !puppetAllyDeath && !factionDeath {
-			if !roomProvenHostile {
+			if !roomProvenTarget {
 				diagnosticReason = "sentinel_shape_rejected"
 				s.logGameEvent(session, "game-dungeon-monster-death-blocked",
 					"dungeon_id", runtime.Dungeon.ID,
@@ -278,7 +283,7 @@ func (s *Service) handleDungeonMonsterDeathRequest(
 					"reason", "non_hostile_ai_request_shape_unproven")
 				return nil
 			}
-			// 形状不可证，但目标本身是本房间在册的活怪：按普通怪死亡提交，
+			// 形状不可证，但目标本身是本房间在册的活怪（含特殊子怪）：按正常死亡/退役提交，
 			// 不走非敌对 actor 退役路径。
 			ownerSentinelOrdinaryTarget = true
 			s.logGameEvent(session, "game-dungeon-monster-death-shape-relaxed",
@@ -290,7 +295,8 @@ func (s *Service) handleDungeonMonsterDeathRequest(
 				"related_actor_object_key", request.OwnerObjectKey,
 				"request_layout", request.Layout,
 				"combat_entry_count", request.CombatEntryCount,
-				"room_proven_hostile", true,
+				"room_proven_hostile", roomProvenHostile,
+				"room_proven_special_monster", roomProvenSpecialMonster,
 				"reason", "owner_sentinel_request_shape_unproven_but_target_is_announced_live_room_hostile",
 				"source", "server_owned_announced_actor_table")
 		}
@@ -307,12 +313,15 @@ func (s *Service) handleDungeonMonsterDeathRequest(
 			if !scriptedTutorialDeath {
 				_, ownerSentinelBlockingClearSource, ownerSentinelBlockingClearTarget =
 					currentDungeonOwnerSentinelBlockingClearTarget(runtime, scene, request.RuntimeObjectKey)
-				if !ownerSentinelBlockingClearTarget {
+				if !ownerSentinelBlockingClearTarget && !ownerSentinelOrdinaryTarget {
 					_, ownerSentinelOrdinaryTarget = currentDungeonOwnerSentinelAnnouncedOrdinaryMonster(
 						runtime,
 						scene,
 						request.RuntimeObjectKey,
 					)
+					if !ownerSentinelOrdinaryTarget && roomProvenTarget {
+						ownerSentinelOrdinaryTarget = true
+					}
 				}
 			}
 		}
@@ -440,7 +449,7 @@ func (s *Service) handleDungeonMonsterDeathRequest(
 	hitOwner := s.resolveCurrentDungeonPartyHitOwner(session, runtime, request.OwnerObjectKey, hitOwnerMode)
 	if !scriptedTutorialDeath && !ownerSentinelBlockingClearTarget && !ownerSentinelOrdinaryTarget && !storyProcDeath &&
 		request.OwnerObjectKey != playerObjectKey &&
-		!roomProvenHostile &&
+		!roomProvenTarget &&
 		!friendlyAPCDeath &&
 		!friendlyOwnerDeath &&
 		!dungeonRuntimeContainsDeathOwnerObjectKey(runtime, uint32(request.OwnerObjectKey)) &&
@@ -499,7 +508,7 @@ func (s *Service) handleDungeonMonsterDeathRequest(
 			"mode", hitOwnerMode.String(),
 			"reason", hitOwner.reason)
 	}
-	if roomProvenHostile && !ownerSentinelBlockingClearTarget && !ownerSentinelOrdinaryTarget &&
+	if roomProvenTarget && !ownerSentinelBlockingClearTarget && !ownerSentinelOrdinaryTarget &&
 		request.OwnerObjectKey != playerObjectKey {
 		// 客户端声称的击杀者既不是本地角色、也不是本房间在册 actor，但**目标自己**
 		// 是本房间在册的活怪。服务端在册表优先，避免客户端留下白色残影。
