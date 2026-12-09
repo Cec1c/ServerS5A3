@@ -47,7 +47,12 @@ func (s *mysqlQuestStore) LoadQuestActivePlanning(ctx context.Context, id string
 	if err != nil {
 		return repository.QuestRecord{}, false, err
 	}
-	query := s.router.selectQuery("SELECT quest_id, status FROM " + table + " WHERE character_id = ? AND state_group IN ('states', 'progress') AND " + activeQuestStatusSQL + " ORDER BY quest_id")
+	queryText := "SELECT quest_id, status FROM " + table + " WHERE character_id = ? AND state_group IN ('states', 'progress') AND " + activeQuestStatusSQL
+	if s.router.lockReads {
+		// Preserve deterministic row-lock order when running inside FOR UPDATE write transactions.
+		queryText += " ORDER BY quest_id"
+	}
+	query := s.router.selectQuery(queryText)
 	rows, err := s.router.db.QueryContext(ctx, query, id)
 	if err != nil {
 		return repository.QuestRecord{}, false, err

@@ -199,8 +199,10 @@ func (s *Service) sendCurrentTownPlayerStateLocked(
 	}
 	adventureState, adventureStateErr := s.currentAccountAdventureGroupInfoState(ctx, character, hasCharacter, session)
 	adventureSummary := adventuregroup.Summary{}
+	var expeditionGroup *accountAdventureGroupState
 	if adventureStateErr == nil {
 		adventureSummary = adventureState.Summary
+		expeditionGroup = &adventureState
 	} else {
 		s.logGameEvent(session, "game-adventure-group-summary-unavailable",
 			"character_id", character.CharacterID,
@@ -215,7 +217,7 @@ func (s *Service) sendCurrentTownPlayerStateLocked(
 	if err := s.sendCurrentAdventureInfoPushFromState(ctx, session, objectKey, adventureState, adventureStateErr, source+"_before_mode1_adventure_model"); err != nil {
 		return err
 	}
-	if err := s.sendCurrentAdventureExpeditionRosterAfterSelection(session); err != nil {
+	if err := s.sendCurrentAdventureExpeditionRosterAfterSelectionWithGroup(session, expeditionGroup); err != nil {
 		return err
 	}
 	// ROUND 4（login_authoritative_before_commit.go）：提交前权威载体的**相对顺序**。

@@ -237,16 +237,46 @@ func mysqlCharacterStatColumnDDL() string {
 	return strings.Join(lines, "\n")
 }
 
-func mysqlCharacterStatSelectList() string { return mysqlCharacterStatSelectListPlain }
+func mysqlCharacterStatSelectList() string {
+	return mysqlCharacterStatSelectListWithAlias("")
+}
 
-var mysqlCharacterStatSelectListPlain = buildMySQLCharacterStatSelectList()
+func mysqlCharacterStatSelectListWithAlias(alias string) string {
+	switch alias {
+	case "":
+		return mysqlCharacterStatSelectListPlain
+	case "c":
+		return mysqlCharacterStatSelectListC
+	}
+	return buildMySQLCharacterStatSelectList(alias)
+}
 
-func buildMySQLCharacterStatSelectList() string {
+var (
+	mysqlCharacterStatSelectListPlain = buildMySQLCharacterStatSelectList("")
+	mysqlCharacterStatSelectListC     = buildMySQLCharacterStatSelectList("c")
+)
+
+func buildMySQLCharacterStatSelectList(alias string) string {
 	columns := make([]string, len(mysqlCharacterStatColumns))
+	prefix := ""
+	if alias != "" {
+		prefix = alias + "."
+	}
 	for idx, stat := range mysqlCharacterStatColumns {
-		columns[idx] = quoteSQLIdentifier(stat.column)
+		columns[idx] = prefix + quoteSQLIdentifier(stat.column)
 	}
 	return strings.Join(columns, ", ")
+}
+
+func supportsJoinedCharacterRead(database SQLDB) bool {
+	switch wrapped := database.(type) {
+	case SQLDBAdapter, *SQLDBAdapter, *PreparedSQLDB, sqlTransactionDB, *sqlTransactionDB:
+		return true
+	case *ObservedSQLDB:
+		return wrapped != nil && supportsJoinedCharacterRead(wrapped.SQLDB)
+	default:
+		return false
+	}
 }
 
 func mysqlTwoDigit(value int) string {
@@ -305,38 +335,45 @@ func (s *mysqlCharStore) Load(ctx context.Context, characterID string) (reposito
 	if s.trackStatChanges {
 		s.loadedSnapshot = nil
 	}
-	table, err := s.router.readTable(mysqlCharTable, characterID)
-	if err != nil {
-		return repository.CharacterRecord{}, false, err
-	}
-	query := s.router.characterBaseQuery(table)
 	var record repository.CharacterRecord
-	var createdAt, updatedAt sql.NullTime
-	mirrorStats := make([]sql.NullInt64, len(mysqlCharacterStatColumns))
-	dest := []any{
-		&record.CharacterID,
-		&record.AccountID,
-		&record.Slot,
-		&record.Name,
-		&record.Job,
-		&record.Level,
-	}
-	for idx := range mirrorStats {
-		dest = append(dest, &mirrorStats[idx])
-	}
-	dest = append(dest, &createdAt, &updatedAt)
-	err = s.router.db.QueryRowContext(ctx, query, characterID).Scan(dest...)
-	if err != nil {
-		ok, scanErr := scanErr(err)
-		return repository.CharacterRecord{}, ok, scanErr
-	}
-	mergeCharacterMirrorStats(&record, mirrorStats)
 	var shadowStats bool
-	if err := loadCharacterSupplement(ctx, s.router, characterID, &record, &shadowStats); err != nil {
-		return repository.CharacterRecord{}, false, err
+	if !s.router.lockReads && supportsJoinedCharacterRead(s.router.db) {
+		found, err := s.loadUnlockedSnapshot(ctx, characterID, &record, &shadowStats)
+		if err != nil || !found {
+			return repository.CharacterRecord{}, found, err
+		}
+	} else {
+		table, err := s.router.readTable(mysqlCharTable, characterID)
+		if err != nil {
+			return repository.CharacterRecord{}, false, err
+		}
+		query := s.router.characterBaseQuery(table)
+		var createdAt, updatedAt sql.NullTime
+		mirrorStats := make([]sql.NullInt64, len(mysqlCharacterStatColumns))
+		dest := []any{
+			&record.CharacterID,
+			&record.AccountID,
+			&record.Slot,
+			&record.Name,
+			&record.Job,
+			&record.Level,
+		}
+		for idx := range mirrorStats {
+			dest = append(dest, &mirrorStats[idx])
+		}
+		dest = append(dest, &createdAt, &updatedAt)
+		err = s.router.db.QueryRowContext(ctx, query, characterID).Scan(dest...)
+		if err != nil {
+			ok, scanErr := scanErr(err)
+			return repository.CharacterRecord{}, ok, scanErr
+		}
+		mergeCharacterMirrorStats(&record, mirrorStats)
+		if err := loadCharacterSupplement(ctx, s.router, characterID, &record, &shadowStats); err != nil {
+			return repository.CharacterRecord{}, false, err
+		}
+		record.CreatedAt = scanTime(createdAt)
+		record.UpdatedAt = scanTime(updatedAt)
 	}
-	record.CreatedAt = scanTime(createdAt)
-	record.UpdatedAt = scanTime(updatedAt)
 	eligible := (s.trackStatChanges || reusable) && !shadowStats && characterStatSnapshotEligible(record.Stats)
 	needSnapshot := s.trackStatChanges && eligible
 	needCache := reusable && eligible && len(s.lockedReadCache) < 8
@@ -353,6 +390,7 @@ func (s *mysqlCharStore) Load(ctx context.Context, characterID string) (reposito
 		}
 	}
 	// The immutable store snapshot is shared internally, never with the caller.
+
 	return record, true, nil
 }
 

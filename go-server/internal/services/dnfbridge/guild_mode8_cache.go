@@ -303,18 +303,12 @@ func (s *Service) loadOrBuildGuildCacheOnlyMode8(
 			return guildMode8CacheEntry{}, false, dnfguild.ErrRepositoryUnavailable
 		}
 		charIDStr := strconv.Itoa(int(a.actor.character))
-		c, found, err := repos.Character.Load(ctx, charIDStr)
+		lightCharacter, found, err := loadGuildMode8Character(ctx, repos.Character, charIDStr, a.actorAccount)
 		if err != nil {
 			return guildMode8CacheEntry{}, false, err
 		}
-		if !found || c.CharacterID != charIDStr || c.AccountID != a.actorAccount || c.Stats["delete_flag"] != 0 {
+		if !found {
 			return guildMode8CacheEntry{}, false, nil
-		}
-		lightCharacter := dnfrepo.CloneCharacter(c)
-		lightCharacter.Roster.Entry.EquipSummary = nil
-		if lightCharacter.Stats != nil {
-			delete(lightCharacter.Stats, "name_tag_item_id")
-			delete(lightCharacter.Stats, "name_tag_expire_time")
 		}
 		var guildProj currentSceneGuildProjection
 		if knownGuild != nil && knownGuild.ID == a.guildID {
@@ -332,7 +326,7 @@ func (s *Service) loadOrBuildGuildCacheOnlyMode8(
 			objectKey,
 			lightCharacter,
 			true,
-			c.Name,
+			lightCharacter.Name,
 			currentEquippedCreatureSnapshot{},
 			"",
 			owner,

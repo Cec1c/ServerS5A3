@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"longheng.io/server/internal/modules/dnf/repository"
+	"strings"
 )
 
 // mergeCharacterExtraStat 合并一条 `dnf_character_stats` 行到记录里。
@@ -31,8 +32,7 @@ func mergeCharacterExtraStat(
 func loadCharacterExtraStats(
 	ctx context.Context,
 	router mysqlRouter,
-	statsTable string,
-	characterID string,
+	statsTable, characterID string,
 	record *repository.CharacterRecord,
 	shadowStats ...*bool,
 ) error {
@@ -122,6 +122,113 @@ func loadCharacterSupplement(
 		return err
 	}
 	return nil
+}
+
+// loadUnlockedJoined collapses the three 1:1 primary-key lookups (characters,
+// character_locations, character_rosters) into one LEFT JOIN query on non-locking
+// read paths, preserving exact row-presence, shadowStats, and mirrorAuthoritative
+// semantics while keeping FOR UPDATE write transactions untouched.
+func (s *mysqlCharStore) loadUnlockedJoined(
+	ctx context.Context,
+	characterID string,
+	record *repository.CharacterRecord,
+	shadowStats *bool,
+) (bool, error) {
+	charTable, err := s.router.readTable(mysqlCharTable, characterID)
+	if err != nil {
+		return false, err
+	}
+	locationTable, err := s.router.readTable(mysqlCharacterLocationTable, characterID)
+	if err != nil {
+		return false, err
+	}
+	rosterTable, err := s.router.readTable(mysqlCharacterRosterTable, characterID)
+	if err != nil {
+		return false, err
+	}
+	statsTable, err := s.router.readTable(mysqlCharacterStatsTable, characterID)
+	if err != nil {
+		return false, err
+	}
+	equipTable, err := s.router.readTable(mysqlCharacterRosterEquipTable, characterID)
+	if err != nil {
+		return false, err
+	}
+	listTable, err := s.router.readTable(mysqlCharacterRosterListTable, characterID)
+	if err != nil {
+		return false, err
+	}
+
+	query := s.router.characterJoinedQuery(charTable, locationTable, rosterTable)
+
+	var createdAt, updatedAt sql.NullTime
+	mirrorStats := make([]sql.NullInt64, len(mysqlCharacterStatColumns))
+	var locChannelID, locTownID, locDungeonID sql.NullInt64
+	var locRoomID sql.NullString
+	var rosterKey sql.NullString
+	rosterNulls := make([]sql.NullInt64, mysqlCharacterRosterColumnCount)
+
+	dest := make([]any, 0, 6+len(mirrorStats)+2+4+1+mysqlCharacterRosterColumnCount)
+	dest = append(dest,
+		&record.CharacterID,
+		&record.AccountID,
+		&record.Slot,
+		&record.Name,
+		&record.Job,
+		&record.Level,
+	)
+	for idx := range mirrorStats {
+		dest = append(dest, &mirrorStats[idx])
+	}
+	dest = append(dest,
+		&createdAt,
+		&updatedAt,
+		&locChannelID,
+		&locTownID,
+		&locDungeonID,
+		&locRoomID,
+		&rosterKey,
+	)
+	for idx := range rosterNulls {
+		dest = append(dest, &rosterNulls[idx])
+	}
+
+	if err := s.router.db.QueryRowContext(ctx, query, characterID).Scan(dest...); err != nil {
+		ok, scanErr := scanErr(err)
+		return ok, scanErr
+	}
+	mergeCharacterMirrorStats(record, mirrorStats)
+	record.CreatedAt = scanTime(createdAt)
+	record.UpdatedAt = scanTime(updatedAt)
+
+	if locChannelID.Valid {
+		record.Location.ChannelID = int(locChannelID.Int64)
+	}
+	if locTownID.Valid {
+		record.Location.TownID = locTownID.Int64
+	}
+	if locDungeonID.Valid {
+		record.Location.DungeonID = locDungeonID.Int64
+	}
+	if locRoomID.Valid {
+		record.Location.RoomID = locRoomID.String
+	}
+
+	if err := loadCharacterExtraStats(ctx, s.router, statsTable, characterID, record, shadowStats); err != nil {
+		return false, err
+	}
+	if rosterKey.Valid {
+		rosterDest := characterRosterScanDest(&record.Roster)
+		for idx := range rosterNulls {
+			if rosterNulls[idx].Valid {
+				*rosterDest[idx].(*int64) = rosterNulls[idx].Int64
+			}
+		}
+		if err := loadCharacterRosterDetails(ctx, s.router, equipTable, listTable, characterID, &record.Roster); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 func errorsIsNoRows(err error) bool {
@@ -247,8 +354,14 @@ func replaceCharacterWeddingStats(ctx context.Context, database SQLDB, table, ch
 	return nil
 }
 
+// characterRosterColumns returns a read-only package slice. Callers may slice
+// and iterate it; they must not append to or mutate the returned backing array.
 func characterRosterColumns() []string {
-	return []string{
+	return mysqlCharacterRosterColumns
+}
+
+var (
+	mysqlCharacterRosterColumns = []string{
 		"character_id",
 		"header_unk_a",
 		"header_unk_b",
@@ -292,6 +405,21 @@ func characterRosterColumns() []string {
 		"entry_value7",
 		"entry_flag6_eq1",
 	}
+	mysqlCharacterRosterColumnCount       = len(mysqlCharacterRosterColumns) - 1
+	mysqlCharacterRosterSelectListR       = buildMySQLCharacterRosterSelectList("r")
+	mysqlCharacterRosterQuotedColumnsNoID = quotedColumns(mysqlCharacterRosterColumns[1:])
+)
+
+func buildMySQLCharacterRosterSelectList(alias string) string {
+	prefix := ""
+	if alias != "" {
+		prefix = alias + "."
+	}
+	columns := make([]string, 0, len(mysqlCharacterRosterColumns)-1)
+	for _, column := range mysqlCharacterRosterColumns[1:] {
+		columns = append(columns, prefix+quoteSQLIdentifier(column))
+	}
+	return strings.Join(columns, ", ")
 }
 
 func characterRosterArgs(characterID string, roster repository.CharacterRoster) []any {
@@ -397,14 +525,22 @@ func loadCharacterRoster(
 	rosterTable, equipTable, listTable, characterID string,
 	roster *repository.CharacterRoster,
 ) error {
-	columns := characterRosterColumns()[1:]
-	query := router.selectQuery("SELECT " + quotedColumns(columns) + " FROM " + rosterTable + " WHERE character_id = ?")
+	query := router.selectQuery("SELECT " + mysqlCharacterRosterQuotedColumnsNoID + " FROM " + rosterTable + " WHERE character_id = ?")
 	if err := router.db.QueryRowContext(ctx, query, characterID).Scan(characterRosterScanDest(roster)...); err != nil {
 		if errorsIsNoRows(err) {
 			return nil
 		}
 		return err
 	}
+	return loadCharacterRosterDetails(ctx, router, equipTable, listTable, characterID, roster)
+}
+
+func loadCharacterRosterDetails(
+	ctx context.Context,
+	router mysqlRouter,
+	equipTable, listTable, characterID string,
+	roster *repository.CharacterRoster,
+) error {
 	equipmentRows, err := router.db.QueryContext(
 		ctx,
 		router.selectQuery("SELECT slot, item_id_or_icon, raw_entry, packed_flags, optional_id_or_expire, aux_value, aux_flag FROM "+equipTable+" WHERE character_id = ? ORDER BY ordinal"),

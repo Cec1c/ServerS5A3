@@ -41,6 +41,7 @@ func (u *mysqlCharacterTradeUnitOfWork) withinScopedCharacterAssets(ctx context.
 	txRouter.writeDBs = append([]string(nil), u.router.writeDBs...)
 	txRouter.lockReads = true
 	txGroup := newMySQLGroupFromRouter(txRouter, false)
+	defer scopedLockedSettingsCache(txGroup)()
 	allowed := make(map[string]struct{}, len(ids))
 	for _, id := range ids {
 		allowed[id] = struct{}{}

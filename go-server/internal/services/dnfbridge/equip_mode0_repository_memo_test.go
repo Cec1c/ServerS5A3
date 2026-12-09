@@ -19,21 +19,20 @@ import (
 // EXE 上**唯一**能重挂本地角色外观的下行（见 game_aligned.go:799-828），而它的
 // 构造期（ACK 之后、mode0 发出之前）在改动前要把同一份记录反复读：
 //
-//	equipment 6 次 / character 2 次 / account 1 次  ← 回退档钉的就是这三个"今天"的数
+//	equipment 5 次 / character 2 次 / account 1 次  ← 当前无记忆路径的精确计数
 //
-// 六个装备读取点（现场逐帧抓）：
+// 移除 characterForEnter 的 PartEquipment 聚合读取后，保留五个读取点：
 //
-//	#1 game_select_resolve.go              characterForEnter → dnfcharacterdata.Loader(PartEquipment)
-//	#2 character_initialization.go:149     characterInitializationPresenceForRecord
-//	#3 initial_equipment_roster_projection attachEquipmentSummary
-//	#4 current_actor_mode0_appearance_body loadCurrentSelectedActorMode0AppearanceSummary
-//	#5 current_actor_mode0_appearance_body loadCurrentSelectedActorNameTagState
-//	#6 current_equipped_creature.go        currentEquippedCreatureForCharacterWithError
+//	#1 character_initialization.go        characterInitializationPresenceForRecord
+//	#2 initial_equipment_roster_projection attachEquipmentSummary
+//	#3 current_actor_mode0_appearance_body loadCurrentSelectedActorMode0AppearanceSummary
+//	#4 current_actor_mode0_appearance_body loadCurrentSelectedActorNameTagState
+//	#5 current_equipped_creature.go        currentEquippedCreatureForCharacterWithError
 //
-// 四个用例分别钉：读取次数（默认 1/1/1、回退 6/2/1）、**下行字节逐字节不变**、
+// 四个用例分别钉：读取次数（默认 1/1/1、回退 5/2/1）、**下行字节逐字节不变**、
 // Save 立刻作废记忆、未装记忆的路径逐字节回到原仓储组。
 const (
-	wearMoveTodayEquipmentLoads = 6
+	wearMoveTodayEquipmentLoads = 5
 	wearMoveTodayCharacterLoads = 2
 	wearMoveTodayAccountLoads   = 1
 	wearMoveMemoEquipmentLoads  = 1
@@ -99,7 +98,7 @@ func measureWearMoveAppearanceCost(t *testing.T, mode string) wearMoveMeasuremen
 }
 
 // 默认档把一次外观刷新里的重复读收敛成每个仓一次；回退档 `off` 必须**逐字节回到
-// 今天**的读取次数（6/2/1）。这两个数都是现场实测值，不是估计。
+// 当前**的读取次数（5/2/1），同时保留两档下行字节一致性检查。
 func TestEquipMode0RepositoryMemoCollapsesWearMoveAppearanceReads(t *testing.T) {
 	reuse := measureWearMoveAppearanceCost(t, "")
 	if reuse.equipmentLoads != wearMoveMemoEquipmentLoads ||

@@ -351,7 +351,7 @@ func (s *Service) preloadDungeonWorldMap(ctx context.Context) error {
 		}
 	}
 	var table *worldmap.Table
-	if s.options.lowMemory {
+	if s.options.mapDefinitionCache || s.options.lowMemory {
 		table, err = worldmap.LoadSourceCached(ctx, archive, mapOptions, worldmap.DefaultMapCacheOptions())
 	} else {
 		table, err = worldmap.LoadSource(ctx, archive, mapOptions)
@@ -415,7 +415,7 @@ func (s *Service) preloadDungeonWorldMap(ctx context.Context) error {
 			"elapsed_ms", time.Since(started).Milliseconds(), "error", warmErr)
 	}
 
-	if s.options.mapDefinitionCache && !s.options.lowMemory {
+	if (s.options.mapDefinitionCache || s.options.lowMemory) && !table.MapCacheSnapshot().Enabled {
 		if err := table.EnableMapCache(archive, worldmap.DefaultMapCacheOptions()); err != nil {
 			return fmt.Errorf("准备地图按需缓存失败: %w", err)
 		}
