@@ -6,7 +6,6 @@ import (
 	"strconv"
 	"time"
 
-	dnfcharacterdata "longheng.io/server/internal/modules/dnf/characterdata"
 	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 )
 
@@ -211,23 +210,6 @@ func (s *Service) characterForEnter(
 	if repos, ok := s.repositoryGroupFor(ctx); ok && repos.Character != nil {
 		if characterID != 0 {
 			characterKey := strconv.Itoa(int(characterID))
-			aggregate, found, err := dnfcharacterdata.NewLoader(repos).Load(ctx, characterKey, dnfcharacterdata.PartEquipment)
-			if err != nil {
-				s.logGameEvent(session, "game-upper-enter-select-dungeon-aggregate-load-failed", "character_id", characterID, "error", err)
-			} else if found {
-				loaded := aggregate.Character
-				if aggregate.Presence.Equipment {
-					if summary := equipmentRosterSummary(aggregate.Equipment); len(summary) > 0 {
-						loaded.Roster.Entry.EquipSummary = summary
-					}
-				}
-				s.attachEquipmentSummary(ctx, repos, &loaded)
-				charName := loaded.Name
-				if charName == "" {
-					charName = csharpSelectCharacterName(characterID)
-				}
-				return characterID, charName, loaded, true
-			}
 			loaded, found, err := repos.Character.Load(ctx, characterKey)
 			if err != nil {
 				s.logGameEvent(session, "game-upper-enter-select-dungeon-load-failed", "character_id", characterID, "error", err)

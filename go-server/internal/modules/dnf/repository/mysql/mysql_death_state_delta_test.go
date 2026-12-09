@@ -24,6 +24,7 @@ type deathDeltaSQL struct {
 	calls                   []fakeSQLCall
 	writes, failAt, commits int
 	inTx                    bool
+	txOptions               driver.TxOptions
 }
 type deathDeltaConnector struct{ s *deathDeltaSQL }
 type deathDeltaDriver struct{ s *deathDeltaSQL }
@@ -42,10 +43,22 @@ func (c deathDeltaConn) Close() error { return nil }
 func (c deathDeltaConn) Begin() (driver.Tx, error) {
 	c.s.before = deathDeltaClone(c.s.rows)
 	c.s.inTx = true
+	c.s.txOptions = driver.TxOptions{}
 	return deathDeltaTx{c.s}, nil
 }
-func (c deathDeltaConn) BeginTx(context.Context, driver.TxOptions) (driver.Tx, error) {
-	return c.Begin()
+func (c deathDeltaConn) BeginTx(_ context.Context, opts driver.TxOptions) (driver.Tx, error) {
+	if opts.ReadOnly && opts.Isolation != driver.IsolationLevel(sql.LevelRepeatableRead) {
+		return nil, errors.New("read-only fixture requires explicit repeatable read")
+	}
+	tx, err := c.Begin()
+	if err == nil {
+		c.s.txOptions = opts
+	}
+	return tx, err
+}
+
+func (s *deathDeltaSQL) readOnlySnapshot() bool {
+	return s.inTx && s.txOptions.ReadOnly && s.txOptions.Isolation == driver.IsolationLevel(sql.LevelRepeatableRead)
 }
 func (tx deathDeltaTx) Commit() error   { tx.s.commits++; tx.s.inTx = false; return nil }
 func (tx deathDeltaTx) Rollback() error { tx.s.rows = tx.s.before; tx.s.inTx = false; return nil }
@@ -142,6 +155,12 @@ func deathDeltaPredicate(predicate string, args []any) (func(map[string]any) boo
 }
 func (c deathDeltaConn) ExecContext(_ context.Context, q string, named []driver.NamedValue) (driver.Result, error) {
 	s := c.s
+	if s.readOnlySnapshot() {
+		return nil, errors.New("read-only snapshot cannot write")
+	}
+	if s.inTx && strings.Contains(q, "replica") {
+		return nil, fmt.Errorf("事务写入了只读库 %s", q)
+	}
 	args := cargoDeltaArgs(named)
 	s.writes++
 	s.calls = append(s.calls, fakeSQLCall{q, args})
@@ -237,13 +256,85 @@ func (c deathDeltaConn) ExecContext(_ context.Context, q string, named []driver.
 func (c deathDeltaConn) QueryContext(_ context.Context, q string, named []driver.NamedValue) (driver.Rows, error) {
 	args := cargoDeltaArgs(named)
 	c.s.calls = append(c.s.calls, fakeSQLCall{q, args})
-	parent := strings.HasPrefix(q, "SELECT account_id, state,") || strings.HasPrefix(q, "SELECT character_id, account_id, slot,") || strings.HasPrefix(q, "SELECT character_id, equipped_key,")
-	if c.s.inTx && (strings.Contains(q, "replica") || parent && !strings.HasSuffix(q, " FOR UPDATE")) {
+	parent := strings.HasPrefix(q, "SELECT account_id, state,") || strings.HasPrefix(q, "SELECT character_id, account_id, slot,") || strings.HasPrefix(q, "SELECT c.character_id, c.account_id, c.slot,") || strings.HasPrefix(q, "SELECT character_id, equipped_key,")
+	if c.s.readOnlySnapshot() {
+		if strings.HasSuffix(q, " FOR UPDATE") {
+			return nil, errors.New("read-only snapshot cannot lock rows")
+		}
+	} else if c.s.inTx && (strings.Contains(q, "replica") || parent && !strings.HasSuffix(q, " FOR UPDATE")) {
 		return nil, fmt.Errorf("事务未锁定写库 %s", q)
 	}
 	q = strings.TrimSuffix(q, " FOR UPDATE")
 	at := strings.Index(q, " FROM ")
 	cols := rowModelColumns(q[7:at])
+	if strings.Contains(q[at+6:], " LEFT JOIN ") {
+		tail := q[at+6:]
+		whereIdx := strings.Index(tail, " WHERE ")
+		if whereIdx < 0 {
+			return nil, fmt.Errorf("LEFT JOIN 缺少 WHERE: %s", q)
+		}
+		joinParts := strings.Split(tail[:whereIdx], " LEFT JOIN ")
+		aliasTables := map[string]string{}
+		for _, jp := range joinParts {
+			tokens := strings.Fields(strings.TrimSpace(jp))
+			if len(tokens) >= 2 {
+				aliasTables[tokens[1]] = rowModelTableName(tokens[0])
+			}
+		}
+		pred := strings.TrimSpace(tail[whereIdx+7:])
+		pred = strings.TrimPrefix(pred, "c.")
+		match, err := deathDeltaPredicate(pred, args)
+		if err != nil {
+			return nil, err
+		}
+		out := &pairSQLRows{columns: cols}
+		for _, cRow := range c.s.rows[aliasTables["c"]] {
+			if !match(cRow) {
+				continue
+			}
+			charID := cRow["character_id"]
+			var lRow, rRow map[string]any
+			for _, candidate := range c.s.rows[aliasTables["l"]] {
+				if rowModelSame(candidate["character_id"], charID) {
+					lRow = candidate
+					break
+				}
+			}
+			for _, candidate := range c.s.rows[aliasTables["r"]] {
+				if rowModelSame(candidate["character_id"], charID) {
+					rRow = candidate
+					break
+				}
+			}
+			values := make([]driver.Value, len(cols))
+			for i, col := range cols {
+				var raw any
+				if dot := strings.IndexByte(col, '.'); dot > 0 {
+					alias, field := col[:dot], col[dot+1:]
+					switch alias {
+					case "c":
+						raw = cRow[field]
+					case "l":
+						if lRow != nil {
+							raw = lRow[field]
+						}
+					case "r":
+						if rRow != nil {
+							raw = rRow[field]
+						}
+					}
+				} else {
+					raw = cRow[col]
+				}
+				values[i], err = driver.DefaultParameterConverter.ConvertValue(raw)
+				if err != nil {
+					return nil, err
+				}
+			}
+			out.rows = append(out.rows, values)
+		}
+		return out, nil
+	}
 	table, predicate, order, err := rowModelSelectTail(q[at+6:])
 	if err != nil {
 		return nil, err
@@ -558,5 +649,112 @@ func TestMySQLDeathStateDeltaInvalidatesFailedAndPartialSnapshots(t *testing.T) 
 	}
 	if s.commits < 1 {
 		t.Fatal("事务未提交")
+	}
+}
+
+// These controls exercise database/sql -> driver transaction options and reject
+// writes/locks in a read snapshot without relaxing the asset write transaction.
+func TestDeathDeltaSQLTransactionModeGuards(t *testing.T) {
+	parent := "SELECT character_id, account_id, slot, name, job, level FROM `dnf_s1_w1`.`dnf_characters` WHERE character_id = ?"
+	replica := strings.Replace(parent, "`dnf_s1_w1`", "`replica`", 1)
+	joined := "SELECT c.character_id, c.account_id, c.slot, c.name, c.job, c.level FROM `dnf_s1_w1`.`dnf_characters` c LEFT JOIN `dnf_s1_w1`.`dnf_character_locations` l ON l.character_id = c.character_id LEFT JOIN `dnf_s1_w1`.`dnf_character_rosters` r ON r.character_id = c.character_id WHERE c.character_id = ?"
+	write := "UPDATE `dnf_s1_w1`.`dnf_characters` SET gold = ? WHERE character_id = ?"
+	rr := sql.TxOptions{Isolation: sql.LevelRepeatableRead}
+	snapshot := sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}
+	for _, tc := range []struct {
+		name                           string
+		opts                           sql.TxOptions
+		query                          string
+		write, lockFirst, resetOptions bool
+		beginError, operationError     string
+	}{
+		{name: "explicit_rr_readonly_replica_allowed", opts: snapshot, query: replica},
+		{name: "readonly_default_isolation_rejected", opts: sql.TxOptions{ReadOnly: true}, beginError: "read-only fixture requires explicit repeatable read"},
+		{name: "readonly_read_committed_rejected", opts: sql.TxOptions{ReadOnly: true, Isolation: sql.LevelReadCommitted}, beginError: "read-only fixture requires explicit repeatable read"},
+		{name: "readonly_for_update_rejected", opts: snapshot, query: parent + " FOR UPDATE", operationError: "read-only snapshot cannot lock rows"},
+		{name: "readonly_write_rejected", opts: snapshot, query: write, write: true, operationError: "read-only snapshot cannot write"},
+		{name: "writable_default_unlocked_parent_rejected", query: parent, operationError: "事务未锁定写库"},
+		{name: "writable_rr_unlocked_parent_rejected", opts: rr, query: parent, operationError: "事务未锁定写库"},
+		{name: "writable_rr_unlocked_join_rejected", opts: rr, query: joined, operationError: "事务未锁定写库"},
+		{name: "writable_replica_locked_rejected", opts: rr, query: replica + " FOR UPDATE", operationError: "事务未锁定写库"},
+		{name: "writable_replica_write_rejected", opts: rr, query: strings.Replace(write, "`dnf_s1_w1`", "`replica`", 1), write: true, operationError: "事务写入了只读库"},
+		{name: "writable_write_shard_locked_allowed", opts: rr, query: parent + " FOR UPDATE"},
+		{name: "writable_locked_update_allowed", opts: rr, query: write, write: true, lockFirst: true},
+		{name: "options_reset_between_transactions", query: parent, resetOptions: true, operationError: "事务未锁定写库"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, db, router := newDeathDeltaSQL(t)
+			seedDeathDeltaState(t, router)
+			ctx := context.Background()
+			if tc.resetOptions {
+				first, err := db.BeginTx(ctx, &snapshot)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = first.Commit(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, writes := deathDeltaSnapshot(s), s.writes
+			tx, err := db.BeginTx(ctx, &tc.opts)
+			if tc.beginError != "" {
+				if tx != nil {
+					_ = tx.Rollback()
+				}
+				if err == nil || !strings.Contains(err.Error(), tc.beginError) || s.inTx || !reflect.DeepEqual(before, deathDeltaSnapshot(s)) {
+					t.Fatalf("unexpected read-only isolation admitted or wrong rejection: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			read := func(query string) error {
+				rows, err := tx.QueryContext(ctx, query, "77")
+				if err != nil {
+					return err
+				}
+				defer rows.Close()
+				if !rows.Next() {
+					return fmt.Errorf("fixture owner row missing: %v", rows.Err())
+				}
+				var id, account, name, job string
+				var slot, level int
+				if err := rows.Scan(&id, &account, &slot, &name, &job, &level); err != nil {
+					return err
+				}
+				if id != "77" || account != "acct-77" {
+					return fmt.Errorf("fixture returned wrong owner %q/%q", id, account)
+				}
+				return rows.Err()
+			}
+			if tc.lockFirst {
+				if err := read(parent + " FOR UPDATE"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.write {
+				_, err = tx.ExecContext(ctx, tc.query, int64(123), "77")
+			} else {
+				err = read(tc.query)
+			}
+			if tc.operationError != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.operationError) {
+					t.Fatalf("operation escaped exact guard, got %v want %s", err, tc.operationError)
+				}
+				if s.writes != writes || !reflect.DeepEqual(before, deathDeltaSnapshot(s)) {
+					t.Fatal("rejected operation changed fixture data or write count")
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if err := tx.Rollback(); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(before, deathDeltaSnapshot(s)) {
+				t.Fatal("rollback changed seeded data")
+			}
+		})
 	}
 }

@@ -140,7 +140,8 @@ func TestReadOptimizationDisposableMySQL(t *testing.T) {
 			elapsed := time.Since(at)
 			runtime.ReadMemStats(&end)
 			m := measurement{path, n, afterCalls - calls, afterRows - rows, int64(end.TotalAlloc - start.TotalAlloc), float64(elapsed) / float64(time.Millisecond)}
-			want := int64(n * 6)
+			// Full reads now join character/location/roster, followed by stats and two roster child reads.
+			want := int64(n * 4)
 			if path == "narrow-probe" {
 				want = n
 			}

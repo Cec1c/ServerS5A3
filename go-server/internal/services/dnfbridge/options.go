@@ -736,9 +736,14 @@ type options struct {
 	verboseDiagnosticsEnvRaw   string
 	verboseDiagnosticsEnvBad   bool
 
-	partyUDPSocketBufferBytes       int
-	partyUDPSocketBufferEnvRaw      string
-	partyUDPSocketBufferEnvBad      bool
+	partyUDPSocketBufferBytes  int
+	partyUDPSocketBufferEnvRaw string
+	partyUDPSocketBufferEnvBad bool
+
+	pvfTextCacheBytes               int64
+	pvfChunkCacheBytes              int64
+	pvfReadCacheDisabled            bool
+	pvfReadCacheErr                 error
 	guildPresenceCoalesceWindow     time.Duration
 	guildPresencePersistMinInterval time.Duration
 	guildSameChannelRosterPrime     bool
@@ -978,6 +983,11 @@ func optionsFromConfig(cfg config.ServiceConfig) options {
 		readVerboseDiagnosticsDisabled()
 	opts.partyUDPSocketBufferBytes, opts.partyUDPSocketBufferEnvRaw, opts.partyUDPSocketBufferEnvBad =
 		readPartyUDPSocketBufferBytes()
+	pvfCacheBudget := readPVFReadCacheBudget(opts.lowMemory)
+	opts.pvfTextCacheBytes = pvfCacheBudget.textBytes
+	opts.pvfChunkCacheBytes = pvfCacheBudget.chunkBytes
+	opts.pvfReadCacheDisabled = pvfCacheBudget.disabled
+	opts.pvfReadCacheErr = pvfCacheBudget.err
 	opts.guildPresenceCoalesceWindow = readGuildPresenceCoalesceWindow()
 	opts.guildPresencePersistMinInterval = readGuildPresencePersistMinInterval()
 	opts.guildSameChannelRosterPrime = readGuildSameChannelRosterPrime()

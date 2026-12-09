@@ -416,6 +416,9 @@ func (s *Service) Start(ctx context.Context) error {
 	if err := s.validateCurrentSceneActorRoute(); err != nil {
 		return err
 	}
+	if _, _, err := s.effectivePVFReadCacheBudget(); err != nil {
+		return err
+	}
 	if err := s.validateDprotoConfiguration(); err != nil {
 		return err
 	}

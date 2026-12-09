@@ -47,6 +47,14 @@ func (s *Service) currentAdventureSelectedState(
 	ctx context.Context,
 	session *gameSession,
 ) (currentAdventureSelectedState, error) {
+	return s.currentAdventureSelectedStateWithGroup(ctx, session, nil)
+}
+
+func (s *Service) currentAdventureSelectedStateWithGroup(
+	ctx context.Context,
+	session *gameSession,
+	group *accountAdventureGroupState,
+) (currentAdventureSelectedState, error) {
 	if s == nil || session == nil || session.selectedCharacterID == 0 {
 		return currentAdventureSelectedState{}, errCurrentAdventureRuntimeUnavailable
 	}
@@ -70,9 +78,12 @@ func (s *Service) currentAdventureSelectedState(
 	if !found || strings.TrimSpace(account.AccountID) != accountID {
 		return currentAdventureSelectedState{}, errCurrentAdventureStateInvalid
 	}
-	state, err := s.currentAccountAdventureGroupState(ctx, character, true, session)
-	if err != nil {
-		return currentAdventureSelectedState{}, err
+	if group == nil {
+		state, err := s.currentAccountAdventureGroupState(ctx, character, true, session)
+		if err != nil {
+			return currentAdventureSelectedState{}, err
+		}
+		group = &state
 	}
 	config := s.adventureGroupTable.Runtime()
 	runtime, err := adventuregroup.ParseRuntimeState(account, config, s.gameplayNow())
@@ -85,8 +96,8 @@ func (s *Service) currentAdventureSelectedState(
 		CharacterID:  characterID,
 		Character:    character,
 		Account:      account,
-		Characters:   state.Characters,
-		Summary:      state.Summary,
+		Characters:   group.Characters,
+		Summary:      group.Summary,
 		Config:       config,
 		Runtime:      runtime,
 	}, nil
@@ -467,6 +478,10 @@ func (s *Service) sendCurrentAdventureExpeditionStatePush(
 	if err != nil {
 		return err
 	}
+	return s.sendCurrentAdventureExpeditionView(session, viewBody, view)
+}
+
+func (s *Service) sendCurrentAdventureExpeditionView(session *gameSession, viewBody []byte, view currentAdventureExpeditionSentView) error {
 	if !s.currentAdventureExpeditionViewCurrent(session, view) {
 		return errCurrentAdventureStateInvalid
 	}

@@ -94,7 +94,7 @@ func (s *mysqlSettingsStore) LoadGuildSnapshotRevision(ctx context.Context) (str
 	// against orphan sidecar rows after a source DELETE/TRUNCATE.
 	fastQuery := "SELECT EXISTS(SELECT 1 FROM " + values + " e WHERE e.scope=s.scope AND e.entry_key='state'), f.fingerprint FROM " + table + " s LEFT JOIN " + fingerprints + " f ON f.scope=s.scope WHERE s.scope = ?"
 	execDB := s.router.db
-	if guildRevisionHasTransaction(execDB) {
+	if characterReadHasTransaction(execDB) {
 		return loadGuildSnapshotRevisionSnapshot(ctx, execDB, sourceQuery, fastQuery)
 	}
 

@@ -27,6 +27,10 @@ type currentAdventureExpeditionSentView struct {
 // Selection changes the character generation after the preselection 441 reply.
 // Refresh that authenticated account view before the town UI becomes visible.
 func (s *Service) sendCurrentAdventureExpeditionRosterAfterSelection(session *gameSession) error {
+	return s.sendCurrentAdventureExpeditionRosterAfterSelectionWithGroup(session, nil)
+}
+
+func (s *Service) sendCurrentAdventureExpeditionRosterAfterSelectionWithGroup(session *gameSession, group *accountAdventureGroupState) error {
 	if session == nil || session.selectedCharacterID == 0 || session.currentAdventureExpeditionView.AccountID == "" {
 		return nil
 	}
@@ -40,11 +44,17 @@ func (s *Service) sendCurrentAdventureExpeditionRosterAfterSelection(session *ga
 	defer cancel()
 	s.adventureGroupRuntimeMu.Lock()
 	defer s.adventureGroupRuntimeMu.Unlock()
-	runtime, err := s.currentAdventureExpeditionInfoState(ctx, session)
+	state, err := s.currentAdventureSelectedStateWithGroup(ctx, session, group)
 	if err != nil {
 		return err
 	}
-	return s.sendCurrentAdventureExpeditionStatePush(session, runtime, s.gameplayNow())
+	view := currentAdventureExpeditionSentView{AccountID: state.AccountID, Generation: session.characterGeneration, Selected: session.selectedCharacterID}
+	body, members, err := buildCurrentAdventureExpeditionRosterBody(state.Runtime, state.Characters, view.AccountID, s.gameplayNow(), state.Config)
+	if err != nil {
+		return err
+	}
+	view.Members = members
+	return s.sendCurrentAdventureExpeditionView(session, body, view)
 }
 
 func (s *Service) currentAdventureExpeditionRosterView(ctx context.Context, session *gameSession, runtime adventuregroup.RuntimeState) ([]byte, currentAdventureExpeditionSentView, error) {

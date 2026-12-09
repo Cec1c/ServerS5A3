@@ -147,7 +147,7 @@ func (c *guildPresenceReadCache) sharedOnlineChannels(s *Service, g *guild.Guild
 
 func (c *guildPresenceReadCache) sharedOnlineCount(s *Service, g *guild.Guild) (int, time.Time) {
 	if c == nil || g == nil {
-		return len(s.currentGuildOnlineChannels(g, nil)), s.gameplayNow()
+		return s.currentGuildOnlineCount(g, nil), s.gameplayNow()
 	}
 	c.metaMu.Lock()
 	if c.metaGuild == g {
@@ -160,7 +160,7 @@ func (c *guildPresenceReadCache) sharedOnlineCount(s *Service, g *guild.Guild) (
 		}
 		c.metaMu.Unlock()
 		now := s.gameplayNow()
-		count := len(s.currentGuildOnlineChannels(g, nil))
+		count := s.currentGuildOnlineCount(g, nil)
 		c.metaMu.Lock()
 		if c.metaGuild == g && c.metaVersion == version {
 			if !c.metaOnlineValid || c.metaOnlineGuildID != g.ID || c.metaOnlineVersion != version {

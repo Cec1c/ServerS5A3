@@ -43,6 +43,7 @@ func (u *mysqlCharacterTradeUnitOfWork) withinWeddingLifecycle(ctx context.Conte
 	router.writeDBs = append([]string(nil), u.router.writeDBs...)
 	router.lockReads = true
 	base := newMySQLGroupFromRouter(router, false)
+	defer scopedLockedSettingsCache(base)()
 	allowed := map[string]struct{}{}
 	for _, id := range ids {
 		allowed[id] = struct{}{}
