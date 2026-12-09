@@ -7,7 +7,7 @@ import (
 )
 
 func (r *csharpLegacyUserInfoReader) ownsCurrentTitleEnchantProjection() bool {
-	if r == nil {
+	if r == nil || isRemoteActorEquipmentProjection(r.ctx) {
 		return false
 	}
 	_, peerProjection := dungeonPartyPeerSkillPageTarget(r.ctx)

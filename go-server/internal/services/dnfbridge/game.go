@@ -79,6 +79,7 @@ type gameSession struct {
 	guildContributionLoginRetry         boundGameSessionCharacter // protected by townMu; same completed-login event
 	pendingTitleEnchantCharacterID      uint16
 	pendingTitleEnchantRow              *currentItemListEntry
+	guardianGemRefreshMu                sync.Mutex
 	pendingGuardianGemCharacterID       uint16
 	pendingGuardianGemRow               *currentItemListEntry
 	conn                                net.Conn

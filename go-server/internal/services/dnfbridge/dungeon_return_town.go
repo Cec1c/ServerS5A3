@@ -674,6 +674,9 @@ func (s *Service) sendCurrentCompletedDungeonReturnToTown(
 	if routeStage < currentInitialTownRouteTransitionSent {
 		return nil
 	}
+	if err := s.sendSelectedActorGuardianGemRowRefresh(session, source+"_after_completed_town_mode1"); err != nil {
+		return err
+	}
 	// Match the current 90CN actor-ready boundary: the pre-op24 pair seeds the
 	// task manual, and this second repository/PVF pair refreshes visible NPC
 	// task markers after the town transition has been committed by the route.

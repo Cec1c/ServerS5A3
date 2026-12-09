@@ -199,16 +199,19 @@ func TestPVPRelayInitialRequestWithoutLoadPackets(t *testing.T) {
 			}
 			q.now = q.now.Add(5 * time.Second)
 			q.fire(q.task(t, 0), false)
-			selected := relayTestSelection(t, players, [2]int{2, 2})
+			selected := relayTestSelection(t, players, [2]int{1, 1})
+			if selected != [2]byte{0, 1} {
+				t.Fatalf("initial requesters were not prioritized: %v", selected)
+			}
 			if room.match.relay.choosing {
 				t.Fatal("native requests left match stuck choosing")
 			}
 			// Non-requesting teammates still receive the result and can
-			// request a substitution later without a synthetic load packet.
+			// pre-register for the next round without interrupting the active fight.
 			reserve := selected[0] ^ 2
 			relayTestCommand(t, s, players[reserve], route, 112, nil)
-			if n, _, _ := q.counts(); n != 2 {
-				t.Fatal("native reserve request still requires a load packet")
+			if n, _, _ := q.counts(); n != 1 {
+				t.Fatalf("mid-fight reserve request must not schedule a mid-fight swap timer: %d", n)
 			}
 			for _, p := range players {
 				packets := totalTestPackets(t, p)
@@ -267,60 +270,119 @@ func TestPVPRelayTwoPlayerNativeRequestTrace(t *testing.T) {
 
 func TestPVPRelayReserveRequestsAndTimerLifecycle(t *testing.T) {
 	s, room, players, q := relayTestRoom(t)
+	// Add a 3rd red player (seat 5) so we can verify reserve request priority
+	// among multiple living teammates when the red fighter dies.
+	p5 := &gameSession{conn: &bufferConn{}, accountID: "pvp-34", selectedCharacterID: 34, channel: s.catalog.Channels()[1], pvpRoom: room}
+	room.members[5] = &currentPVPMember{session: p5, characterID: 34}
+	room.seatState[5], room.ready[5] = 1, 1
+	players = append(players, p5)
+
 	for _, p := range players {
 		relayTestCommand(t, s, p, "upper", 298, nil)
 	}
 	q.now = q.now.Add(5 * time.Second)
 	q.fire(q.task(t, 0), false)
-	selected := relayTestSelection(t, players, [2]int{2, 2})
-	reserve := players[selected[0]^2]
+	// Red has 3 combatants (0, 2, 5), Blue has 2 (1, 3).
+	var selected [2]byte
+	for _, p := range players {
+		packets := totalTestPackets(t, p)
+		if len(packets) != 1 || packets[0].Header.Classification != 0 || packets[0].Header.MsgID != 112 {
+			t.Fatalf("missing initial relay dice notification: %+v", packets)
+		}
+		selected[0], selected[1] = room.match.relay.selected[0], room.match.relay.selected[1]
+	}
+
+	// Pick one living red reserve and one living blue reserve.
+	var redReserves []byte
+	for _, seat := range []byte{0, 2, 5} {
+		if seat != selected[0] {
+			redReserves = append(redReserves, seat)
+		}
+	}
+	redReserve := redReserves[0]
+	blueReserve := selected[1] ^ 2
+
+	// Observer, active fighter, and malformed C2S112 are ignored.
 	for _, p := range []*gameSession{players[4], players[selected[0]]} {
 		relayTestCommand(t, s, p, "upper", 112, nil)
 	}
-	relayTestCommand(t, s, reserve, "upper", 112, []byte{1})
+	relayTestCommand(t, s, players[redReserve], "upper", 112, []byte{1})
 	for _, p := range players {
 		if len(totalTestPackets(t, p)) != 0 {
 			t.Fatal("observer/fighter/malformed request advanced relay")
 		}
 	}
-	// A second click withdraws the request. A delayed callback then has no
-	// candidates and must not reset either fighter.
-	for i := 0; i < 2; i++ {
-		relayTestCommand(t, s, reserve, "upper", 112, nil)
+
+	// Reserve toggling Space mid-fight broadcasts C0/113 ONLY and MUST NOT
+	// schedule a mid-fight swap timer or emit C0/112 while both fighters live!
+	for i := 0; i < 3; i++ {
+		relayTestCommand(t, s, players[redReserve], "upper", 112, nil)
 		for _, p := range players {
 			packets := totalTestPackets(t, p)
-			if len(packets) != 1 || packets[0].Header.Classification != 0 || packets[0].Header.MsgID != 113 || !bytes.Equal(packets[0].Body, []byte{selected[0] ^ 2}) {
+			if len(packets) != 1 || packets[0].Header.Classification != 0 || packets[0].Header.MsgID != 113 || !bytes.Equal(packets[0].Body, []byte{redReserve}) {
 				t.Fatalf("reserve request not broadcast: %+v", packets)
 			}
 		}
 	}
-	q.now = q.now.Add(5 * time.Second)
-	q.fire(q.task(t, 1), false)
-	if room.match.relay.selected != selected {
-		t.Fatal("withdrawn request changed fighters")
-	}
-	for _, p := range players {
-		if len(totalTestPackets(t, p)) != 0 {
-			t.Fatal("withdrawn request emitted a selection")
-		}
-	}
-	relayTestCommand(t, s, reserve, "upper", 112, nil)
+	// Opposing blue reserve also pre-registers mid-fight: still no mid-fight timer!
+	relayTestCommand(t, s, players[blueReserve], "upper", 112, nil)
 	for _, p := range players {
 		totalTestPackets(t, p)
 	}
-	q.now = q.now.Add(5 * time.Second)
-	q.fire(q.task(t, 2), false)
-	next := relayTestSelection(t, players, [2]int{1, 0})
-	if next[0] != selected[0]^2 || room.match.relay.selected[1] != selected[1] {
-		t.Fatal("substitution did not retain opposing fighter")
+	if n, _, _ := q.counts(); n != 1 {
+		t.Fatalf("mid-fight reserve requests scheduled unexpected swap timer: %d", n)
 	}
+	if room.match.relay.selected != selected || !room.match.relay.requested[redReserve] || !room.match.relay.requested[blueReserve] {
+		t.Fatal("mid-fight reserve request corrupted fighters or request flags")
+	}
+
 	// A timeout from another battle mode cannot settle the relay roster.
-	relayTestCommand(t, s, players[next[0]], "upper", 56, make([]byte, 32))
+	relayTestCommand(t, s, players[selected[0]], "upper", 56, make([]byte, 32))
 	if room.match.settlementPending {
 		t.Fatal("ordinary timeout settled relay")
 	}
-	relayTestCommand(t, s, players[selected[0]], "upper", 112, nil)
-	stale := q.task(t, 3)
+
+	// Now red fighter dies. Server enters 5s choosing window preserving reserve
+	// pre-registrations; surviving blue fighter is retained (255) despite blueReserve
+	// having pressed Space, while red prioritizes redReserve over otherRedReserve!
+	death := make([]byte, 7)
+	binary.LittleEndian.PutUint16(death, players[selected[0]].selectedCharacterID)
+	binary.LittleEndian.PutUint16(death[2:], players[selected[1]].selectedCharacterID)
+	death[5] = 80
+	relayTestCommand(t, s, players[selected[0]], "upper", 55, death)
+	for _, p := range players {
+		totalTestPackets(t, p)
+	}
+	if n, _, _ := q.counts(); n != 2 {
+		t.Fatalf("fighter death did not schedule post-death selection timer: %d", n)
+	}
+	// Surviving blue fighter cannot toggle C2S112 during post-death choosing window.
+	relayTestCommand(t, s, players[selected[1]], "upper", 112, nil)
+	for _, p := range players {
+		if len(totalTestPackets(t, p)) != 0 {
+			t.Fatal("surviving fighter toggled request during post-death window")
+		}
+	}
+	q.now = q.now.Add(5 * time.Second)
+	q.fire(q.task(t, 1), false)
+	for _, p := range players {
+		packets := totalTestPackets(t, p)
+		if len(packets) != 1 || packets[0].Header.MsgID != 112 {
+			t.Fatalf("missing post-death relay selection: %+v", packets)
+		}
+		// Group 0 (red): selected=redReserve, count=1; Group 1 (blue): retain=255, count=0.
+		if packets[0].Body[1] != redReserve || packets[0].Body[2] != 1 || packets[0].Body[6] != 255 || packets[0].Body[7] != 0 {
+			t.Fatalf("unexpected post-death relay wire: %x (want red=%d, blue=255)", packets[0].Body, redReserve)
+		}
+	}
+	if room.match.relay.selected[0] != redReserve || room.match.relay.selected[1] != selected[1] {
+		t.Fatalf("post-death selection did not prioritize redReserve and retain blue survivor: %v", room.match.relay.selected)
+	}
+
+	// Next, redReserve dies -> schedules timer #2, then room aborts before timer fires.
+	binary.LittleEndian.PutUint16(death, players[redReserve].selectedCharacterID)
+	relayTestCommand(t, s, players[redReserve], "upper", 55, death)
+	stale := q.task(t, 2)
 	for _, p := range players {
 		totalTestPackets(t, p)
 	}
@@ -347,8 +409,13 @@ func TestPVPRelayLateObserverReceivesCurrentFighters(t *testing.T) {
 	q.now = q.now.Add(5 * time.Second)
 	q.fire(q.task(t, 0), false)
 	selected := relayTestSelection(t, players[:4], [2]int{2, 2})
-	reserve := players[selected[0]^2]
-	relayTestCommand(t, s, reserve, "upper", 112, nil)
+	// Advance to round 2 via fighter death so side 1 uses retain sentinel 255 in live wire,
+	// while m.selection replaces 255 with the concrete survivor for late observers.
+	death := make([]byte, 7)
+	binary.LittleEndian.PutUint16(death, players[selected[0]].selectedCharacterID)
+	binary.LittleEndian.PutUint16(death[2:], players[selected[1]].selectedCharacterID)
+	death[5] = 80
+	relayTestCommand(t, s, players[selected[0]], "upper", 55, death)
 	for _, p := range players {
 		totalTestPackets(t, p)
 	}

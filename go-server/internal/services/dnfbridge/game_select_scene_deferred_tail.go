@@ -450,6 +450,7 @@ func (s *Service) sendDeferredSelectSceneTail(session *gameSession, source strin
 	}
 	session.sceneBootstrapTailSent = true
 	session.sceneBootstrapTailDeferred = false
+	markCurrentCompletedTownReturnSettled(session)
 	s.logGameEvent(session, "game-select-scene-tail-active-finished",
 		"source", source,
 		"char_id", session.selectedCharacterID,
