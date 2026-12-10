@@ -1176,6 +1176,7 @@ func (s *Service) buildCurrentCompleteActivityInfoForDay(session *gameSession, c
 		s.currentPortedCatalogAt(s.gameplayNow()),
 		s.currentBattlePassEntryAvailable(),
 		s.options.mileageShopEnabled,
+		s.currentBastetOrdealActivityAvailable(),
 	)
 	if err != nil {
 		return nil, fiendWarAvailable, err

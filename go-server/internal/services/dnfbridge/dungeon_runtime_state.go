@@ -589,6 +589,9 @@ func (s *Service) prepareDungeonRuntimePlanned(
 	if err := s.validateCurrentLukeNormalThroneEntry(ctx, session, dungeon); err != nil {
 		return nil, worldmap.DungeonRoomScene{}, err
 	}
+	if err := s.validateCurrentBastetOrdealEntry(ctx, session, dungeon); err != nil {
+		return nil, worldmap.DungeonRoomScene{}, err
+	}
 	character, err := s.dungeonCharacter(ctx, session.selectedCharacterID, session)
 	if err != nil {
 		return nil, worldmap.DungeonRoomScene{}, err
@@ -705,6 +708,20 @@ func (s *Service) prepareDungeonRuntimePlanned(
 		"story_experience_rate_percent", storyExperience.RatePercent,
 		"quest_record_found", questRecordFound,
 		"body_source", "runtime_pvf_quest_connection_and_persisted_quest_state")
+	var bastetBalancedMaps map[worldmap.RoomCoordinate]int64
+	if partyPlan == nil && dnfdungeon.IsBastetOrdealRepeatableDungeonID(dungeon.ID) {
+		var balancedOK bool
+		bastetBalancedMaps, balancedOK, err = buildBastetOrdealBalancedRoomMaps(dungeon, mazeIndex, s.chooseDungeonIndex)
+		if err != nil {
+			return nil, worldmap.DungeonRoomScene{}, fmt.Errorf("build bastet balanced room maps: %w", err)
+		}
+		if balancedOK {
+			s.logGameEvent(session, "game-bastet-balanced-maze-assigned",
+				"dungeon_id", dungeon.ID,
+				"maze_index", mazeIndex,
+				"assigned_rooms", len(bastetBalancedMaps))
+		}
+	}
 	chooser := func(choice worldmap.DungeonMapChoice) (int64, error) {
 		if partyPlan != nil {
 			mapID, ok := partyPlan.maps[choice.Coordinate]
@@ -717,6 +734,13 @@ func (s *Service) prepareDungeonRuntimePlanned(
 				}
 			}
 			return 0, fmt.Errorf("party leader map %d is not a candidate for room %s", mapID, choice.Coordinate)
+		}
+		if wantMapID, ok := bastetBalancedMaps[choice.Coordinate]; ok {
+			for _, candidate := range choice.Candidates {
+				if candidate.ID == wantMapID {
+					return wantMapID, nil
+				}
+			}
 		}
 		index, chooseErr := s.chooseDungeonIndex(len(choice.Candidates))
 		if chooseErr != nil {

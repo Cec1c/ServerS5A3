@@ -35,7 +35,7 @@ func readGuildSettlementReceipt(ctx context.Context, settings r.SettingsReposito
 		return false, err
 	}
 	var receipt guildSettlementReceipt
-	if json.Unmarshal([]byte(record.Values["receipt"]), &receipt) != nil || receipt.Version != 1 || receipt.Owner != owner || receipt.ExperienceGain == 0 || receipt.PotionBonus > receipt.ExperienceGain || receipt.SPGain < 0 || receipt.TPGain < 0 ||
+	if json.Unmarshal([]byte(record.Values["receipt"]), &receipt) != nil || receipt.Version != 1 || receipt.Owner != owner || (receipt.ExperienceGain == 0 && !cmd.AllowZeroExperience) || receipt.PotionBonus > receipt.ExperienceGain || receipt.SPGain < 0 || receipt.TPGain < 0 ||
 		(receipt.GuildMileage.GuildID == 0 && receipt.GuildMileage.Amount != 0) ||
 		(receipt.GuildMileage.GuildID != 0 && receipt.GuildMileage.Amount != guild.OrdinaryDungeonMileage) {
 		return false, ErrSettlementStateInvalid
