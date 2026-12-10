@@ -964,3 +964,41 @@ func grantCurrentCeraShopPet(inventory *dnfrepo.InventoryRecord, definition dung
 	}
 	return 0, fmt.Errorf("%w: pet body slots 0-139 full", errCurrentCeraShopProductUnavailable)
 }
+
+// grantCurrentCeraShopPetArtifact 把宠物装备（宠物神器）放进宠物物品栏 140..188 段。
+//
+// 现场：商城买宠物装备提示"物品栏空间不足"，而宠物物品栏是空的——因为购买分流
+// switch 里没有 PetArtifact 分支，宠物装备掉进了主背包装备页（9..64），
+// 主背包装备页满时整单被拒，客户端把失败码 4 渲染成"物品栏空间不足"。
+func grantCurrentCeraShopPetArtifact(inventory *dnfrepo.InventoryRecord, definition dungeonDropItemDefinition) (int16, error) {
+	if inventory == nil || definition.ItemID == 0 {
+		return 0, errCurrentCeraShopProductUnavailable
+	}
+	if inventory.Slots == nil {
+		inventory.Slots = make(map[string]dnfrepo.ItemStack)
+	}
+	for slot := currentPVFPetArtifactSlotStart; slot <= currentPVFPetArtifactSlotEnd; slot++ {
+		key := fmt.Sprintf("%d:%d", currentPetInventoryListType, slot)
+		if _, occupied := inventory.Slots[key]; occupied {
+			continue
+		}
+		stack := dnfrepo.ItemStack{
+			ItemID: int64(definition.ItemID),
+			Count:  1,
+			Extra: map[string]string{
+				"source":         "cera_shop_pet_artifact",
+				"item_kind":      string(dungeonDropItemEquipment),
+				"pvf_path":       definition.PVFPath,
+				"equipment_type": definition.EquipmentType,
+			},
+		}
+		if !definition.ExpirationDate.IsZero() {
+			stack.ExpireAt = definition.ExpirationDate
+			stack.Extra["expire_time"] = strconv.FormatInt(definition.ExpirationDate.Unix(), 10)
+		}
+		inventory.Slots[key] = stack
+		return slot, nil
+	}
+	return 0, fmt.Errorf("%w: pet artifact slots %d-%d full",
+		errCurrentCeraShopProductUnavailable, currentPVFPetArtifactSlotStart, currentPVFPetArtifactSlotEnd)
+}

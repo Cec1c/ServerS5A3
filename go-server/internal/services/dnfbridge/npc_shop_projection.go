@@ -2,6 +2,7 @@ package dnfbridge
 
 import (
 	"context"
+	"longheng.io/server/internal/modules/dnf/dnfenum"
 	"errors"
 	"fmt"
 	dnfitemlock "longheng.io/server/internal/modules/dnf/itemlock"
@@ -150,6 +151,15 @@ func (s *Service) commitCurrentNPCShopBuy(ctx context.Context, session *gameSess
 	})
 	if err != nil {
 		return currentNPCShopBuyResult{}, currentNPCShopMutationError(err)
+	}
+	// 宠物栏购买后必须整表下发 list 7，否则客户端不知道新格子被占用
+	// （商城购买走的是同一条刷新路径）。
+	if currentNPCShopProductList(pricing.Definition) == currentPetInventoryListType {
+		if petBody, _, _, ok := s.buildCurrentItemListBodyForSession(ctx, session, currentPetInventoryListType); ok {
+			if sendErr := s.sendCurrentSceneItemList(session, uint16(dnfenum.CmdPacketLeaveParty), petBody); sendErr != nil {
+				return currentNPCShopBuyResult{}, sendErr
+			}
+		}
 	}
 	// Cera is the account-shared pool; the NPC shop ACK only displays it and
 	// never debits, so a read-only post-commit load is sufficient.
@@ -509,11 +519,43 @@ func currentNPCShopProductList(definition dungeonDropItemDefinition) byte {
 	if container.GuildMedal || container.GuardianGem {
 		return currentGuildMedalInventoryListType
 	}
+	// 宠物本体 / 宠物装备 / 宠物消耗品 都属于宠物物品栏（wire list 7）。
+	// 缺这条时 NPC 商店买宠物装备会按主背包处理，主背包对应分页满就报
+	// 「物品栏空间不足」，而宠物栏其实是空的（现场：奥兰商店「赐福之红羽」）。
+	if container.PetBody || container.PetArtifact || container.PetConsumable {
+		return currentPetInventoryListType
+	}
 	return dnfrepo.MainInventoryListType
 }
 
 func (s *Service) grantCurrentNPCShopProduct(inventory *dnfrepo.InventoryRecord, definition dungeonDropItemDefinition, count uint32) ([]uint16, error) {
 	container := currentPVFItemTargetContainer(definition)
+	// npcShopPetContainerRouted：宠物本体/装备/消耗品分别落到 list 7 的
+	// 0..139 / 140..188 / 189..238 段，与商城购买保持同一套容器规则。
+	switch {
+	case container.PetBody:
+		slot, err := grantCurrentCeraShopPet(inventory, definition)
+		if err != nil {
+			return nil, err
+		}
+		return []uint16{uint16(slot)}, nil
+	case container.PetArtifact:
+		slot, err := grantCurrentCeraShopPetArtifact(inventory, definition)
+		if err != nil {
+			return nil, err
+		}
+		return []uint16{uint16(slot)}, nil
+	case container.PetConsumable:
+		slots, err := grantCurrentCeraShopPetConsumable(inventory, definition, count)
+		if err != nil {
+			return nil, err
+		}
+		result := make([]uint16, len(slots))
+		for i, slot := range slots {
+			result[i] = uint16(slot)
+		}
+		return result, nil
+	}
 	if !container.GuildMedal && !container.GuardianGem {
 		return grantCurrentCeraShopProductAt(inventory, definition, count, s.gameplayNow())
 	}

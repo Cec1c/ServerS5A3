@@ -86,9 +86,23 @@ func (s *Service) handleBuffSwapRegistration(session *gameSession, body []byte, 
 	c, err := buffswap.Parse(body)
 	if current {
 		c, err = buffswap.ParseCurrent(body)
+		// 现场（char 4「猫拖车」）：客户端一次登记发 8 字节体，历史上只认 6 字节，
+		// 于是整条登记在长度校验处被拒（日志里 skill/slot 全 0 就是这个原因）。
+		// 组同步开关打开时前 2 字节是 0xb7+组号；首字节不是 0xb7 时按后 6 字节再试。
+		if err != nil && len(body) == 8 {
+			if candidate, tailErr := buffswap.ParseCurrent(body[2:]); tailErr == nil {
+				c, err = candidate, nil
+				s.logGameEvent(session, "buff-swap-body-8byte-tail", "conn_id", session.connID, "char_id", session.selectedCharacterID)
+			}
+		}
 		if session.selectedCharacterID == 0 || strings.TrimSpace(session.accountID) == "" {
 			err = buffswap.ErrInvalid
 		}
+	}
+	if err == nil && current {
+		// 当前官方客户端在"该组尚未绑定技能树"时会把 skill 填 0，而 buffswap 把
+		// skill=0 + 具体槽位视为非法（那是"取消该组"的形状）。这里按职业推导技能。
+		c = s.resolveBuffSwapRegistrationSkill(session, c)
 	}
 	if err == nil {
 		repos, ok := s.repositoryGroup()
@@ -304,4 +318,92 @@ func (s *Service) sendBuffSwapReapplyOwnedGroup(session *gameSession, source str
 		}
 	}
 	return nil
+}
+
+// buffSkillByJobEnv 按职业指定 buff 登记技能，格式 "14=40,11=84"。
+// 仅用于客户端把技能填 0 的推导；未配置时行为与改动前完全一致。
+const buffSkillByJobEnv = "DNFBRIDGE_BUFF_SKILL_BY_JOB"
+
+// parseBuffSkillByJob 解析 DNFBRIDGE_BUFF_SKILL_BY_JOB。
+func parseBuffSkillByJob(raw string) map[int64]uint16 {
+	result := map[int64]uint16{}
+	for _, pair := range strings.Split(raw, ",") {
+		pair = strings.TrimSpace(pair)
+		if pair == "" {
+			continue
+		}
+		parts := strings.SplitN(pair, "=", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		job, errJob := strconv.ParseInt(strings.TrimSpace(parts[0]), 10, 64)
+		skill, errSkill := strconv.ParseUint(strings.TrimSpace(parts[1]), 10, 16)
+		if errJob != nil || errSkill != nil || skill == 0 {
+			continue
+		}
+		result[job] = uint16(skill)
+	}
+	return result
+}
+
+// currentBuffRegistrationJob 读取角色职业；失败返回 -1。
+func (s *Service) currentBuffRegistrationJob(session *gameSession) int64 {
+	if s == nil || session == nil {
+		return -1
+	}
+	repos, ok := s.repositoryGroup()
+	if !ok || repos.Character == nil {
+		return -1
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
+	defer cancel()
+	character, found, err := repos.Character.Load(ctx, strconv.Itoa(int(session.selectedCharacterID)))
+	if err != nil || !found {
+		return -1
+	}
+	job, err := strconv.ParseInt(strings.TrimSpace(character.Job), 10, 64)
+	if err != nil {
+		return -1
+	}
+	return job
+}
+
+// resolveBuffSwapRegistrationSkill 在 skill=0 且携带具体绑定槽位时推导技能。
+//
+// 现场（角色 4「猫托车」job 14，89 级，已学 buff 技能）：客户端发来的登记命令
+// 全部 skill=0，`applyCurrentGroupRegistration` 会以 ErrInvalid 拒绝
+// （71 次全拒），因此该角色的 buff_swap_native 从未落库，每次选角都是空登记。
+//
+// 推导顺序：
+//  1. DNFBRIDGE_BUFF_SKILL_BY_JOB 里该职业的配置；
+//  2. 该角色已持久化的登记技能（有过历史登记时）；
+//  3. 都拿不到 → 保持 0，下游照旧拒绝（行为不变，日志可查）。
+func (s *Service) resolveBuffSwapRegistrationSkill(session *gameSession, c buffswap.Command) buffswap.Command {
+	if c.Skill != 0 || c.Slot >= buffswap.SlotCount {
+		return c
+	}
+	job := s.currentBuffRegistrationJob(session)
+	if byJob := parseBuffSkillByJob(os.Getenv(buffSkillByJobEnv)); job >= 0 {
+		if skill, ok := byJob[job]; ok && skill > 0 {
+			c.Skill = skill
+			s.logGameEvent(session, "buff-swap-skill-derived",
+				"source", "env_by_job", "job", job, "skill", skill)
+			return c
+		}
+	}
+	if repos, ok := s.repositoryGroup(); ok {
+		ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
+		defer cancel()
+		state, found, err := buffswap.Load(ctx, repos, strconv.Itoa(int(session.selectedCharacterID)), s.accountIDForSession(session))
+		if err == nil && found && state.Skill > 0 {
+			c.Skill = state.Skill
+			s.logGameEvent(session, "buff-swap-skill-derived",
+				"source", "persisted_state", "job", job, "skill", state.Skill)
+			return c
+		}
+	}
+	s.logGameEvent(session, "buff-swap-skill-underivable",
+		"job", job, "slot", c.Slot, "list", c.List, "index", c.Index,
+		"hint", "set DNFBRIDGE_BUFF_SKILL_BY_JOB=<job>=<skill>")
+	return c
 }
