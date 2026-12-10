@@ -172,6 +172,17 @@ func (s *Service) buildCurrentAcceptableQuestListBodyAndRecordForSession(
 	// the initial town would offer stale prerequisites before receiving the
 	// newly committed completion bitmap.
 	if hasRecord {
+		// 黄金成长胶囊直升成功后，职业选择任务可能仍挂在任务账里。只有拿到真实
+		// 胶囊使用授权的角色才会被修，修一次即落 golden_growth_profession_choices_v1 标记。
+		goldenGrowthRecord, goldenGrowthRepaired, goldenGrowthErr := s.reconcileCurrentGoldenGrowthCapsuleQuests(ctx, session, repos, catalog, character, record)
+		if goldenGrowthErr != nil {
+			s.logGameEvent(session, "game-upper-current-acceptable-quest-list-skipped",
+				"char_id", session.selectedCharacterID,
+				"reason", "golden_growth_profession_quest_repair_failed", "error", goldenGrowthErr)
+			return nil, dnfrepo.QuestRecord{}, false, false
+		}
+		record = goldenGrowthRecord
+		repaired = repaired || goldenGrowthRepaired
 		record, err = s.recoverPreviousStorySweepForSnapshot(ctx, session, record)
 		if err != nil {
 			s.logGameEvent(session, "game-upper-current-acceptable-quest-list-skipped",

@@ -50,6 +50,12 @@ type LevelUpTicketResult struct {
 	Skill             repo.SkillRecord
 	Progression       progression.ExperienceSkillPointPlan
 	QuestPlan         quest.AutoCompleteMainPlan
+	// Quest 是本次真正落库的任务账（在剧情跳过之后再叠了「主线全量/深渊/左右槽与耳环」）。
+	Quest repo.QuestRecord
+	// FamilyQuestIDs / SlotsExpanded 供刷新与日志核对：私有绝对目标券（升到 90 那类）
+	// 会额外补齐左右槽、耳环与深渊任务，并可能新增槽位。
+	FamilyQuestIDs []int64
+	SlotsExpanded  bool
 }
 
 func DecodeLevelUpTicketRequest(body []byte) (int16, byte, error) {
@@ -207,6 +213,25 @@ func ApplyLevelUpTicket(ctx context.Context, g repo.Group, tables *progression.T
 		if err != nil {
 			return err
 		}
+		// 私有绝对目标券（PVF `[private level target]`，例如「满级胶囊」1→90）会把角色
+		// 一次抬过几十级，保守剧情跳过只完成 32/774 条，左右槽/耳环与深渊也不会开。
+		// 这里按同一套「任务族全量归档」补齐。注意这枚券不改 grow_type、也不做觉醒，
+		// 所以转职/觉醒任务必须留给玩家（真档这些任务等级窗口是 15..99/50..99/75..99）。
+		finalQuests := qp.Record
+		familyQuestIDs := []int64(nil)
+		slotsExpanded := false
+		if d.TargetLevel != 0 {
+			family, err := catalog.PlanQuestFamilyAutoClear(finalQuests, &c, quest.QuestFamilyAutoClearRequest{
+				CutoffLevel: target - 1, Families: quest.GoldenGrowthQuestFamilies(), CompleteAll: true,
+				IncludeProfessionQuests: false, Now: now,
+			})
+			if err != nil {
+				return err
+			}
+			finalQuests = family.Record
+			familyQuestIDs = family.ChangedQuestIDs
+			slotsExpanded = family.SlotsExpanded
+		}
 		stack = cloneStack(stack)
 		stack.Count--
 		if stack.Count == 0 {
@@ -228,21 +253,40 @@ func ApplyLevelUpTicket(ctx context.Context, g repo.Group, tables *progression.T
 		if err := repo.SaveSkillFields(ctx, tx.Skill, skill, repo.SkillFieldPoints); err != nil {
 			return err
 		}
-		if len(qp.ChangedFields) > 0 {
-			if err := repo.SaveQuestFields(ctx, tx.Quest, qp.Record, qp.ChangedFields...); err != nil {
+		// 任务账：剧情跳过的字段集合 + 任务族归档（新增/改动的行需要 states 与 progress 两列）。
+		questFields := append([]repo.QuestField(nil), qp.ChangedFields...)
+		if len(familyQuestIDs) > 0 {
+			questFields = levelUpTicketQuestField(questFields, repo.QuestFieldStates)
+			questFields = levelUpTicketQuestField(questFields, repo.QuestFieldProgress)
+		}
+		if len(questFields) > 0 {
+			if err := repo.SaveQuestFields(ctx, tx.Quest, finalQuests, questFields...); err != nil {
 				return err
 			}
 		}
 		if !req.Revalidate() {
 			return ErrLevelUpTicket
 		}
-		result = LevelUpTicketResult{ItemID: d.ItemID, Remaining: stack.Count, ChangedSlots: []int16{req.SlotIndex}, Character: c, Skill: skill, Progression: plan, QuestPlan: qp}
+		result = LevelUpTicketResult{
+			ItemID: d.ItemID, Remaining: stack.Count, ChangedSlots: []int16{req.SlotIndex},
+			Character: c, Skill: skill, Progression: plan, QuestPlan: qp,
+			Quest: finalQuests, FamilyQuestIDs: familyQuestIDs, SlotsExpanded: slotsExpanded,
+		}
 		return nil
 	})
 	if err != nil {
 		return LevelUpTicketResult{}, err
 	}
 	return result, nil
+}
+
+func levelUpTicketQuestField(current []repo.QuestField, field repo.QuestField) []repo.QuestField {
+	for _, existing := range current {
+		if existing == field {
+			return current
+		}
+	}
+	return append(current, field)
 }
 
 func levelUpTicketStackUsable(stack repo.ItemStack, now time.Time) bool {

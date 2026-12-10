@@ -115,7 +115,7 @@ func (s *Service) handleAlignedGameCommand(session *gameSession, cmd byte, typ u
 			return handled, err
 		}
 	}
-	// 当前 EXE：主线券 169 / 按等级券 179 / 一次觉醒券 118，均走 op515。
+	// 当前 EXE：主线券 169 / 按等级券 179 / 一次觉醒券 118 / 黄金成长胶囊 190，均走 op515。
 	if typ == uint16(dnfenum.CmdPacketUseStackableAction) {
 		if cmd == byte(dnfenum.GameCmdCommand) {
 			if handled, err := s.handleGuildAuraTicketAction(session, body); handled || err != nil {
@@ -124,6 +124,9 @@ func (s *Service) handleAlignedGameCommand(session *gameSession, cmd byte, typ u
 			if handled, err := s.handleCurrentNPCFavorItem(session, body); handled || err != nil {
 				return handled, err
 			}
+		}
+		if handled, err := s.handleCurrentGoldenGrowthCapsuleUse(session, body); handled || err != nil {
+			return handled, err
 		}
 		if handled, err := s.handleCurrentPermanentWeapon(session, body); handled || err != nil {
 			return handled, err
@@ -147,6 +150,11 @@ func (s *Service) handleAlignedGameCommand(session *gameSession, cmd byte, typ u
 			return handled, err
 		}
 		if handled, err := s.handleCurrentQuestClearCouponUse(session, body); handled || err != nil {
+			return handled, err
+		}
+		// 链尾兜底：客户端的动作号来自道具定义（PVF 加载期决定），不能只信一个数字。
+		// 只有「槽位实物是 [jumping lv] 且动作号未登记」才认领，不影响上面任何动作。
+		if handled, err := s.handleCurrentGoldenGrowthCapsuleFallback(session, body); handled || err != nil {
 			return handled, err
 		}
 	}
