@@ -146,10 +146,11 @@ type currentDungeonClearRewardTail struct {
 // can be emitted; an empty source or an entirely zero reward is rejected so a
 // fabricated current-reader zero body cannot silently enter production.
 type currentDungeonClearRewardSnapshot struct {
-	CharacterID   uint16
-	CompletionKey string
-	Source        string
-	Committed     bool
+	CharacterID             uint16
+	CompletionKey           string
+	Source                  string
+	Committed               bool
+	AllowZeroCommittedValue bool
 	// These fields are transaction receipts only and are not serialized into
 	// an op35 slot whose current-EXE meaning is still unknown.
 	CommittedExperienceGain uint32
@@ -261,7 +262,7 @@ func validateCurrentDungeonClearRewardSnapshot(snapshot currentDungeonClearRewar
 			return fmt.Errorf("%w: invalid drop=%+v", errCurrentDungeonClearRewardShape, drop)
 		}
 	}
-	if !currentDungeonClearRewardHasCommittedValue(snapshot) {
+	if !snapshot.AllowZeroCommittedValue && !currentDungeonClearRewardHasCommittedValue(snapshot) {
 		return fmt.Errorf("%w: committed snapshot contains no reward value", errCurrentDungeonClearRewardShape)
 	}
 	return nil

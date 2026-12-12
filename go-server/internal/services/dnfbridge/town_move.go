@@ -231,6 +231,11 @@ func (s *Service) handleTownSetUserAreaWithCommit(session *gameSession, body []b
 		s.logTownSetUserAreaBlocked(session, request, "current_epic_road_activity_unavailable")
 		return nil
 	}
+	if int64(request.TownID) == currentBastetOrdealTownID && currentTown != currentBastetOrdealTownID &&
+		s.currentBastetOrdealResourcesAvailable() && !s.currentBastetOrdealActivityAvailable() {
+		s.logTownSetUserAreaBlocked(session, request, "current_bastet_ordeal_activity_unavailable")
+		return nil
+	}
 	townCrossTownPortalRequest = request.LooksLikeTownCrossTownPortalSelection(currentTown)
 	townSeriaRoomPortalRequest = request.LooksLikeTownSeriaRoomPortalSelection(currentTown, area.MapPath)
 	townTransportRequest = townTransportRequest || townCrossTownPortalRequest || townSeriaRoomPortalRequest

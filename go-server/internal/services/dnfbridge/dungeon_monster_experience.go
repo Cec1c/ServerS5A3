@@ -166,6 +166,9 @@ func currentDungeonMonsterExperienceAwardFor(
 		weight = float32(runtime.Dungeon.Metadata.ExperienceIncreasingPoint.Value)
 	}
 	weight *= float32(currentDungeonStoryExperienceMultiplier(runtime))
+	if currentDungeonAllowsZeroClearExperience(runtime) {
+		weight = 0
+	}
 	if !currentDungeonMonsterExperienceFiniteNonNegative(weight) {
 		return currentDungeonMonsterExperienceAward{}, fmt.Errorf(
 			"%w: dungeon weight=%v",

@@ -2,7 +2,11 @@ package worldmap
 
 // DungeonUseFatigueOnlyStartKey is the DGN declaration whose integer payload
 // charges fatigue once when a dungeon run starts instead of once per room.
-const DungeonUseFatigueOnlyStartKey = "use fatigue only start dungeon"
+const (
+	DungeonUseFatigueOnlyStartKey          = "use fatigue only start dungeon"
+	DungeonNoExperienceMonsterAndResultKey = "no experience monster and result"
+	DungeonDisableClearRewardKey           = "disable clear reward"
+)
 
 var dungeonCoreSections = stringSet(
 	"name", "explain", "cutscene image", "minimap image", "entering title",
@@ -49,6 +53,8 @@ var dungeonFlagSections = stringSet(
 	"ignore default dungeon clear",
 	"inferno dungeon",
 	"friendly agit dungeon",
+	DungeonNoExperienceMonsterAndResultKey,
+	DungeonDisableClearRewardKey,
 )
 
 var dungeonTextSections = stringSet(
