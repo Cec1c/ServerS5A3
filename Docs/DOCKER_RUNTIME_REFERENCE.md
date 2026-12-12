@@ -114,6 +114,7 @@ DNFBRIDGE_DUNGEON_TOURNAMENT=vendor
 | `DNFBRIDGE_TOWN_NPC_EVENT_CATALOG` | `"on"` | 下发城镇活动 NPC 目录附加项（同时使活动 2395 红尾乔纳森默认开启） |
 | `DNFBRIDGE_LOGIN_AREA_GATES` | `"strict"` | 登录落点按角色已解锁区域门槛严格校验 |
 | `DNFBRIDGE_HOTKEY_SEEDED_LAYOUT` | `"off"` | 关闭自定义种子键位覆盖，保持客户端原生键位布局 |
+| `DNFBRIDGE_HOTKEY_ACCOUNT_SYNC` | `"off"` | 开启账号级键位同步：保存一次后重放到同账号其他角色，新角色继承最近布局（见 [账号级键位同步](HOTKEY_ACCOUNT_SYNC.md)） |
 | `DNFBRIDGE_SKILL_SWITCH_CANDIDATE_PAIRS` / `DNFBRIDGE_SKILL_SWITCH_DOWNLINK_SHAPE` / `DNFBRIDGE_SKILL_SWITCH_ANSWER_AT_SCENE_READY` | `"off"` | 双天赋/技能切换下行实验项保持保守关闭 |
 | `DNFBRIDGE_LOGIN_SKILL_SWITCH_LOADOUT_AFTER_COMMIT` | `"before_transition_only"` | 仅在切场景前应用登录后技能切换配装，避免过图竞态 |
 | `DNFBRIDGE_PEER_SKILL_PAGE_TOWN` | `"off"` | 城镇非战斗场景不重复广播队友技能页切换 |
@@ -190,3 +191,10 @@ docker compose -p servers5a3-local -f runtime/docker/compose.json exec -T server
 - 数据库连接串（`DNFBRIDGE_ACCOUNT_API_DSN`、`database_password`、`root_password`）；
 - 管理令牌、代理密钥、登录签名密钥（`admin_token`、`player_admin_secret`、`player_proxy_secret` 等；注：`DNFBRIDGE_ACCOUNT_API_LOGIN_TOKEN=true` 仅为布尔开关，不是密钥）；
 - 服务器真实公网/内网 IP、域名、SSH 凭据与个人目录路径。
+
+### 团本通关播报和公会经验书
+
+在实例的 `runtime_compatibility` 中按需配置。未设置时两项均关闭。
+
+- `DNFBRIDGE_RAID_CLEAR_ANNOUNCEMENT` 接受 `off`、`raid` 或 `all`。`raid` 通知结算名单中仍在线的角色，`all` 通知同一服务进程的所有在线频道。启用前须验证客户端支持 626。结算回滚不会触发播报，投递队列满时可以丢弃通知。
+- `DNFBRIDGE_GUILD_LEVEL_LADDER` 使用运营方已核实的公会各级累计经验门槛。十进制无符号整数从 0 开始，严格递增，使用英文逗号分隔。存档经验和等级不一致、已经满级或缺少门槛时，拒绝使用公会书，不扣除物品。这个选项不会迁移存量等级。
