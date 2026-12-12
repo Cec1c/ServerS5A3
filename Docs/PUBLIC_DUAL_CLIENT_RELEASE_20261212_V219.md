@@ -77,7 +77,7 @@ V219 服务端将新版名望数据写入 `CFR1[0x1E0..0x1FF]`（`FAM1` 扩展�
 | --- | ---: | --- |
 | `ServerS5A3-V219-PackA-NoSwordGhost-20261212.zip` | 190269332 | `41b67683cc4154d7e9bc23767b1718bab06ae639c8c05855c5b81c3ce3965243` |
 | `ServerS5A3-V219-PackB-WithSwordGhost-20261212.zip` | 1018579455 | `0a7dbf3987e7f7703e3b15754ecfb647ea1611cf75efb7005d43269de161bd23` |
-| Release `SHA256SUMS.txt` | 2472 | `00bd0b719c25ba4fee54a1dc9623a71a73bae0cf3dd35ef94135ea1fa4144b19` |
+| Release `SHA256SUMS.txt` | 2450 | `95a6dfff16a51457a0c0385c141cfa889ac0d9e72b5555d4d5a09e1f146668c3` |
 | Pack A `DNF.exe` | 113922048 | `1cfb21eb2e26f5ef2d4b684113580b4de05ac7299aba2b4c5e320ef9e7909493` |
 | Pack A `Script.pvf` | 131912945 | `7ae3ce7cdd178152322d3c40e3518a907c82b33b17d413d302b0e40ec875dcd5` |
 | Pack B `DNF.exe` | 114200576 | `ae61fffd92fae795f29f28c2869c66b293592fe9f59eb7698321737dbda7f304` |
