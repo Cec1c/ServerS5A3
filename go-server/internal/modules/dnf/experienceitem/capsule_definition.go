@@ -166,9 +166,6 @@ func ParseCapsule(id int64, doc *pvf.Document) (Capsule, bool, error) {
 		return Capsule{}, false, nil
 	}
 
-	if err := validateCapsuleSections(doc); err != nil {
-		return Capsule{}, true, err
-	}
 	statusTokens, found, err := uniqueSectionTokens(doc, "increase status type")
 	if err != nil || !found {
 		return Capsule{}, true, fmt.Errorf("%w: item=%d increase status section", ErrCapsule, id)
@@ -178,87 +175,90 @@ func ParseCapsule(id int64, doc *pvf.Document) (Capsule, bool, error) {
 		return Capsule{}, true, err
 	}
 
+	definition, err := parseCapsuleDefinition(id, doc, Capsule{Kind: kind, Amount: amount, Bands: bands})
+	return definition, true, err
+}
+
+func parseCapsuleDefinition(id int64, doc *pvf.Document, capsule Capsule) (Capsule, error) {
+	if err := validateCapsuleSections(doc); err != nil {
+		return Capsule{}, err
+	}
 	stackable, found, err := uniqueSectionTokens(doc, "stackable type")
 	if err != nil || !found || !isCapsuleETCVariant(stackable) {
-		return Capsule{}, true, fmt.Errorf("%w: item=%d stackable type must be [etc] 0 or 1", ErrCapsule, id)
+		return Capsule{}, fmt.Errorf("%w: item=%d stackable type must be [etc] 0 or 1", ErrCapsule, id)
 	}
 
 	minimumLevel, err := parseCapsuleLevel(doc, "minimum level", 1, true)
 	if err != nil {
-		return Capsule{}, true, err
+		return Capsule{}, err
 	}
 	maximumLevel, err := parseCapsuleLevel(doc, "maximum level", 255, false)
 	if err != nil {
-		return Capsule{}, true, err
+		return Capsule{}, err
 	}
 
 	jobsTokens, found, err := uniqueSectionTokens(doc, "usable job")
 	if err != nil || !found {
-		return Capsule{}, true, fmt.Errorf("%w: item=%d usable job section", ErrCapsule, id)
+		return Capsule{}, fmt.Errorf("%w: item=%d usable job section", ErrCapsule, id)
 	}
 	jobs, err := parseCapsuleJobs(jobsTokens, false)
 	if err != nil || len(jobs) == 0 {
-		return Capsule{}, true, fmt.Errorf("%w: item=%d usable jobs: %v", ErrCapsule, id, err)
+		return Capsule{}, fmt.Errorf("%w: item=%d usable jobs: %v", ErrCapsule, id, err)
 	}
 
 	excludedTokens, excludedFound, err := uniqueSectionTokens(doc, "impossible jobs")
 	if err != nil {
-		return Capsule{}, true, err
+		return Capsule{}, err
 	}
 	var excluded []string
 	if excludedFound {
 		excluded, err = parseCapsuleJobs(excludedTokens, true)
 		if err != nil {
-			return Capsule{}, true, err
+			return Capsule{}, err
 		}
 	}
 
 	placesTokens, placesFound, err := uniqueSectionTokens(doc, "action usable place")
 	if err != nil {
-		return Capsule{}, true, err
+		return Capsule{}, err
 	}
 	places, err := parseCapsulePlaces(placesTokens, placesFound)
 	if err != nil {
-		return Capsule{}, true, err
+		return Capsule{}, err
 	}
 
 	growTokens, growFound, err := uniqueSectionTokens(doc, "usable first growtype")
 	if err != nil {
-		return Capsule{}, true, err
+		return Capsule{}, err
 	}
 	firstGrowTypes, err := parseFirstGrowTypes(growTokens, growFound)
 	if err != nil {
-		return Capsule{}, true, err
+		return Capsule{}, err
 	}
 
 	coolTimeMS, err := parseCapsuleCoolTime(doc)
 	if err != nil {
-		return Capsule{}, true, err
+		return Capsule{}, err
 	}
 	disallowHardcore, err := parseImpossibleContents(doc)
 	if err != nil {
-		return Capsule{}, true, err
+		return Capsule{}, err
 	}
 
-	capsule := Capsule{
-		ItemID:           id,
-		PVFPath:          doc.Path,
-		Kind:             kind,
-		Amount:           amount,
-		MinimumLevel:     minimumLevel,
-		MaximumLevel:     maximumLevel,
-		Jobs:             jobs,
-		ExcludedJobs:     excluded,
-		Places:           places,
-		FirstGrowTypes:   firstGrowTypes,
-		CoolTimeMS:       coolTimeMS,
-		DisallowHardcore: disallowHardcore,
-		Bands:            bands,
-	}
+	capsule.ItemID = id
+	capsule.PVFPath = doc.Path
+	capsule.MinimumLevel = minimumLevel
+	capsule.MaximumLevel = maximumLevel
+	capsule.Jobs = jobs
+	capsule.ExcludedJobs = excluded
+	capsule.Places = places
+	capsule.FirstGrowTypes = firstGrowTypes
+	capsule.CoolTimeMS = coolTimeMS
+	capsule.DisallowHardcore = disallowHardcore
 	if err := capsule.Validate(); err != nil {
-		return Capsule{}, true, err
+		return Capsule{}, err
 	}
-	return capsule, true, nil
+	return capsule, nil
 }
 
 var capsuleSectionNames = map[string]struct{}{

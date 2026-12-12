@@ -490,3 +490,40 @@ func TestCurrentExperienceCapsuleDungeonSynchronizesRuntime(t *testing.T) {
 		t.Fatalf("next dungeon skill read=%+v persisted=%+v err=%v", loadedSkill, afterSkill, err)
 	}
 }
+
+func TestCurrentCharacterExperienceBookCommitsThroughOp30(t *testing.T) {
+	s, session, repos := experienceCapsuleBridgeFixture(t, experienceCapsuleBridgeFixedID, 50, 1000)
+	source := experienceCapsuleBridgeSyntheticPVF()
+	source["stackable/stackable.lst"] += "1034 `book_exp1.stk`\n"
+	source["stackable/book_exp1.stk"] = "[name]\n`经验书`\n[explain]\n`使用后， 可以增加100点经验值。`\n" +
+		"[usable job]\n`[all]`\n[/usable job]\n[minimum level]\n1\n[stackable type]\n`[etc]` 1\n[use wav]\n`EXPERIENCE_UP_ITEM`\n"
+	catalog, err := newPVFDungeonDropCatalog(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.pvfItemCatalog = catalog
+	ctx := context.Background()
+	bag, _, err := repos.Inventory.Load(ctx, "29")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stack := bag.Slots["0:9"]
+	stack.ItemID = 1034
+	stack.Extra["pvf_path"] = "stackable/book_exp1.stk"
+	bag.Slots["0:9"] = stack
+	if err := repos.Inventory.Save(ctx, bag); err != nil {
+		t.Fatal(err)
+	}
+	experienceCapsuleBridgeAssertSuccess(t, experienceCapsuleBridgeCall(t, s, session), 50, 1100)
+	after, _, err := repos.Inventory.Load(ctx, "29")
+	if err != nil {
+		t.Fatal(err)
+	}
+	character, _, err := repos.Character.Load(ctx, "29")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if character.Stats["exp"] != 1100 || after.Slots["0:9"].Count != stack.Count-1 {
+		t.Fatalf("experience=%d remaining=%d", character.Stats["exp"], after.Slots["0:9"].Count)
+	}
+}
