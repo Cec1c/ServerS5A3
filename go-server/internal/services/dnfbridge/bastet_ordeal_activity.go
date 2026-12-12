@@ -122,8 +122,15 @@ func validateCurrentBastetOrdealActivity(source dnfpvf.Source) error {
 }
 
 func (s *Service) currentBastetOrdealActivityAvailable() bool {
-	return s != nil && (s.activityControls == nil || s.activityControls.Enabled(currentBastetOrdealEventID)) &&
+	return s != nil && s.options.bastetOrdealEnabled &&
+		(s.activityControls == nil || s.activityControls.Enabled(currentBastetOrdealEventID)) &&
 		s.currentBastetOrdealResourcesAvailable()
+}
+
+// Town 112 can remain in a partial V220 pack even if the tutorial routes are missing.
+func (s *Service) currentBastetOrdealTownClosed(townID int64) bool {
+	return townID == currentBastetOrdealTownID && s.options.currentClientVersion == "official-24.9" &&
+		!s.currentBastetOrdealActivityAvailable()
 }
 
 func (s *Service) currentBastetOrdealResourcesAvailable() bool {

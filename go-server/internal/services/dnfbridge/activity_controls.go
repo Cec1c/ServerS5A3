@@ -30,13 +30,15 @@ func (s *Service) initializeActivityControls(ctx context.Context) error {
 		{ID: 2365, Name: "竞技大赛（马战竞猜）", Description: "开启原生竞猜界面、赛事状态及下注流程。", Source: "当前PVF马战活动表 / 原生事件2365", DefaultEnabled: s.joustEventEnabled()},
 		{ID: 2395, Name: "红尾乔纳森", Description: "开启中央公园地铁中心NPC红尾乔纳森的可见性。", Source: "npc/476_jonathan.npc [open visible event]2395", DefaultEnabled: s.currentSpendTimeCatalogIncludesTownNpcEvent()},
 	}
-	if s.currentBastetOrdealResourcesAvailable() {
-		definitions = append(definitions, onlineevent.ControlDefinition{
-			ID: currentBastetOrdealEventID, Name: "2018巴斯泰托的试炼（太阳之城）",
-			Description: "开放探险家阿尔法、太阳之城、王室陵墓及埃欧塔商店。",
-			Source:      "npc/chn_bastetordel_alpa_move.npc / town 112 / 原生活动2471", DefaultEnabled: true,
-		})
-	}
+	// Keep the saved selection recognizable even when this launch lacks the switch or PVF.
+	bastetAvailable := s.options.bastetOrdealEnabled && s.currentBastetOrdealResourcesAvailable()
+	definitions = append(definitions, onlineevent.ControlDefinition{
+		ID: currentBastetOrdealEventID, Name: "2018巴斯泰托的试炼（太阳之城）",
+		Description:    "开放探险家阿尔法、太阳之城、王室陵墓及埃欧塔商店。",
+		Source:         "npc/chn_bastetordel_alpa_move.npc / town 112 / 原生活动2471",
+		DefaultEnabled: bastetAvailable,
+		Unavailable:    !bastetAvailable,
+	})
 	definitions = append(definitions, currentImageTownActivityDefinitions()...)
 	controls, err := onlineevent.NewControls(ctx, repos.Settings, definitions)
 	if err != nil {

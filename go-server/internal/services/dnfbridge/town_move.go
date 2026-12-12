@@ -231,8 +231,7 @@ func (s *Service) handleTownSetUserAreaWithCommit(session *gameSession, body []b
 		s.logTownSetUserAreaBlocked(session, request, "current_epic_road_activity_unavailable")
 		return nil
 	}
-	if int64(request.TownID) == currentBastetOrdealTownID && currentTown != currentBastetOrdealTownID &&
-		s.currentBastetOrdealResourcesAvailable() && !s.currentBastetOrdealActivityAvailable() {
+	if currentTown != currentBastetOrdealTownID && s.currentBastetOrdealTownClosed(int64(request.TownID)) {
 		s.logTownSetUserAreaBlocked(session, request, "current_bastet_ordeal_activity_unavailable")
 		return nil
 	}

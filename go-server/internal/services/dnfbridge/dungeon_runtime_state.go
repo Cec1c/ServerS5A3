@@ -712,7 +712,7 @@ func (s *Service) prepareDungeonRuntimePlanned(
 		"quest_record_found", questRecordFound,
 		"body_source", "runtime_pvf_quest_connection_and_persisted_quest_state")
 	var bastetBalancedMaps map[worldmap.RoomCoordinate]int64
-	if partyPlan == nil && dnfdungeon.IsBastetOrdealRepeatableDungeonID(dungeon.ID) && s.currentBastetOrdealResourcesAvailable() {
+	if partyPlan == nil && dnfdungeon.IsBastetOrdealRepeatableDungeonID(dungeon.ID) && s.currentBastetOrdealActivityAvailable() {
 		var balancedOK bool
 		bastetBalancedMaps, balancedOK, err = buildBastetOrdealBalancedRoomMaps(dungeon, mazeIndex, s.chooseDungeonIndex)
 		if err != nil {

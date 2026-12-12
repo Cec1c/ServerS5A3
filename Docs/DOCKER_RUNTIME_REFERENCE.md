@@ -192,11 +192,12 @@ docker compose -p servers5a3-local -f runtime/docker/compose.json exec -T server
 - 管理令牌、代理密钥、登录签名密钥（`admin_token`、`player_admin_secret`、`player_proxy_secret` 等；注：`DNFBRIDGE_ACCOUNT_API_LOGIN_TOKEN=true` 仅为布尔开关，不是密钥）；
 - 服务器真实公网/内网 IP、域名、SSH 凭据与个人目录路径。
 
-### 团本通关播报和公会经验书
+### 团本通关播报、巴斯泰托的试炼和公会经验书
 
-在实例的 `runtime_compatibility` 中按需配置。未设置时两项均关闭。
+在实例的 `runtime_compatibility` 中按需配置。未设置时以下功能均关闭。推荐模板明确将播报与试炼设为 `off`。更新配置后运行 `deploy/docker/manage.sh prepare` 并重建服务容器。
 
 - `DNFBRIDGE_RAID_CLEAR_ANNOUNCEMENT` 接受 `off`、`raid` 或 `all`。`raid` 通知结算名单中仍在线的角色，`all` 通知同一服务进程的所有在线频道。启用前须验证客户端支持 626。结算回滚不会触发播报，投递队列满时可以丢弃通知。
+- `DNFBRIDGE_BASTET_ORDEAL_ENABLED` 接受 `off` 或 `on`。仅在开启且[配套资源](V220_PR_CANDIDATES.md)校验通过时提供活动 2471。管理员已保存的关闭设置仍然有效。关闭总开关或暂时移除资源会隐藏活动，并保留已保存的选择。
 - `DNFBRIDGE_GUILD_LEVEL_LADDER` 使用运营方已核实的公会各级累计经验门槛。十进制无符号整数从 0 开始，严格递增，使用英文逗号分隔。存档经验和等级不一致、已经满级或缺少门槛时，拒绝使用公会书，不扣除物品。这个选项不会迁移存量等级。
 
 #### V220 通关播报的客户端验证

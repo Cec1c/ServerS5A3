@@ -770,7 +770,7 @@ func (s *Service) commitCurrentDungeonSettlementWithPotion(
 		}
 	}
 	var bastetPolicy *dnfdungeon.BastetOrdealPolicy
-	if dnfdungeon.IsBastetOrdealDungeonID(runtime.Dungeon.ID) && s.currentBastetOrdealResourcesAvailable() {
+	if dnfdungeon.IsBastetOrdealDungeonID(runtime.Dungeon.ID) && s.currentBastetOrdealActivityAvailable() {
 		policy := currentBastetOrdealPolicy()
 		bastetPolicy = &policy
 	}
