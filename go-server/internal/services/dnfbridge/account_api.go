@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	dnffame "longheng.io/server/internal/modules/dnf/fame"
 	"net"
 	"net/http"
 	"regexp"
@@ -68,11 +69,12 @@ type accountAPIServer struct {
 	// patchPayloadDir 是 /patch/* 那套端点的负载目录（DNFBRIDGE_PATCH_DIR）。
 	patchPayloadDir string
 
-	service *Service
-	dsn     string
-	db      *sql.DB
-	http    *http.Server
-	udpEcho *launcherUDPEcho
+	service     *Service
+	dsn         string
+	db          *sql.DB
+	http        *http.Server
+	webviewHTTP *http.Server
+	udpEcho     *launcherUDPEcho
 
 	rateMu   sync.Mutex
 	rateHits map[string][]time.Time
@@ -160,7 +162,14 @@ func (s *Service) startAccountAPI(ctx context.Context) error {
 		return err
 	}
 
+	signer, err := dnffame.NewTokenSigner(s.options.fameWebSecret, dnffame.DefaultTokenTTL)
+	if err != nil {
+		_ = db.Close()
+		return fmt.Errorf("initialize fame web signer: %w", err)
+	}
+	s.fameWebSigner = signer
 	mux := http.NewServeMux()
+	api.registerFameRankRoutes(mux)
 	mux.HandleFunc("/api/status", api.handleStatus)
 	mux.HandleFunc("/api/diagnostics/context", api.handleLauncherDiagnostics)
 	mux.HandleFunc("/api/diagnostics/netcheck", api.handleLauncherNetcheck)
@@ -201,9 +210,22 @@ func (s *Service) startAccountAPI(ctx context.Context) error {
 		_ = db.Close()
 		return fmt.Errorf("listen account API %s: %w", listen, err)
 	}
+	var webviewListener net.Listener
+	if address := strings.TrimSpace(s.options.webviewPublicListen); address != "" {
+		webviewListener, err = net.Listen("tcp", address)
+		if err != nil {
+			_ = listener.Close()
+			_ = db.Close()
+			return fmt.Errorf("listen fame web API %s: %w", address, err)
+		}
+		api.webviewHTTP = &http.Server{Addr: address, Handler: api.webviewPublicHandler(), ReadHeaderTimeout: accountAPIReadHeaderTimeout, ReadTimeout: accountAPIReadTimeout, WriteTimeout: 15 * time.Second, IdleTimeout: accountAPIIdleTimeout}
+	}
 	if s.options.diagUDPEchoPort != 0 {
 		api.udpEcho = newLauncherUDPEcho(s, s.options.diagUDPEchoPort)
 		if err := api.udpEcho.start(ctx, s.options.gameListenHost); err != nil {
+			if webviewListener != nil {
+				_ = webviewListener.Close()
+			}
 			_ = listener.Close()
 			_ = db.Close()
 			return err
@@ -213,6 +235,15 @@ func (s *Service) startAccountAPI(ctx context.Context) error {
 	s.accountAPI = api
 	s.mu.Unlock()
 
+	if webviewListener != nil {
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			if err := api.webviewHTTP.Serve(webviewListener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				s.logWarn("fame web API stopped unexpectedly", "error", err)
+			}
+		}()
+	}
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
@@ -242,6 +273,9 @@ func (s *Service) stopAccountAPI() error {
 	var err error
 	if api.http != nil {
 		err = api.http.Shutdown(shutdownCtx)
+	}
+	if api.webviewHTTP != nil {
+		err = errors.Join(err, api.webviewHTTP.Shutdown(shutdownCtx))
 	}
 	if api.db != nil {
 		err = errors.Join(err, api.db.Close())
@@ -598,4 +632,14 @@ func writeAccountAPIJSON(w http.ResponseWriter, status int, payload accountAPIRe
 
 func writeAccountAPIError(w http.ResponseWriter, status int, message string) {
 	writeAccountAPIJSON(w, status, accountAPIResponse{OK: false, Message: message})
+}
+
+// webviewPublicHandler exposes only the read-only fame page, badges, and leaderboard.
+func (a *accountAPIServer) webviewPublicHandler() http.Handler {
+	mux := http.NewServeMux()
+	a.registerFameRankRoutes(mux)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		mux.ServeHTTP(w, r)
+	})
 }

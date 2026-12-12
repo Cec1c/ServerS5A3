@@ -1,6 +1,7 @@
 package dnfbridge
 
 var currentGameplayModules = mustGameplayModuleRegistry(
+	fameRankWebGameplayModule(),
 	weddingGameplayModule(),
 	chatGameplayModule(),
 	aikenUpgradeGameplayModule(),

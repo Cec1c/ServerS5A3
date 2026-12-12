@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	dnffame "longheng.io/server/internal/modules/dnf/fame"
 	"net"
 	"strconv"
 	"strings"
@@ -49,6 +50,18 @@ import (
 
 // Service 是 DNF 最新客户端 bridge 的生命周期组件。
 type Service struct {
+	privateCombatCache privateCombatSnapshotCache
+	fameRulesMu        sync.Mutex
+	fameRules          dnffame.Rules
+	fameRulesLoaded    bool
+	famePartSetMu      sync.Mutex
+	famePartSetCache   map[uint32]int64
+	fameEnchantMu      sync.Mutex
+	fameEnchantCache   map[fameEnchantCacheKey]dnffame.EnchantStats
+	fameRankMu         sync.Mutex
+	fameRankSyncMu     sync.Mutex
+	fameLeaderboard    *dnffame.Leaderboard
+	fameWebSigner      *dnffame.TokenSigner
 	// Initialized under mu; tokens cover only background presence DB reads.
 	guildPresenceRefreshSem chan struct{}
 	secretShops             currentSecretShopCatalogState

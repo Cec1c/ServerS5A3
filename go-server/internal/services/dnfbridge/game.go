@@ -21,6 +21,7 @@ import (
 )
 
 type gameSession struct {
+	fameWebLastRequest            time.Time
 	hellPartyRewardDegradedLogged atomic.Bool
 	blackDiamondCoinQueued        atomic.Bool                   // bounded selected-owner delivery event
 	npcShopDiagnostics            currentNPCShopDiagnosticState // separately locked, bounded per connection

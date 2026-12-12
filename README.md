@@ -31,6 +31,8 @@
 | **史诗分解不弹无色/灵魂结果框（V210+）、城镇非队友加载慢或异常（V211+）** | 漏开与新版客户端配套的服务端显示模式 | 设 `"disjoint_epic_display": "paired-v1"` 与 `"town_display_only": "on"` |
 | **公会排行/红包/守护神/精髓无法使用，或深渊锁槽、组队进图掉线/顺序错乱** | 公会子系统默认全关，且未注入 `runtime_compatibility` 23 项协议与兼容开关 | 配套旧实例可运行 `prepare --apply-recommended` 补齐缺项，再核对显式关闭项 |
 | **NPC 赠礼（好感度 op812）不刷新、黑钻 188 疲劳 / 加百利商店缺失** | 服务端提交过旧，或客户端/PVF 未同步到 2026-11-15 公开批次 | 拉取最新 `master` 重新构建，安装[累计公开配套包](Docs/PUBLIC_FEATURE_DEPLOYMENT_20261123.md)并核验全部六项组件 |
+| **战力/名望侧栏仍显示旧战力，或名望显示 `--`** | V218 显示旧战力；新版名望面板需要配套 V219 EXE/NPK 与包含 FAM1 的服务端 | 核对实际 EXE/NPK 与同包 PVF；V219 连接旧服务端时显示 `--`，升级服务端后查看 8 项名望。规则可用 `DNFBRIDGE_FAME_RULES_PATH` 覆盖，默认不排除任何账号 |
+| **点击「全服排行」无法加载** | 未开放独立排行端口或玩家通告 URL 不可达 | 设置 `"webview_public_port": 17003`，重跑配置生成器并开放该端口；反代/NAT 可设 `"webview_public_base_url": "https://fame.example.com"`，该域名只代理排行端口。7001/17002/18111 保持回环；无需开放账号/管理接口 |
 | **凯莉强化直播间点击无响应或未开启** | 服务端已内置完整原生协议，但原版 90CN 客户端缺少对应下行放行逻辑，默认保守关闭（`reference_drop`） | 配套客户端 **74B RX 放行补丁** 后，在 `runtime_compatibility` 中显式设 `"DNFBRIDGE_UPGRADE_ROOM_REPLY": "native"` 并重跑 `up`（详见 [Docker 运行配置参考](Docs/DOCKER_RUNTIME_REFERENCE.md#4-runtime_compatibility-兼容与性能开关)） |
 
 完整的环境变量映射与线上运行进程只读核对脚本见 **[Docker 运行配置与脱敏参考](Docs/DOCKER_RUNTIME_REFERENCE.md)** 及参考文件 [`deploy/templates/docker-server.redacted.env`](deploy/templates/docker-server.redacted.env)。

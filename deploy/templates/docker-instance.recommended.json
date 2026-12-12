@@ -1,4 +1,6 @@
 {
+  "webview_public_port": 0,
+  "webview_public_base_url": "",
   "client_version": "official-24.9",
   "body_codec": "plaintext",
   "client_body_codec": "plaintext",

@@ -658,6 +658,9 @@ type options struct {
 	epicPiecePush epicPiecePushMode
 
 	// 远程部署用的公网账号 API（启动器注册/登录 + 按来源 IP 绑定账号）。
+	fameWebBaseURL           string
+	fameWebSecret            string
+	webviewPublicListen      string
 	accountAPIListen         string
 	diagUDPEchoPort          int
 	diagUDPReservedAddresses []string
@@ -944,6 +947,9 @@ func optionsFromConfig(cfg config.ServiceConfig) options {
 			envString(equipMode0RepositoryMemoEnv, equipMode0RepositoryMemoReuse),
 		),
 
+		fameWebBaseURL:           envString("DNFBRIDGE_FAME_WEB_BASE_URL", ""),
+		fameWebSecret:            envString("DNFBRIDGE_FAME_WEB_SECRET", ""),
+		webviewPublicListen:      envString("DNFBRIDGE_WEBVIEW_PUBLIC_LISTEN", ""),
 		accountAPIListen:         envString("DNFBRIDGE_ACCOUNT_API_LISTEN", defaultAccountAPIListen),
 		diagUDPEchoPort:          launcherUDPEchoPortFromEnv(),
 		diagUDPReservedAddresses: []string{cfg.Service.PublicAddr, cfg.Service.PrivateAddr, cfg.Admin.Listen},

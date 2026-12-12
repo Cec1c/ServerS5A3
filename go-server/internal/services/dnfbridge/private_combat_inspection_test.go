@@ -23,6 +23,9 @@ func TestPrivateFeatureCombatInspectionUsesTargetAndDoesNotExposePresets(t *test
 	if len(body) != 512 || body[6] != 6 || binary.LittleEndian.Uint32(body[16:]) != uint32(b.selectedCharacterID) {
 		t.Fatal("inspection returned wrong identity")
 	}
+	if _, _, _, _, ok := ParseCharacterFameFromCFR1(body); !ok {
+		t.Fatal("peer inspection missing FAM1 snapshot")
+	}
 	for i, v := range body[256:416] {
 		if v != 0 {
 			t.Fatalf("private presets or inventory leaked at %d", i+256)

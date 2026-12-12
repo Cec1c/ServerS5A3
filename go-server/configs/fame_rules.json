@@ -1,0 +1,265 @@
+{
+  "Version": 2,
+  "RankThresholds": [
+    2500,
+    5000,
+    7500,
+    10000,
+    12500,
+    14500
+  ],
+  "RankNames": [
+    "探索",
+    "开拓",
+    "无畏",
+    "征服",
+    "战绝",
+    "英杰",
+    "武炼"
+  ],
+  "ExcludedAccountIDs": [],
+  "Equipment": {
+    "RarityBase": {
+      "0": 105,
+      "1": 185,
+      "2": 275,
+      "3": 375,
+      "4": 555,
+      "5": 415,
+      "6": 485
+    },
+    "TitleRarityBase": {
+      "0": 90,
+      "1": 165,
+      "2": 270,
+      "3": 420,
+      "4": 600,
+      "5": 420,
+      "6": 525
+    },
+    "TitleItemOverrides": {
+      "400339004": 90,
+      "400339005": 90
+    },
+    "LevelMinFactor": 0.4,
+    "LevelCap": 90,
+    "GradeWeight": 0.5,
+    "GradeCap": 100,
+    "SetBonusByPieces": {
+      "2": 90,
+      "3": 210,
+      "5": 420,
+      "6": 480,
+      "9": 630
+    }
+  },
+  "Craft": {
+    "ArmorReinforce": [
+      0,
+      8,
+      16,
+      25,
+      35,
+      46,
+      58,
+      72,
+      88,
+      106,
+      125,
+      155,
+      195,
+      240,
+      290,
+      345
+    ],
+    "ArmorReinforceStepAfter": 60,
+    "WeaponReinforce": [
+      0,
+      12,
+      24,
+      38,
+      54,
+      72,
+      92,
+      115,
+      145,
+      180,
+      220,
+      280,
+      360,
+      455,
+      560,
+      675
+    ],
+    "WeaponReinforceStepAfter": 120,
+    "ArmorAmplify": [
+      0,
+      14,
+      28,
+      44,
+      62,
+      82,
+      104,
+      128,
+      154,
+      182,
+      210,
+      260,
+      320,
+      390,
+      470,
+      560
+    ],
+    "ArmorAmplifyStepAfter": 95,
+    "WeaponAmplify": [
+      0,
+      18,
+      36,
+      56,
+      78,
+      104,
+      132,
+      164,
+      200,
+      240,
+      285,
+      360,
+      450,
+      555,
+      670,
+      800
+    ],
+    "WeaponAmplifyStepAfter": 135,
+    "WeaponForge": [
+      0,
+      20,
+      42,
+      68,
+      98,
+      132,
+      170,
+      215,
+      270
+    ],
+    "WeaponForgeStepAfter": 55
+  },
+  "Enchant": {
+    "ElementalBase": 100,
+    "ElementalPerPoint": 6,
+    "AllElementalBonus": 3,
+    "DualElementalBonus": 1,
+    "NonElementalMin": 15,
+    "NonElementalCap": 95,
+    "EquipAttackWeight": 1.4,
+    "PrimaryStatWeight": 1.05,
+    "CriticalWeight": 6.5,
+    "SkillLevelBase": 50,
+    "SkillLevelPerLevel": 15,
+    "ElementalInflictScore": 45,
+    "UtilityBase": 25,
+    "FallbackScore": 30
+  },
+  "Emblem": {
+    "RarityBase": {
+      "0": 15,
+      "1": 25,
+      "2": 40,
+      "3": 60,
+      "4": 80,
+      "5": 60,
+      "6": 80
+    },
+    "PlatinumScore": 115
+  },
+  "Avatar": {
+    "NormalSlot": 8,
+    "AdvancedSlot": 14,
+    "RareSkySlot": 22,
+    "SkinNormal": 14,
+    "SkinRare": 20,
+    "AuraRarityBase": {
+      "0": 12,
+      "1": 18,
+      "2": 24,
+      "3": 30,
+      "4": 30,
+      "5": 30,
+      "6": 30
+    },
+    "WeaponAvatarNormal": 16,
+    "WeaponAvatarRare": 22,
+    "Sky8SetBonus": 50,
+    "Full8SetBonus": 25,
+    "Part5SetBonus": 12
+  },
+  "Pet": {
+    "RarityBase": {
+      "0": 25,
+      "1": 40,
+      "2": 70,
+      "3": 95,
+      "4": 120,
+      "5": 95,
+      "6": 110
+    },
+    "LevelWeight": 0,
+    "LevelCap": 0,
+    "ArtifactRarityBase": {
+      "0": 8,
+      "1": 14,
+      "2": 22,
+      "3": 32,
+      "4": 44,
+      "5": 32,
+      "6": 40
+    }
+  },
+  "Medal": {
+    "RarityBase": {
+      "0": 8,
+      "1": 15,
+      "2": 24,
+      "3": 36,
+      "4": 60,
+      "5": 36,
+      "6": 52
+    },
+    "Reinforce": [
+      0,
+      2,
+      5,
+      8,
+      12,
+      16,
+      22,
+      28,
+      36,
+      44,
+      54,
+      64,
+      76
+    ],
+    "ReinforceStepAfter": 12,
+    "GemRarityBase": {
+      "0": 5,
+      "1": 9,
+      "2": 14,
+      "3": 20,
+      "4": 28,
+      "5": 20,
+      "6": 25
+    }
+  },
+  "CollectBox": {
+    "BeadRarityBase": {
+      "0": 5,
+      "1": 7,
+      "2": 9,
+      "3": 12,
+      "4": 17,
+      "5": 12,
+      "6": 15
+    },
+    "MaxBeadsPerBox": 10
+  }
+}

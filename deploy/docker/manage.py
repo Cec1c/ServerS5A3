@@ -12,6 +12,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = ROOT / "runtime" / "docker"
@@ -56,6 +57,8 @@ def checked_channel_catalog(catalog, channel_path):
     return catalog
 
 BUFF_GROUP_SYNC_KEY = "DNFBRIDGE_BUFF_GROUP_SYNC"
+# Populate only with the verified final Pack A/B DNF.exe digests during V219 release assembly.
+V219_FAME_CLIENTS = frozenset()
 RAID_SHOP_CLIENTS = frozenset((
     "a853463e2e6b05b6a0f779a8fa27c0787432331b29c517d331574820d3cf43cf",
     "e3e1b2bb2fdf689a82216923d1516505c606cc4ec56cfc81fa1bab527dd52ef8",
@@ -64,7 +67,8 @@ RAID_SHOP_CLIENTS = frozenset((
     "19233532acda5b6cea91e70662157a34dac769f6a5755222fe04fbd8cd41019f",
     "1b457d1e7e77a844279529adf25158eb236caaaf924a08b560e3076e48f3b400",  # V218 Pack A
     "670f9d2309e7fff918e0e88846f9c34a19c40851bf0d9d10084febb6bf279e77",  # V218 Pack B
-))
+    "b04b5a4d6c0f4957787130da3eb842a24943c9f802d9e292ff57f5ed91329258",  # V218 Pack B Dec-05
+)) | V219_FAME_CLIENTS
 TAG_BUFF_CLIENTS = frozenset((
     "40657c19955dc2f594fc2221ef91044170d86406ba6fd193cdb1839877f28cb0",
     "58e51fba3258a9499e77caedaea16a6d9f38904054e10edd91564e24894547c4",
@@ -146,6 +150,29 @@ def diagnostic_udp_echo_port(config, catalog, bootstrap_port, relay_count):
     if value in reserved or 30000 <= value < 30000 + relay_count:
         raise ValueError("diag_udp_echo_port overlaps a reserved listener or relay range")
     return value
+
+
+def webview_public_settings(config, catalog, bootstrap_port, relay_count):
+    port = config.get("webview_public_port", 0)
+    if type(port) is not int or (port != 0 and not 1024 <= port <= 65535):
+        raise ValueError("webview_public_port must be 0 or an integer from 1024 to 65535")
+    gm = config.get("gm_port", 0)
+    if type(gm) is not int or not 0 <= gm <= 65535:
+        raise ValueError("gm_port reservation must be an integer from 0 to 65535")
+    reserved = {7001, 17002, 18111, 3306, bootstrap_port, gm, config.get("diag_udp_echo_port", 0)} | set(catalog["ports"])
+    if port and (port in reserved or 30000 <= port < 30000 + relay_count):
+        raise ValueError("webview_public_port overlaps a reserved listener or relay range")
+    base = config.get("webview_public_base_url", "")
+    if not isinstance(base, str) or any(ord(ch) < 32 or ord(ch) == 127 for ch in base):
+        raise ValueError("webview_public_base_url must be an HTTP(S) origin")
+    base = base.strip().rstrip("/")
+    if base:
+        parsed = urlsplit(base)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path:
+            raise ValueError("webview_public_base_url must be an HTTP(S) origin without credentials or path")
+        if parsed.port is not None and not 1 <= parsed.port <= 65535:
+            raise ValueError("webview_public_base_url port is invalid")
+    return port, base
 
 
 def selected_client_protocol_env(config, buff_group_sync):
@@ -595,6 +622,7 @@ def generate(c, catalog):
     game_token = management_token(c)
     bind_host, advertised_host, bootstrap_port = player_endpoints(c, catalog)
     diag_port = diagnostic_udp_echo_port(c, catalog, bootstrap_port, relay_count)
+    webview_port, webview_base_url = webview_public_settings(c, catalog, bootstrap_port, relay_count)
     debug_pprof_enabled = c.get("debug_pprof_enabled", False)
     if type(debug_pprof_enabled) is not bool:
         raise ValueError("debug_pprof_enabled must be a boolean")
@@ -695,6 +723,10 @@ create_databases = false
     }
     if game_token:
         env["DNFBRIDGE_PLAYER_ADMIN_SECRET"] = game_token
+    if webview_port:
+        env["DNFBRIDGE_WEBVIEW_PUBLIC_LISTEN"] = f"{c['server_ip']}:{webview_port}"
+    if webview_base_url:
+        env["DNFBRIDGE_FAME_WEB_BASE_URL"] = webview_base_url
     if diag_port:
         env["DNFBRIDGE_DIAG_UDP_ECHO_PORT"] = str(diag_port)
     if buff_swap_reapply is not None:
@@ -737,6 +769,7 @@ create_databases = false
                        "depends_on": {"db": {"condition": "service_healthy"}}, "mem_limit": c.get("server_memory_limit", "4g"), "logging": logging,
                        "networks": {"private": {"ipv4_address": c["server_ip"]}},
                        "ports": [f"127.0.0.1:{p}:{p}/tcp" for p in (7001, 17002, 18111)] +
+                                ([f"{bind_host}:{webview_port}:{webview_port}/tcp"] if webview_port else []) +
                                 [f"{bind_host}:{p}:{p}/tcp" for p in catalog["ports"]] +
                                 [f"{bind_host}:30000-{29999 + relay_count}:30000-{29999 + relay_count}/udp"] +
                                 ([f"{bind_host}:{diag_port}:{diag_port}/udp"] if diag_port else []),
