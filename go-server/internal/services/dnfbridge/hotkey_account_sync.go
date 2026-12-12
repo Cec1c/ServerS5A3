@@ -23,6 +23,12 @@ const (
 
 var hotkeyAccountLockSeed = maphash.MakeSeed()
 
+// Game options and quick chat replace the whole game-option record. Keep
+// the account policy and templates out of their read-modify-write cycle.
+func accountHotkeySyncScope(accountID string) string {
+	return "account:" + strings.TrimSpace(accountID) + ":hotkey_sync"
+}
+
 // Serialize hotkey writes and policy changes for the same account in this service.
 func (s *Service) lockAccountHotkeys(accountID string) func() {
 	lock := &s.hotkeyAccountLocks[maphash.String(hotkeyAccountLockSeed, accountID)%uint64(len(s.hotkeyAccountLocks))]
@@ -73,7 +79,7 @@ func (s *Service) adminAccountHotkeyMode(ctx context.Context, accountID, mode st
 	}
 	ctx, cancel := context.WithTimeout(ctx, createWriteTimeout)
 	defer cancel()
-	scope := accountGameOptionScope(accountID)
+	scope := accountHotkeySyncScope(accountID)
 	if strings.TrimSpace(mode) == "" {
 		record, _, err := repos.Settings.Load(ctx, scope)
 		if err != nil {
@@ -120,7 +126,7 @@ func usableAccountHotkeyLayout(blob []byte) bool {
 
 // Normal and Creator configurations use separate native key banks.
 func hotkeyTemplateKey(ctx context.Context, repo dnfrepo.CharacterRepository, accountID, id string) string {
-	character, found, err := dnfrepo.LoadCharacterMirrorStats(ctx, repo, id)
+	character, found, err := dnfrepo.LoadCharacterMirrorStats(ctx, repo, id, "delete_flag")
 	if err != nil || !found || character.CharacterID != id || character.AccountID != accountID || character.Stats["delete_flag"] != 0 {
 		return ""
 	}
@@ -146,7 +152,7 @@ func (s *Service) syncHotkeyConfigToAccount(session *gameSession, accountID, sou
 	ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
 	defer cancel()
 
-	scope := accountGameOptionScope(accountID)
+	scope := accountHotkeySyncScope(accountID)
 	settings, _, err := repos.Settings.Load(ctx, scope)
 	if err != nil || currentAccountHotkeySyncMode(settings) != hotkeySyncModeAll {
 		return
@@ -207,7 +213,7 @@ func (s *Service) seedHotkeyConfigForNewCharacter(session *gameSession, created 
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
 	defer cancel()
-	record, found, err := repos.Settings.Load(ctx, accountGameOptionScope(created.AccountID))
+	record, found, err := repos.Settings.Load(ctx, accountHotkeySyncScope(created.AccountID))
 	if err != nil || !found || currentAccountHotkeySyncMode(record) != hotkeySyncModeAll {
 		return
 	}

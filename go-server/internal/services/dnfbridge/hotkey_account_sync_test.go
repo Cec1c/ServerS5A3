@@ -114,7 +114,7 @@ func TestHotkeyAccountSyncReplaysAccountCharacters(t *testing.T) {
 	if _, found := hotkeySettingValue(t, repos, characterHotkeyConfigScope("7"), "hotkey_config_hex"); found {
 		t.Fatalf("other accounts must not receive the layout")
 	}
-	master, found := hotkeySettingValue(t, repos, accountGameOptionScope("account-1"), accountHotkeyMasterKey)
+	master, found := hotkeySettingValue(t, repos, accountHotkeySyncScope("account-1"), accountHotkeyMasterKey)
 	if !found || master != encoded {
 		t.Fatalf("account master = %q (found=%v), want %q", master, found, encoded)
 	}
@@ -155,7 +155,7 @@ func TestHotkeyAccountSyncHonoursSingleMode(t *testing.T) {
 	if _, found := hotkeySettingValue(t, repos, characterHotkeyConfigScope("20"), "hotkey_config_hex"); found {
 		t.Fatalf("single mode must not propagate to other characters")
 	}
-	if _, found := hotkeySettingValue(t, repos, accountGameOptionScope("account-1"), accountHotkeyMasterKey); found {
+	if _, found := hotkeySettingValue(t, repos, accountHotkeySyncScope("account-1"), accountHotkeyMasterKey); found {
 		t.Fatalf("single mode must not rewrite the account master layout")
 	}
 }
@@ -208,7 +208,7 @@ func TestHotkeyNewCharacterSeedDisabledByDefault(t *testing.T) {
 	service, session, repos := hotkeyAccountSyncFixture(t)
 	// Seed the account master directly; the seed step must stay inert when the
 	// feature switch is off.
-	if err := service.saveAccountGameOptionValues(session, "account-1", map[string]string{
+	if err := service.saveSettingsValues(session, accountHotkeySyncScope("account-1"), map[string]string{
 		accountHotkeyMasterKey: hex.EncodeToString([]byte("I01\t87\nI02\t65\n")),
 	}); err != nil {
 		t.Fatalf("seed account master: %v", err)
@@ -230,7 +230,7 @@ func TestHotkeyNewCharacterSingleAfterAll(t *testing.T) {
 	service, session, repos := hotkeyAccountSyncFixture(t)
 	ctx := context.Background()
 	service.syncHotkeyConfigToAccount(session, "account-1", "19", []byte("I01\t87\nI02\t65\n"))
-	if _, found := hotkeySettingValue(t, repos, accountGameOptionScope("account-1"), accountHotkeyMasterKey); !found {
+	if _, found := hotkeySettingValue(t, repos, accountHotkeySyncScope("account-1"), accountHotkeyMasterKey); !found {
 		t.Fatal("fixture did not create an account template")
 	}
 	if _, err := service.adminAccountHotkeyMode(ctx, "account-1", "single"); err != nil {
@@ -272,7 +272,7 @@ func TestHotkeyAccountSyncRequiresValidPolicyAndSourceSave(t *testing.T) {
 			t.Setenv(hotkeyAccountSyncEnv, "on")
 			service, session, repos := hotkeyAccountSyncFixture(t)
 			adapted := repos
-			scope := accountGameOptionScope("account-1")
+			scope := accountHotkeySyncScope("account-1")
 			switch name {
 			case "disabled":
 				t.Setenv(hotkeyAccountSyncEnv, "off")
@@ -343,10 +343,10 @@ func TestHotkeySyncRejectsUnusableNativeConfiguration(t *testing.T) {
 		if _, found := hotkeySettingValue(t, repos, characterHotkeyConfigScope("20"), "hotkey_config_hex"); found {
 			t.Errorf("invalid layout propagated: %d bytes", len(blob))
 		}
-		if _, found := hotkeySettingValue(t, repos, accountGameOptionScope("account-1"), accountHotkeyMasterKey); found {
+		if _, found := hotkeySettingValue(t, repos, accountHotkeySyncScope("account-1"), accountHotkeyMasterKey); found {
 			t.Errorf("invalid master: %d bytes", len(blob))
 		}
-		if err := service.saveAccountGameOptionValues(session, "account-1", map[string]string{accountHotkeyMasterKey: hex.EncodeToString([]byte(blob))}); err != nil {
+		if err := service.saveSettingsValues(session, accountHotkeySyncScope("account-1"), map[string]string{accountHotkeyMasterKey: hex.EncodeToString([]byte(blob))}); err != nil {
 			t.Fatal(err)
 		}
 		created := dnfrepo.CharacterRecord{AccountID: "account-1", CharacterID: "21", Job: "0", Level: 1}
@@ -375,5 +375,59 @@ func TestHotkeySyncKeepsCreatorLayoutSeparate(t *testing.T) {
 	s.syncHotkeyConfigToAccount(p, "account-1", "21", []byte("I01\t90\n"))
 	if got, _ := hotkeySettingValue(t, r, characterHotkeyConfigScope("20"), "hotkey_config_hex"); got != hex.EncodeToString([]byte("I01\t87\n")) {
 		t.Error("normal bank overwritten by Creator")
+	}
+}
+
+func TestHotkeyAccountSyncSurvivesStaleGameOptionSave(t *testing.T) {
+	t.Setenv(hotkeyAccountSyncEnv, "on")
+	service, session, repos := hotkeyAccountSyncFixture(t)
+	ctx := context.Background()
+	const account = "account-1"
+	// A quick-chat save can read the full game-option record before op198
+	// and the admin update, then replace that record after both return.
+	if err := service.saveAccountGameOptionValues(session, account, map[string]string{"source": "current_exe_op197"}); err != nil {
+		t.Fatal(err)
+	}
+	stale, found, err := repos.Settings.Load(ctx, accountGameOptionScope(account))
+	if err != nil || !found {
+		t.Fatal("missing initial game options", err)
+	}
+	blob := []byte("I01\t87\n")
+	service.syncHotkeyConfigToAccount(session, account, "19", blob)
+	if _, err := service.adminAccountHotkeyMode(ctx, account, "single"); err != nil {
+		t.Fatal(err)
+	}
+	stale.Values["quickchat_bank0_hex"] = "abcd"
+	if err := repos.Settings.Save(ctx, stale); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := service.adminAccountHotkeyMode(ctx, account, ""); err != nil || got != "single" {
+		t.Errorf("game option save lost hotkey policy: %q, %v", got, err)
+	}
+	if _, err := service.adminAccountHotkeyMode(ctx, account, "all"); err != nil {
+		t.Fatal(err)
+	}
+	created := dnfrepo.CharacterRecord{AccountID: account, CharacterID: "21", Job: "2", Level: 1}
+	if err := repos.Character.Save(ctx, created); err != nil {
+		t.Fatal(err)
+	}
+	service.seedHotkeyConfigForNewCharacter(session, created)
+	if got, _ := hotkeySettingValue(t, repos, characterHotkeyConfigScope("21"), "hotkey_config_hex"); got != hex.EncodeToString(blob) {
+		t.Errorf("game option save lost hotkey template: %q", got)
+	}
+}
+
+func TestHotkeyAccountSyncRechecksSoftDeletedCharacter(t *testing.T) {
+	t.Setenv(hotkeyAccountSyncEnv, "on")
+	service, session, repos := hotkeyAccountSyncFixture(t)
+	deleted := dnfrepo.CharacterRecord{CharacterID: "20", AccountID: "account-1", Job: "1", Level: 60, Stats: map[string]int64{"delete_flag": 1}}
+	if err := repos.Character.Save(context.Background(), deleted); err != nil {
+		t.Fatal(err)
+	}
+	repos.Character = hotkeyStaleCharacterList{repos.Character}
+	service.repositoryProvider = func() (dnfrepo.Group, bool) { return repos, true }
+	service.syncHotkeyConfigToAccount(session, "account-1", "19", []byte("I01\t87\n"))
+	if _, found := hotkeySettingValue(t, repos, characterHotkeyConfigScope("20"), "hotkey_config_hex"); found {
+		t.Fatal("stale account list caused a write to a deleted character")
 	}
 }
