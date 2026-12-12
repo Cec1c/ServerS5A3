@@ -43,6 +43,7 @@ class RecommendedInstanceTemplateTests(unittest.TestCase):
             "DNFBRIDGE_BUFF_SWAP_REAPPLY=on\n",
             "DNFBRIDGE_DISJOINT_EPIC_DISPLAY=paired-v1\n",
             "DNFBRIDGE_TOWN_DISPLAY_ONLY=on\n",
+            "DNFBRIDGE_CHANNEL_ADVERTISE_SERVER_INDEX=1\n",
             "DNFBRIDGE_EXPERIMENTAL_PEAK=on\n",
             "DNFBRIDGE_HELL_BLOCKED_SLOTS=on\n",
             "DNFBRIDGE_DUNGEON_ENTRY_SELECTION_MODE=allow\n",

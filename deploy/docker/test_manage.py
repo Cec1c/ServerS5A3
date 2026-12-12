@@ -251,6 +251,77 @@ class DeploymentBoundaries(unittest.TestCase):
             self.assertEqual(services["server"]["ports"][3], "10.90.0.1:10006:10006/tcp")
             self.assertIn("GOMEMLIMIT=2500MiB", (Path(directory) / "server.env").read_text())
 
+    def test_runtime_compatibility_accepts_upgrade_room_pvf_image_queue_and_fame_rules(self):
+        valid = {
+            "DNFBRIDGE_UPGRADE_ROOM_REPLY": "reference_drop",
+            "DNFBRIDGE_PVF_IMAGE": "off",
+            "DNFBRIDGE_EVENT_QUEUE_SIZE": "1024",
+            "DNFBRIDGE_FAME_RULES_PATH": "/runtime/configs/custom_fame_rules.json",
+        }
+        with tempfile.TemporaryDirectory() as directory, patch.object(manage, "RUNTIME", Path(directory)):
+            manage.generate(self.gm_config() | {"runtime_compatibility": valid}, {"ports": [10006]})
+            env = dict(line.split("=", 1) for line in (Path(directory) / "server.env").read_text().splitlines())
+            for key, value in valid.items():
+                self.assertEqual(env.get(key), value)
+        invalid_cases = [
+            {"DNFBRIDGE_UPGRADE_ROOM_REPLY": "invalid"},
+            {"DNFBRIDGE_PVF_IMAGE": "maybe"},
+            {"DNFBRIDGE_EVENT_QUEUE_SIZE": "16"},
+            {"DNFBRIDGE_EVENT_QUEUE_SIZE": "4096"},
+            {"DNFBRIDGE_EVENT_QUEUE_SIZE": "abc"},
+            {"DNFBRIDGE_FAME_RULES_PATH": "/etc/passwd"},
+            {"DNFBRIDGE_FAME_RULES_PATH": "/runtime/../etc/fame.json"},
+            {"DNFBRIDGE_FAME_RULES_PATH": "/runtime/configs/fame.json\nINJECT=1"},
+        ]
+        for bad in invalid_cases:
+            with self.subTest(bad=bad), tempfile.TemporaryDirectory() as directory, patch.object(manage, "RUNTIME", Path(directory)):
+                with self.assertRaises(ValueError):
+                    manage.generate(self.gm_config() | {"runtime_compatibility": bad}, {"ports": [10006]})
+                self.assertEqual(list(Path(directory).iterdir()), [])
+
+    def test_prepare_copies_sibling_pvf_image_when_present(self):
+        channel_path = manage.CHANNEL_TABLE
+        raw_channel = channel_path.read_bytes()
+        import re
+        ports = [10000 + int(v) for v in re.findall(rb"(?m)^[ \t]*(\d+)[ \t]+`<chn_channel_info_[^`]+>`", raw_channel)]
+        fake_report = json.dumps({
+            "sha256": manage.CHANNEL_TABLE_SHA256,
+            "source": "external:channel.override.etc",
+            "channels": 120,
+            "ports": ports,
+        })
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            src_dir = root / "src"
+            src_dir.mkdir()
+            src_pvf = src_dir / "Script.pvf"
+            src_img = src_dir / "Script.pvf.img"
+            src_pvf.write_bytes(b"PVF-TEST")
+            src_img.write_bytes(b"PVFIMG01-TEST")
+            runtime = root / "runtime"
+            args = Namespace(
+                host_ip="192.168.1.50",
+                client_dir=None,
+                pvf=str(src_pvf),
+                channel_info=None,
+                public_host=None,
+                apply_recommended=False,
+                buff_group_sync=None,
+                black_diamond_secret_shop=None,
+            )
+            with patch.object(manage, "RUNTIME", runtime), \
+                 patch.object(manage, "check_network"), \
+                 patch.object(manage, "run", return_value=fake_report), \
+                 patch("socket.socket"):
+                manage.prepare(args)
+            copied_img = runtime / "data" / "Script.pvf.img"
+            self.assertTrue(copied_img.is_file())
+            self.assertEqual(copied_img.read_bytes(), b"PVFIMG01-TEST")
+            manifest = json.loads((runtime / "data" / "manifest.json").read_text())
+            self.assertEqual(manifest["pvf_image_sha256"], manage.digest(src_img))
+            env = (runtime / "server.env").read_text()
+            self.assertIn("DNFBRIDGE_CHANNEL_ADVERTISE_SERVER_INDEX=1\n", env)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -29,12 +29,13 @@
 | **积分没有入账或商城余额不刷新** | 旧实例保留了关闭配置，或实际客户端没有 427 号余额通知接收能力 | 按[积分与 Buff 配对步骤](Docs/BUFF_GROUP_DEPLOYMENT.md#积分商城与-buff-配对)核对服务端开关和实际 EXE |
 | **双组 Buff 登记不保存、切图清空或换装不重算** | 未开启双组 Buff 同步或换装重算开关，或客户端与开关未配对 | 配套[当前累计客户端](Docs/PUBLIC_FEATURE_DEPLOYMENT_20261123.md)设 `"buff_group_sync": "on"` 与 `"buff_swap_reapply": "on"`（详见 [Buff 部署说明](Docs/BUFF_GROUP_DEPLOYMENT.md)） |
 | **史诗分解不弹无色/灵魂结果框（V210+）、城镇非队友加载慢或异常（V211+）** | 漏开与新版客户端配套的服务端显示模式 | 设 `"disjoint_epic_display": "paired-v1"` 与 `"town_display_only": "on"` |
-| **公会排行/红包/守护神/精髓无法使用，或深渊锁槽、组队进图掉线/顺序错乱** | 公会子系统默认全关，且未注入 `runtime_compatibility` 23 项协议与兼容开关 | 配套旧实例可运行 `prepare --apply-recommended` 补齐缺项，再核对显式关闭项 |
+| **公会排行/红包/守护神/精髓无法使用，或深渊锁槽、组队进图掉线/顺序错乱** | 公会子系统默认全关，且未注入 `runtime_compatibility` 推荐协议与兼容开关 | 配套旧实例可运行 `prepare --apply-recommended` 补齐缺项，再核对显式关闭项 |
+| **组队频繁异常/退队残留/无法重组，且公会创建认证区服下拉框为空** | 旧 Docker 默认 `channel_advertise_server=0`（`route == 0`），导致配套 V176–V219 客户端 `.prsafe` 全部 5 处 `cmp dword ptr [esi+70h], 1` 组队记录保护/修复补丁（`0x06EC5007`/`0x06EC50E3`/`0x06EC5207`/`0x06EC52A4`/`0x06EC52B8`）全部被跳过，同时建会下拉框（`1..249`）不枚举 `0` | 新实例推荐预设已默认设 `"channel_advertise_server": 1`（`DNFBRIDGE_CHANNEL_ADVERTISE_SERVER_INDEX=1`）；旧实例修改为 `1` 并重跑 `up` 前，须先确认所用登录器支持目录区服 `1`（如 PurpleMagic 配置 `ChannelServerId=1`；详见 [公会与区服说明](Docs/GUILD_FOUNDATION.md#区服与登录入口)） |
 | **NPC 赠礼（好感度 op812）不刷新、黑钻 188 疲劳 / 加百利商店缺失** | 服务端提交过旧，或客户端/PVF 未同步到 2026-11-15 公开批次 | 拉取最新 `master` 重新构建，安装[累计公开配套包](Docs/PUBLIC_FEATURE_DEPLOYMENT_20261123.md)并核验全部六项组件 |
 | **战力/名望侧栏仍显示旧战力，或名望显示 `--`** | V218 客户端显示旧战力；新版名望侧栏需要配套 V219 EXE/NPK 与包含 FAM1 的最新服务端 | 直接覆盖 [V219 双版本累计包](Docs/PUBLIC_DUAL_CLIENT_RELEASE_20261212_V219.md) 并同步服务端同包 `DNF.exe`/`Script.pvf`；V219 连旧服时显示 `--` 不崩溃，升级服务端后显示 8 项名望。规则可用 `DNFBRIDGE_FAME_RULES_PATH` 覆盖，默认不排除任何账号 |
 | **点击「全服排行」无法加载** | 未开放独立只读排行端口或玩家通告 URL 不可达 | 设置 `"webview_public_port": 17003`，重跑配置生成器并开放该端口；反代/NAT 可设 `"webview_public_base_url": "https://fame.example.com"`，该域名只代理排行端口。7001/17002/18111 保持回环；无需开放账号/管理接口 |
 | **剑影进图闪退或误装早期 12-04 Pack B 增量包** | 客户端仍在使用 2026-12-04 早期 Pack B（`DNF.exe` `670f9d23...`），或与 Pack A 混装/缺基础 DLL | 核对 `DNF.exe` SHA-256，直接覆盖最新 **V219 Pack B 累计包**（`DNF.exe` `ae61fffd...`，已内置 12-05 剑影进图热修与基础 DLL），并确保服务端使用同包 `DNF.exe` 与 `Script.pvf` |
-| **凯莉强化直播间异常或原版客户端需关闭** | 服务端默认已开启完整原生强化直播协议（`native`），需配套客户端 **74B RX 放行补丁** | 如使用未打补丁的原版 90CN 客户端，可在 `runtime_compatibility` 中显式设 `"DNFBRIDGE_UPGRADE_ROOM_REPLY": "reference_drop"` 并重跑 `up` 关闭回包（详见 [Docker 运行配置参考](Docs/DOCKER_RUNTIME_REFERENCE.md#4-runtime_compatibility-兼容与性能开关)） |
+| **凯莉强化直播间异常或 V219 / 原版客户端需关闭** | 服务端默认已开启完整原生强化直播协议（`native`），需配套客户端 **74B RX 放行补丁**；当前公开 **V219 Pack A/B** 尚未内置该 74B RX 客户端补丁（及黑魔塔 78B UDP 空指针防护） | 若使用 V219 或未打补丁的原版 90CN 客户端且遇到强化直播异常，可在 `runtime_compatibility` 中显式设 `"DNFBRIDGE_UPGRADE_ROOM_REPLY": "reference_drop"` 并重跑 `up` 关闭回包（详见 [Docker 运行配置参考](Docs/DOCKER_RUNTIME_REFERENCE.md#4-runtime_compatibility-兼容与性能开关)） |
 
 完整的环境变量映射与线上运行进程只读核对脚本见 **[Docker 运行配置与脱敏参考](Docs/DOCKER_RUNTIME_REFERENCE.md)** 及参考文件 [`deploy/templates/docker-server.redacted.env`](deploy/templates/docker-server.redacted.env)。
 
@@ -84,7 +85,7 @@ curl http://127.0.0.1:17002/api/status
 > `prepare` 生成的频道引导（`7001`）与账号 API（`17002`）默认仅绑定宿主机 `127.0.0.1`（不直接对外暴露）。局域网或公网玩家不能直连这两个端口，请通过 [PurpleMagic 玩家网关](https://github.com/Cec1c/PurpleMagic) 或 SSH 端口转发接入，详见[《玩家怎么连进来》](Docs/BUILD_AND_DEPLOY.md#玩家怎么连进来)。
 
 > [!TIP]
-> 如果在 **4 核 16 GiB** 同机混跑游戏服务与 MariaDB，可在 `runtime/docker/instance.json` 额外加入 `"performance_profile": "shared-4c-16g"`（自动配置游戏容器 `10g` / `GOMEMLIMIT=8GiB`、数据库容器 `3g` / InnoDB 缓冲池 `1g`）；百人负载还可通过管理维护命令初始化公会持久指纹触发器与升级奖励恢复索引，详见 [优化表结构维护](Docs/OPTIMIZATION_SCHEMA_MAINTENANCE.md) 与 [热点路径说明](Docs/PERFORMANCE_HOT_PATHS_20261114.md)。
+> 如果在 **4 核 16 GiB** 同机混跑游戏服务与 MariaDB，可在 `runtime/docker/instance.json` 额外加入 `"performance_profile": "shared-4c-16g"`（自动配置游戏容器 `10g` / `GOMEMLIMIT=8GiB`、数据库容器 `3g` / InnoDB 缓冲池 `1g`）；若希望把直接解析 `Script.pvf` 的约 2 GiB 常驻内存与启动耗时大幅压低，可用仓库内 [`tools/rust-pvf-imgc/`](tools/rust-pvf-imgc/) 预先生成同目录 `Script.pvf.img` 只读 mmap 镜像（`prepare --pvf` 会自动带入，详见 [PVF 预编译只读镜像](Docs/BUILD_AND_DEPLOY.md#pvf-预编译只读镜像scriptpvfimg可选推荐)）。百人负载还可通过管理维护命令初始化公会持久指纹触发器与升级奖励恢复索引，详见 [优化表结构维护](Docs/OPTIMIZATION_SCHEMA_MAINTENANCE.md) 与 [热点路径说明](Docs/PERFORMANCE_HOT_PATHS_20261114.md)。
 
 ## 当前活动开放与赛马关闭说明
 

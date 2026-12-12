@@ -13,6 +13,7 @@
   "disjoint_epic_display": "paired-v1",
   "town_display_only": "on",
   "channel_directory_owner_range": "u8",
+  "channel_advertise_server": 1,
   "guild_ranking_enabled": true,
   "guild_essence_enabled": true,
   "guild_hongbao_enabled": true,
