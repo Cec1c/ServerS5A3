@@ -197,6 +197,15 @@ func (s *Service) buildCurrentAcceptableQuestListBodyAndRecordForSession(
 		s.logGameEvent(session, "game-upper-current-acceptable-quest-list-skipped", "reason", "epic350_prerequisite_resource_mismatch", "error", policyErr)
 		return nil, dnfrepo.QuestRecord{}, false, false
 	}
+	if character.CharacterID == strconv.Itoa(int(session.selectedCharacterID)) && strings.TrimSpace(character.AccountID) == s.accountIDForSession(session) &&
+		record.CharacterID == character.CharacterID && s.currentBastetOrdealResourcesAvailable() {
+		withBastet, err := catalog.WithBastetOrdealEvent2471Eligibility(eligibility, s.currentBastetOrdealActivityAvailable())
+		if err != nil {
+			s.logGameEvent(session, "game-bastet-ordeal-quests-unavailable", "error", err)
+		} else {
+			eligibility = withBastet
+		}
+	}
 	// 每日任务的跨日投影必须和本次会话的玩法时钟一致，不能另取墙上时钟。
 	result := catalog.QuestListAt(eligibility, record, s.gameplayNow())
 	body := buildCurrentAcceptableQuestListBody(character.Level, result.IDs)

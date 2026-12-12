@@ -174,6 +174,7 @@ type options struct {
 	packetLogEnabled         bool
 	goldDiagnosticCharID     int
 	mileageShopEnabled       bool
+	bastetOrdealEnabled      bool
 	packetLogPath            string
 	accountID                string
 	accountPrefix            string
@@ -799,6 +800,7 @@ func optionsFromConfig(cfg config.ServiceConfig) options {
 		packetLogEnabled:       envBool("DNFBRIDGE_PACKET_LOG", false),
 		goldDiagnosticCharID:   envInt("DNFBRIDGE_GOLD_DIAGNOSTIC_CHARACTER", 0),
 		mileageShopEnabled:     envBool("DNFBRIDGE_MILEAGE_SHOP_ENABLED", false),
+		bastetOrdealEnabled:    envBool("DNFBRIDGE_BASTET_ORDEAL_ENABLED", false),
 		packetLogPath:          envString("DNFBRIDGE_PACKET_LOG_PATH", "logs/packet_log.txt"),
 		accountID:              envString("DNFBRIDGE_ACCOUNT_ID", ""),
 		accountPrefix:          envString("DNFBRIDGE_ACCOUNT_PREFIX", defaultAccountPrefix),

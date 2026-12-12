@@ -270,7 +270,8 @@ func (s *Service) publishGuildTeleport(p *currentGuildTeleport, phase byte) erro
 func (s *Service) prepareGuildTeleport(ctx context.Context, p *currentGuildTeleport) (guild.TeleportQuery, error) {
 	q := guild.TeleportQuery{RequestID: p.id, GuildID: p.guildID, Initiator: r.GuildOwner{AccountID: s.accountIDForSession(p.leader.session), CharacterID: strconv.Itoa(int(p.leader.character))}, Destination: guild.TeleportLocation{Town: int64(p.request.town), Area: int64(p.request.area), X: int64(p.request.x), Y: int64(p.request.y), Direction: int64(p.request.direction)}}
 	area, found := s.townArea(q.Destination.Town, q.Destination.Area)
-	if !found || townMapPathLooksLikeSeria(area.MapPath) || townMapPathLooksLikeGuildHall(area.MapPath) || p.request.town == 10 {
+	if !found || townMapPathLooksLikeSeria(area.MapPath) || townMapPathLooksLikeGuildHall(area.MapPath) ||
+		p.request.town == 10 || s.currentBastetOrdealTownClosed(q.Destination.Town) {
 		return q, guild.ErrTeleportUnavailable
 	}
 	q.MinimumLevel = int(area.MinLevel)

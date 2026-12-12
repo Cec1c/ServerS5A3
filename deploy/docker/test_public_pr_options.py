@@ -9,6 +9,7 @@ class PublicContributionOptionsTest(unittest.TestCase):
         opts = {
             "DNFBRIDGE_HOTKEY_ACCOUNT_SYNC": "on",
             "DNFBRIDGE_RAID_CLEAR_ANNOUNCEMENT": "raid",
+            "DNFBRIDGE_BASTET_ORDEAL_ENABLED": "on",
             "DNFBRIDGE_GUILD_LEVEL_LADDER": "0,100,450",
         }
         self.assertEqual(manage.runtime_compatibility_env({"runtime_compatibility": opts}), opts)
@@ -17,6 +18,7 @@ class PublicContributionOptionsTest(unittest.TestCase):
         for key, values in {
             "DNFBRIDGE_HOTKEY_ACCOUNT_SYNC": ["all"],
             "DNFBRIDGE_RAID_CLEAR_ANNOUNCEMENT": ["on", "yes"],
+            "DNFBRIDGE_BASTET_ORDEAL_ENABLED": ["raid", "all", "invalid"],
             "DNFBRIDGE_GUILD_LEVEL_LADDER": ["0", "1,2", "0,0", "0,5,4", "0,1.2", "0,4294967296"],
         }.items():
             for value in values:

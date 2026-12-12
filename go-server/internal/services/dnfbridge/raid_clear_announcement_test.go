@@ -142,6 +142,7 @@ func TestRealPVFRaidClearNoticeAudience(t *testing.T) {
 		wantMember bool
 	}{
 		{name: "default"},
+		{name: "off", value: "off"},
 		{name: "unknown", value: "unexpected"},
 		{name: "raid", value: "raid", wantMember: true},
 	} {

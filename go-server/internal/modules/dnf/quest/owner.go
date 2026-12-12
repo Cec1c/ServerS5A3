@@ -236,9 +236,9 @@ func (o *Owner) applyAcceptAt(ctx context.Context, catalog *Catalog, eligibility
 	}
 	before := record
 	record = dnfrepo.CloneQuest(record)
-	// The explicitly enabled350 prerequisites retain exact physical ownership.
+	// The recognized event prerequisites retain exact physical ownership.
 	// This narrow policy does not change ordinary legacy quest acceptance.
-	if cmd.QuestID == 5578 || cmd.QuestID == 5579 {
+	if cmd.QuestID == 5578 || cmd.QuestID == 5579 || (eligibility.bastetOrdealEvent2471Recognized && catalog.IsBastetOrdealQuest(int64(cmd.QuestID))) {
 		if strings.TrimSpace(character.CharacterID) != characterID || strings.TrimSpace(cmd.AccountID) == "" || strings.TrimSpace(character.AccountID) != strings.TrimSpace(cmd.AccountID) {
 			return AcceptResult{}, ErrCharacterNotFound
 		}

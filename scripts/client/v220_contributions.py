@@ -1,4 +1,4 @@
-"""Offline V220 raid notice candidate adapted from duduqingrangyirang's #108."""
+"""Offline V220 candidates from duduqingrangyirang's #109 and #108."""
 import argparse
 import json
 from pathlib import Path
@@ -14,6 +14,14 @@ INPUTS = {
     "26026e2baf73523c328deb65b117324892d322ee3ae0d5dd35486fe7c9fd9897": ("PackA", 113922048),
     "b8175d322d32afea8544b10e52dd2fde1a275ffea73494b4b1eaf66b1af7ad00": ("PackB", 114200576),
 }
+
+# Battle pass compare/send pairs in .bp0. Keep the rank window on 200/201.
+RANK_SITES = (
+    (0x06F15BE2, 0x3D, 201, 301),
+    (0x06F15C41, 0x3D, 200, 300),
+    (0x06F16531, 0x68, 201, 301),
+    (0x06F18E89, 0x68, 200, 300),
+)
 
 NOTICE = 626
 CALL_VA = 0x02523A13
@@ -38,9 +46,9 @@ def helper():
     return bytes(code)
 
 
-def build(data, *, notice):
-    if not notice:
-        raise ValueError("select --notice")
+def build(data, *, rank=False, notice=False):
+    if not (rank or notice):
+        raise ValueError("select --rank and/or --notice")
     sha = pe.sha(data)
     if sha not in INPUTS or len(data) != INPUTS[sha][1]:
         raise ValueError("expected original V220 Pack A or Pack B")
@@ -70,12 +78,16 @@ def build(data, *, notice):
         out[off:off+size] = after
         ranges.append((off, off + size))
 
-    start = pe.offset(sections, REGISTRATION_VA, len(REGISTRATION))
-    if data[start:start+len(REGISTRATION)] != REGISTRATION:
-        raise ValueError("missing original 626 handler")
-    code = helper()
-    edit(HELPER_VA, bytes(len(code)), code, b".rack")
-    edit(CALL_VA, relative_call(PREVIOUS_GATE), relative_call(HELPER_VA))
+    if rank:
+        for va, op, old, new in RANK_SITES:
+            edit(va, struct.pack("<BI", op, old), struct.pack("<BI", op, new), b".bp0")
+    if notice:
+        start = pe.offset(sections, REGISTRATION_VA, len(REGISTRATION))
+        if data[start:start+len(REGISTRATION)] != REGISTRATION:
+            raise ValueError("missing original 626 handler")
+        code = helper()
+        edit(HELPER_VA, bytes(len(code)), code, b".rack")
+        edit(CALL_VA, relative_call(PREVIOUS_GATE), relative_call(HELPER_VA))
 
     struct.pack_into("<I", out, opt + 64, pe.checksum(out, opt + 64))
     ranges.append((opt + 64, opt + 68))
@@ -87,7 +99,7 @@ def build(data, *, notice):
     if data[cursor:] != out[cursor:] or len(data) != len(out):
         raise ValueError("unexpected file tail or size")
     return bytes(out), dict(pack=INPUTS[sha][0], input_sha256=sha, output_sha256=pe.sha(out),
-                            notice=notice, allowed_ranges=sorted(ranges), size=len(out))
+                            rank=rank, notice=notice, allowed_ranges=sorted(ranges), size=len(out))
 
 
 def write_new(target, data):
@@ -101,10 +113,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", required=True, type=Path)
     parser.add_argument("--output", type=Path, help="new file only, omit for in-memory verification")
+    parser.add_argument("--rank", action="store_true", help="separate battle pass window notifications")
     parser.add_argument("--notice", action="store_true", help="support native raid clear notice 626")
     args = parser.parse_args()
     try:
-        candidate, receipt = build(args.input.read_bytes(), notice=args.notice)
+        candidate, receipt = build(args.input.read_bytes(), rank=args.rank, notice=args.notice)
         if args.output is not None:
             write_new(args.output, candidate)
         print(json.dumps(receipt, indent=2))
