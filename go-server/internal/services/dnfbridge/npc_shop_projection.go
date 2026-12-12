@@ -504,14 +504,14 @@ func currentNPCShopMutationError(err error) error {
 	}
 }
 
-// NPC purchases use the same PVF pet and medal/gem pages as other grants. Keep the
+// NPC purchases use the same PVF pet equipment and medal/gem pages as other grants. Keep the
 // existing main-bag path for all other products and account-shared materials.
 func currentNPCShopProductList(definition dungeonDropItemDefinition) byte {
 	container := currentPVFItemTargetContainer(definition)
 	if container.GuildMedal || container.GuardianGem {
 		return currentGuildMedalInventoryListType
 	}
-	if container.PetArtifact || container.PetBody || container.PetConsumable {
+	if container.PetArtifact {
 		return currentPetInventoryListType
 	}
 	return dnfrepo.MainInventoryListType
@@ -519,27 +519,15 @@ func currentNPCShopProductList(definition dungeonDropItemDefinition) byte {
 
 func (s *Service) grantCurrentNPCShopProduct(inventory *dnfrepo.InventoryRecord, definition dungeonDropItemDefinition, count uint32) ([]uint16, error) {
 	container := currentPVFItemTargetContainer(definition)
-	if currentNPCShopProductList(definition) == dnfrepo.MainInventoryListType {
-		return grantCurrentCeraShopProductAt(inventory, definition, count, s.gameplayNow())
+	if !container.GuildMedal && !container.GuardianGem {
+		slots, _, err := grantCurrentShopInventoryProduct(inventory, definition, count, s.gameplayNow())
+		return slots, err
 	}
 	// Preserve the existing NPC grant expiration policy when selecting list38.
 	if !definition.DailyDeleteItem && !definition.ExpirationDate.IsZero() {
 		definition.ExpirationDate = currentPVFRenewedRetiredExpirationDate(definition.ExpirationDate, s.gameplayNow())
 	}
-	var slots []int16
-	var err error
-	switch {
-	case container.PetBody, container.PetArtifact:
-		slot, err := grantCurrentShopPetEquipment(inventory, definition, count, "npc_shop_pet_artifact")
-		if err != nil {
-			return nil, err
-		}
-		return []uint16{uint16(slot)}, nil
-	case container.PetConsumable:
-		slots, err = grantCurrentCeraShopPetConsumable(inventory, definition, count)
-	default:
-		slots, err = grantCurrentGuildMedalPageItem(inventory, definition, container, count)
-	}
+	slots, err := grantCurrentGuildMedalPageItem(inventory, definition, container, count)
 	if err != nil {
 		return nil, err
 	}

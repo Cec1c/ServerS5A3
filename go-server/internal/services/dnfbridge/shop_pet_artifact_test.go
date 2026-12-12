@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"testing"
+	"time"
+
 	repo "longheng.io/server/internal/modules/dnf/repository"
 	mem "longheng.io/server/internal/modules/dnf/repository/memory"
-	"testing"
 )
 
 func TestCurrentCeraShopPetArtifactUsesPetBagAndRollsBackWhenFull(t *testing.T) {
@@ -17,6 +19,7 @@ func TestCurrentCeraShopPetArtifactUsesPetBagAndRollsBackWhenFull(t *testing.T) 
 		product.ItemID = 701
 		product.Count = 1
 		cat.products[100055] = product
+		cat.bonusByCommodity = map[uint32][]currentCeraShopBonusItem{100055: {{ItemID: 600, Count: 2}}}
 		ctx := context.Background()
 		r := mem.NewMemoryGroup()
 		seedCeraShopAccountCera(t, ctx, r, "account-pet-feed", 100)
@@ -51,6 +54,15 @@ func TestCurrentCeraShopPetArtifactUsesPetBagAndRollsBackWhenFull(t *testing.T) 
 				t.Fatalf("rollback: balance=%d err=%v slots=%d", bal, e, len(after.Slots))
 			}
 			continue
+		}
+		var bonus int64
+		for _, item := range after.Slots {
+			if item.ItemID == 600 {
+				bonus += item.Count
+			}
+		}
+		if bonus != 2 {
+			t.Fatalf("pet equipment purchase lost the commodity bonus: count=%d err=%v", bonus, e)
 		}
 		if e != nil || !res.PetInventoryChanged || bal != 80 || after.Slots["7:140"].ItemID != 701 || len(after.Slots["7:140"].RawEntry) == 0 || after.Slots["7:140"].Extra["amount_or_count"] != "0" {
 			t.Fatalf("grant: balance=%d err=%v refresh=%v row=%+v", bal, e, res.PetInventoryChanged, after.Slots["7:140"])
@@ -133,5 +145,29 @@ func TestCurrentNPCShopPetArtifactRefreshAfterPayment(t *testing.T) {
 		if err != nil || !ok || inv.Slots["7:140"].ItemID != 701 || len(inv.Slots["7:140"].RawEntry) == 0 {
 			t.Fatalf("inventory=%+v err=%v", inv, err)
 		}
+	}
+}
+
+func TestCurrentNPCShopPetArtifactKeepsGrantDeadline(t *testing.T) {
+	d, err := mustCurrentBoosterTestCatalog(t).ResolveItem(701)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.DailyDeleteItem = true
+	d.AttachType = "[sealing]"
+	d, err = currentPVFItemDefinitionForGrantAt(d, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv := &repo.InventoryRecord{Slots: map[string]repo.ItemStack{}}
+	if _, err = (&Service{}).grantCurrentNPCShopProduct(inv, d, 1); err != nil {
+		t.Fatal(err)
+	}
+	stack := inv.Slots["7:140"]
+	if !currentPVFDailyEquipmentGrantRecorded(stack, d) || !stack.ExpireAt.Equal(d.ExpirationDate) || stack.Extra["seal_flag"] != "1" {
+		t.Fatalf("invalid pet equipment grant: deadline=%v metadata=%v", stack.ExpireAt, stack.Extra)
+	}
+	if len(stack.RawEntry) != currentItemListEntryWireSize || binary.LittleEndian.Uint32(stack.RawEntry[6:10]) != 0 {
+		t.Fatal("pet gear must not carry a creature handle")
 	}
 }

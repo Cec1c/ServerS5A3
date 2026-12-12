@@ -884,8 +884,8 @@ func (s *Service) commitCurrentCeraShopPurchase(
 				// → list 7 189..238。旧代码只看 isCurrentCeraShopPetConsumable（只认
 				// [feed]），于是商城新买的更名卡落到了主背包消耗品页（65..120）。
 				switch container := currentPVFItemTargetContainer(definition); {
-				case container.PetBody, container.PetArtifact:
-					slot, err := grantCurrentShopPetEquipment(inventory, definition, product.Count, "cera_shop_pet_artifact")
+				case container.PetBody:
+					slot, err := grantCurrentCeraShopPet(inventory, definition)
 					if err != nil {
 						return dnfcerashop.CheckoutChanges{}, err
 					}
@@ -920,13 +920,14 @@ func (s *Service) commitCurrentCeraShopPurchase(
 					inventoryChanged = true
 					continue
 				}
-				slots, err := grantCurrentCeraShopProduct(inventory, definition, product.Count)
+				slots, productList, err := grantCurrentShopInventoryProduct(inventory, definition, product.Count, premiumNow)
 				if err != nil {
 					return dnfcerashop.CheckoutChanges{}, err
 				}
 				inventoryChanged = true
+				petInventoryChanged = petInventoryChanged || productList == currentPetInventoryListType
 				for _, slot := range slots {
-					change := currentCeraShopChangedSlot{ListType: dnfrepo.MainInventoryListType, Slot: int16(slot), Product: product}
+					change := currentCeraShopChangedSlot{ListType: productList, Slot: int16(slot), Product: product}
 					changedSlots[currentCeraShopInventorySlotKey(change.ListType, change.Slot)] = change
 				}
 				bonuses := catalog.bonusByCommodity[product.CommodityID]
@@ -951,18 +952,19 @@ func (s *Service) commitCurrentCeraShopPurchase(
 					if err != nil {
 						return dnfcerashop.CheckoutChanges{}, fmt.Errorf("%w: commodity=%d bonus item=%d expiration: %v", errCurrentCeraShopProductUnavailable, product.CommodityID, bonus.ItemID, err)
 					}
-					bonusSlots, err := grantCurrentCeraShopProduct(inventory, bonusDefinition, bonus.Count)
+					bonusSlots, bonusList, err := grantCurrentShopInventoryProduct(inventory, bonusDefinition, bonus.Count, premiumNow)
 					if err != nil {
 						return dnfcerashop.CheckoutChanges{}, err
 					}
 					inventoryChanged = true
+					petInventoryChanged = petInventoryChanged || bonusList == currentPetInventoryListType
 					bonusProduct := currentCeraShopProduct{CommodityID: product.CommodityID, ItemID: bonus.ItemID, Section: product.Section}
 					source := "one_plus_one_ipg"
 					if index >= staticCount {
 						source = "snowman_multibuy"
 					}
 					for _, slot := range bonusSlots {
-						change := currentCeraShopChangedSlot{ListType: dnfrepo.MainInventoryListType, Slot: int16(slot), Product: bonusProduct, BonusSource: source}
+						change := currentCeraShopChangedSlot{ListType: bonusList, Slot: int16(slot), Product: bonusProduct, BonusSource: source}
 						changedSlots[currentCeraShopInventorySlotKey(change.ListType, change.Slot)] = change
 					}
 				}

@@ -965,16 +965,29 @@ func grantCurrentCeraShopPet(inventory *dnfrepo.InventoryRecord, definition dung
 	return 0, fmt.Errorf("%w: pet body slots 0-139 full", errCurrentCeraShopProductUnavailable)
 }
 
-func grantCurrentShopPetEquipment(inventory *dnfrepo.InventoryRecord, definition dungeonDropItemDefinition, count uint32, source string) (int16, error) {
-	if count != 1 {
-		return 0, errCurrentCeraShopProductUnavailable
+// Keep the standard grant builder (including seal and daily-deletion metadata).
+// Pet gear uses list 7, where the instance field is a creature handle, not a count.
+func grantCurrentShopInventoryProduct(inventory *dnfrepo.InventoryRecord, definition dungeonDropItemDefinition, count uint32, now time.Time) ([]uint16, byte, error) {
+	artifact := currentPVFItemTargetContainer(definition).PetArtifact
+	if artifact && count != 1 {
+		return nil, 0, errCurrentCeraShopProductUnavailable
 	}
-	if currentPVFItemTargetContainer(definition).PetBody {
-		return grantCurrentCeraShopPet(inventory, definition)
+	slots, err := grantCurrentCeraShopProductAt(inventory, definition, count, now)
+	if err != nil || !artifact {
+		return slots, dnfrepo.MainInventoryListType, err
 	}
-	slot, err := grantCurrentPetArtifact(inventory, definition, false, source)
-	if err != nil {
-		return 0, fmt.Errorf("%w: %w", errCurrentCeraShopProductUnavailable, err)
+	if len(slots) != 1 {
+		return nil, 0, errCurrentCeraShopProductUnavailable
 	}
-	return slot, nil
+	slot := int16(slots[0])
+	key := currentCeraShopInventorySlotKey(currentPetInventoryListType, slot)
+	stack, ok := inventory.Slots[key]
+	if !ok || stack.ItemID != int64(definition.ItemID) || stack.Count != 1 || stack.Extra == nil {
+		return nil, 0, errCurrentCeraShopProductUnavailable
+	}
+	stack.Extra["amount_or_count"] = "0"
+	entry := currentItemListEntryFromStack(currentPetInventoryListType, slot, stack)
+	stack.RawEntry = append([]byte(nil), entry.data[:]...)
+	inventory.Slots[key] = stack
+	return slots, currentPetInventoryListType, nil
 }
