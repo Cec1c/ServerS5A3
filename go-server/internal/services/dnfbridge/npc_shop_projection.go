@@ -519,9 +519,12 @@ func currentNPCShopProductList(definition dungeonDropItemDefinition) byte {
 
 func (s *Service) grantCurrentNPCShopProduct(inventory *dnfrepo.InventoryRecord, definition dungeonDropItemDefinition, count uint32) ([]uint16, error) {
 	container := currentPVFItemTargetContainer(definition)
-	if !container.GuildMedal && !container.GuardianGem {
+	if container.PetArtifact {
 		slots, _, err := grantCurrentShopInventoryProduct(inventory, definition, count, s.gameplayNow())
 		return slots, err
+	}
+	if !container.GuildMedal && !container.GuardianGem {
+		return grantCurrentCeraShopProductAt(inventory, definition, count, s.gameplayNow())
 	}
 	// Preserve the existing NPC grant expiration policy when selecting list38.
 	if !definition.DailyDeleteItem && !definition.ExpirationDate.IsZero() {
