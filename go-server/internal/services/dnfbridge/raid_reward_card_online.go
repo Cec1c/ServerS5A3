@@ -283,7 +283,8 @@ func (s *Service) handleCurrentAntonMovieCompletion(session *gameSession, op uin
 	for _, peer := range peers {
 		if visible[peer.CharID] && currentAntonPhaseClearCount(state.Battle, peer.CharID) >= state.Battle.AntonRewards.Phases[state.Battle.Phase].MinimumClears {
 			card := raid.RewardDisplayCard{CharacterID: peer.CharID, CardType: byte(len(cards) + 1)}
-			if selected := state.Battle.RewardCards[state.Battle.Phase][peer.CharID]; selected != nil && selected.Committed {
+			if selected := state.Battle.RewardCards[state.Battle.Phase][peer.CharID]; selected != nil && selected.Committed &&
+				currentRaidPartyRewardRevealReady(state.Battle, session.selectedCharacterID) {
 				card.CardType = selected.Card
 				card.Items = currentAntonPartyDisplayItems(selected.Plan)
 			}
@@ -466,6 +467,7 @@ func (s *Service) handleCurrentAntonRewardCard(session *gameSession, op uint16, 
 		s.logGameEvent(session, "game-raid-party-card-grant-deferred", "error", err)
 		return s.sendRaidCommandFailure(session, op)
 	}
+	var revealState runtimeRaidState
 	s.raidMu.Lock()
 	live := s.runtimeRaidByMemberLocked(session.selectedCharacterID)
 	if live != nil && live.Battle != nil && live.Battle.InstanceID == command.InstanceID && live.Battle.Phase == command.Phase {
@@ -477,6 +479,9 @@ func (s *Service) handleCurrentAntonRewardCard(session *gameSession, op uint16, 
 			if flow := live.Battle.RewardFlow[command.Phase]; flow != nil {
 				flow.PartyManual = true
 				markCurrentAntonPartyCommittedLocked(flow, time.Now())
+				if live.Battle.Mode == 1 && !live.Battle.Single {
+					revealState = cloneRuntimeRaidState(*live)
+				}
 			}
 		}
 	}
@@ -484,12 +489,32 @@ func (s *Service) handleCurrentAntonRewardCard(session *gameSession, op uint16, 
 	card.Plan.FateGranted = result.Plan.FateGranted
 	markCurrentRaidCardCommitted(&card, time.Now(), true)
 	recordCurrentAntonRewardCardRefresh(&card, result)
-	items := currentAntonPartyDisplayItems(card.Plan)
-	display, err := raid.BuildRewardListBody(1, []raid.RewardDisplayCard{{CharacterID: session.selectedCharacterID, CardType: card.Card, Items: items}})
+	display, err := raid.BuildRewardListBody(1, []raid.RewardDisplayCard{{CharacterID: session.selectedCharacterID, CardType: card.Card, Items: currentAntonPartyDisplayItems(card.Plan)}})
 	if err != nil {
 		return err
 	}
-	if err := s.sendCurrentAntonRewardPackets(session, state, []currentAntonRewardPacket{{opcode: 600, body: display}, {opcode: op, class: 1, body: []byte{1}}}, false); err != nil {
+	// Keep the native one-owner reveal and ACK intact. Any already committed
+	// peers are a separate incremental update, without a second screen-open.
+	packets := []currentAntonRewardPacket{{opcode: 600, body: display}, {opcode: op, class: 1, body: []byte{1}}}
+	if revealState.Battle != nil {
+		visible := s.currentRaidPartyRewardDisplayMembers(session, revealState)
+		flow := revealState.Battle.RewardFlow[command.Phase]
+		var revealed []raid.RewardDisplayCard
+		for _, recipient := range flow.Recipients {
+			id := recipient.CharacterID
+			if peer := flow.Party[id]; id != session.selectedCharacterID && visible[id] && peer != nil && peer.Committed {
+				revealed = append(revealed, raid.RewardDisplayCard{CharacterID: id, CardType: peer.Card, Items: currentAntonPartyDisplayItems(peer.Plan)})
+			}
+		}
+		if len(revealed) > 0 {
+			update, err := raid.BuildRewardListBody(1, revealed)
+			if err != nil {
+				return err
+			}
+			packets = append(packets, currentAntonRewardPacket{opcode: 600, body: update})
+		}
+	}
+	if err := s.sendCurrentAntonRewardPackets(session, state, packets, false); err != nil {
 		return err
 	}
 	// Refresh from persisted assets, also on a replay after a prior lost write.
