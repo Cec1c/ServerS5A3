@@ -22,8 +22,8 @@ import (
 
 // 厂商 9.16 两条 op11 body（各 23B = `1 字节员数 + 22B/行`），逐字节照抄包日志。
 const (
-	vendorOp11BodyToChar2 = "010200c0a80065c0a8006575301c000000010002000064"
-	vendorOp11BodyToChar1 = "010100c0a80065c0a8006575311b000000010002000064"
+	vendorOp11BodyToChar2 = "010200c0a80065c0a8006575301c00000001c005000064"
+	vendorOp11BodyToChar1 = "010100c0a80065c0a8006575311b00000001c005000064"
 )
 
 func mustDecodeVendorHex(t *testing.T, value string) []byte {
@@ -53,7 +53,7 @@ func vendorOp11Row(
 		// 才能断言"同一个 22B 行布局"。它们的来源（客户端哪个字段）目前无证据，
 		// 所以只用于夹具，不参与线上组装（见 party_peer_self_endpoint.go）。
 		nat:      1,
-		mtu:      512,
+		mtu:      1472,
 		charAttr: 0x64,
 	}
 }
@@ -108,8 +108,8 @@ func TestVendorOp11BodyByteForByteFromCapturedFixtures(t *testing.T) {
 		if account := uint32(got[13]) | uint32(got[14])<<8 | uint32(got[15])<<16 | uint32(got[16])<<24; account != tc.account {
 			t.Fatalf("%s: account=%d want %d", tc.name, account, tc.account)
 		}
-		if got[17] != 1 || got[18] != 0 || got[19] != 2 || got[20] != 0 || got[21] != 0 || got[22] != 0x64 {
-			t.Fatalf("%s: nat/mtu/char_attr = % X want nat=01 mtu=00020000 char_attr=64", tc.name, got[17:23])
+		if got[17] != 1 || got[18] != 0xc0 || got[19] != 0x05 || got[20] != 0 || got[21] != 0 || got[22] != 0x64 {
+			t.Fatalf("%s: nat/mtu/char_attr = % X want nat=01 mtu=c0050000 char_attr=64", tc.name, got[17:23])
 		}
 	}
 }

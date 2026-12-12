@@ -367,6 +367,9 @@ func (s *Service) preloadDungeonWorldMap(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("preload dungeon monster table: %w", err)
 	}
+	if sharedDrops, dropErr := s.currentPVFItemCatalog(); dropErr == nil && sharedDrops != nil {
+		monsterTable.SetSharedDropCatalog(sharedDrops)
+	}
 	aiCharacterTable, err := newPVFDungeonAICharacterCatalog(archive)
 	if err != nil {
 		return fmt.Errorf("preload dungeon AI character table: %w", err)

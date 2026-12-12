@@ -149,6 +149,15 @@ func (s *Service) persistCurrentSemesterClear(ctx context.Context, session *game
 		}
 		instance.mu.Unlock()
 	}
+	var notifyIdentities []boundGameSessionCharacter
+	defer func() {
+		// Runs AFTER run.mu.Unlock() (LIFO). Non-blocking enqueue onto each
+		// participant's character event loop avoids lock-order inversion and
+		// pushes an immediate op654 panel refresh instead of waiting for tick.
+		for _, id := range notifyIdentities {
+			s.scheduleCurrentSemesterCumulativeClearRefresh(id)
+		}
+	}()
 	run.mu.Lock()
 	defer run.mu.Unlock()
 	decodedNonce, nonceErr := hex.DecodeString(run.nonce)
@@ -297,5 +306,34 @@ func (s *Service) persistCurrentSemesterClear(ctx context.Context, session *game
 	}
 	r.clearMapCompletionPendingQuestIDs = append([]int64(nil), pending...)
 	r.clearMapCompletionPhaseAPersisted = true
+	notifyIdentities = make([]boundGameSessionCharacter, 0, len(owners))
+	for _, owner := range owners {
+		for _, member := range run.members {
+			if member.owner == owner && member.identity.session != nil {
+				notifyIdentities = append(notifyIdentities, member.identity)
+				break
+			}
+		}
+	}
 	return true, nil
+}
+
+func (s *Service) scheduleCurrentSemesterCumulativeClearRefresh(identity boundGameSessionCharacter) {
+	if s == nil || identity.session == nil || !s.currentSemesterCumulativeEnabled() {
+		return
+	}
+	// Only enqueue asynchronously when the session runs an event loop; never
+	// synchronously invoke sendCurrentSemesterCumulative under dungeon.mu.
+	if identity.session.events == nil || identity.session.events.loop == nil {
+		return
+	}
+	err := s.tryPostGameSessionCharacterEvent(identity.session, "semester216-clear-refresh", identity.character, identity.generation, func() error {
+		if err := s.sendCurrentSemesterCumulative(identity.session, identity); err != nil && !errors.Is(err, oe.ErrOwnerUnavailable) {
+			s.logGameEvent(identity.session, "game-semester216-clear-refresh-deferred", "error", err)
+		}
+		return nil
+	})
+	if err != nil && !isClosedGameSessionEventError(err) {
+		s.logGameEvent(identity.session, "game-semester216-clear-refresh-submit-failed", "error", err)
+	}
 }

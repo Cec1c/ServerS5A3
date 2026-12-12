@@ -119,18 +119,48 @@ func (s *Service) prepareCurrentFiendWarBattle(p *gameSession, state runtimeRaid
 	}
 	s.initialEquipmentMu.Lock()
 	archive, err := s.initialEquipmentArchiveLocked()
+	var cachedRewards *raid.AntonRewardConfiguration
+	depsValidated := false
+	if err == nil {
+		if s.fiendWarDepsValidatedArchive == archive {
+			depsValidated = true
+		}
+		if s.fiendWarRewardsArchive == archive && s.fiendWarRewards != nil {
+			cloned := s.fiendWarRewards.Clone()
+			cachedRewards = &cloned
+		}
+	}
 	s.initialEquipmentMu.Unlock()
 	if err != nil {
 		return nil, err
 	}
-	if err = raid.ValidateDungeonDependencies(archive, dependencies); err != nil {
-		return nil, err
+	if !depsValidated {
+		if err = raid.ValidateDungeonDependencies(archive, dependencies); err != nil {
+			return nil, err
+		}
+		s.initialEquipmentMu.Lock()
+		if s.initialEquipmentArchive == archive {
+			s.fiendWarDepsValidatedArchive = archive
+		}
+		s.initialEquipmentMu.Unlock()
 	}
-	rewards, err := raid.LoadFiendWarRewardConfiguration(archive)
-	if err != nil {
-		return nil, err
+	var rewards raid.AntonRewardConfiguration
+	if cachedRewards != nil {
+		rewards = *cachedRewards
+	} else {
+		rewards, err = raid.LoadFiendWarRewardConfiguration(archive)
+		if err != nil {
+			return nil, err
+		}
+		cachedCopy := rewards.Clone()
+		s.initialEquipmentMu.Lock()
+		if s.initialEquipmentArchive == archive {
+			s.fiendWarRewardsArchive = archive
+			s.fiendWarRewards = &cachedCopy
+		}
+		s.initialEquipmentMu.Unlock()
 	}
-	catalog, err := newPVFDungeonDropCatalog(archive)
+	catalog, err := s.currentPVFItemCatalog()
 	if err != nil {
 		return nil, err
 	}

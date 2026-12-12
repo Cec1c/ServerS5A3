@@ -257,7 +257,13 @@ func loadEquipmentEntriesFiltered(ctx context.Context, router mysqlRouter, entri
 		entry.ExpireAt = scanTime(expireAt)
 		entry.RawEntry = append([]byte(nil), rawEntry...)
 		if entries == nil {
-			entries = make(map[string]repository.EquipmentEntry)
+			initCap := 32
+			if subset {
+				if n := len(wantedKeys) + len(wantedSlots); n > 0 && n < initCap {
+					initCap = n
+				}
+			}
+			entries = make(map[string]repository.EquipmentEntry, initCap)
 		}
 		entries[key] = entry
 	}
@@ -289,19 +295,30 @@ func loadEquipmentEntriesFiltered(ctx context.Context, router mysqlRouter, entri
 	defer extras.Close()
 	var entryKey, extraKey, extraValue string
 	extraDest := []any{&entryKey, &extraKey, &extraValue}
+	var curKey string
+	var curExtra map[string]string
+	var hasCur bool
 	for extras.Next() {
 		if err := extras.Scan(extraDest...); err != nil {
 			return nil, err
 		}
-		entry, ok := entries[entryKey]
-		if !ok {
-			continue
+		if !hasCur || entryKey != curKey {
+			entry, ok := entries[entryKey]
+			if !ok {
+				hasCur = false
+				curKey = ""
+				curExtra = nil
+				continue
+			}
+			if entry.Extra == nil {
+				entry.Extra = make(map[string]string, 8)
+				entries[entryKey] = entry
+			}
+			curKey = entryKey
+			curExtra = entry.Extra
+			hasCur = true
 		}
-		if entry.Extra == nil {
-			entry.Extra = make(map[string]string)
-		}
-		entry.Extra[extraKey] = extraValue
-		entries[entryKey] = entry
+		curExtra[extraKey] = extraValue
 	}
 	if err := extras.Err(); err != nil {
 		return nil, err

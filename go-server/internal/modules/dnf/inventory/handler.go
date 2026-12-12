@@ -1106,6 +1106,15 @@ func ownerAppliedUpgradeTicketResult(ctx context.Context, settings dnfrepo.Setti
 		),
 		UpperResponses:         responses,
 		EquipmentUpgradeNotice: announcement,
+		EquipmentUpgradeOutcome: &alignedcmd.EquipmentUpgradeOutcome{
+			Mode:       result.Mode,
+			ItemID:     uint32(result.TargetUpdatedStack.ItemID),
+			OldLevel:   result.OldLevel,
+			NewLevel:   result.NewLevel,
+			Succeeded:  result.UpgradeSucceeded,
+			Destroyed:  false,
+			FromTicket: true,
+		},
 	}
 }
 

@@ -34,7 +34,7 @@
 | **战力/名望侧栏仍显示旧战力，或名望显示 `--`** | V218 客户端显示旧战力；新版名望侧栏需要配套 V219 EXE/NPK 与包含 FAM1 的最新服务端 | 直接覆盖 [V219 双版本累计包](Docs/PUBLIC_DUAL_CLIENT_RELEASE_20261212_V219.md) 并同步服务端同包 `DNF.exe`/`Script.pvf`；V219 连旧服时显示 `--` 不崩溃，升级服务端后显示 8 项名望。规则可用 `DNFBRIDGE_FAME_RULES_PATH` 覆盖，默认不排除任何账号 |
 | **点击「全服排行」无法加载** | 未开放独立只读排行端口或玩家通告 URL 不可达 | 设置 `"webview_public_port": 17003`，重跑配置生成器并开放该端口；反代/NAT 可设 `"webview_public_base_url": "https://fame.example.com"`，该域名只代理排行端口。7001/17002/18111 保持回环；无需开放账号/管理接口 |
 | **剑影进图闪退或误装早期 12-04 Pack B 增量包** | 客户端仍在使用 2026-12-04 早期 Pack B（`DNF.exe` `670f9d23...`），或与 Pack A 混装/缺基础 DLL | 核对 `DNF.exe` SHA-256，直接覆盖最新 **V219 Pack B 累计包**（`DNF.exe` `ae61fffd...`，已内置 12-05 剑影进图热修与基础 DLL），并确保服务端使用同包 `DNF.exe` 与 `Script.pvf` |
-| **凯莉强化直播间点击无响应或未开启** | 服务端已内置完整原生协议，但原版 90CN 客户端缺少对应下行放行逻辑，默认保守关闭（`reference_drop`） | 配套客户端 **74B RX 放行补丁** 后，在 `runtime_compatibility` 中显式设 `"DNFBRIDGE_UPGRADE_ROOM_REPLY": "native"` 并重跑 `up`（详见 [Docker 运行配置参考](Docs/DOCKER_RUNTIME_REFERENCE.md#4-runtime_compatibility-兼容与性能开关)） |
+| **凯莉强化直播间异常或原版客户端需关闭** | 服务端默认已开启完整原生强化直播协议（`native`），需配套客户端 **74B RX 放行补丁** | 如使用未打补丁的原版 90CN 客户端，可在 `runtime_compatibility` 中显式设 `"DNFBRIDGE_UPGRADE_ROOM_REPLY": "reference_drop"` 并重跑 `up` 关闭回包（详见 [Docker 运行配置参考](Docs/DOCKER_RUNTIME_REFERENCE.md#4-runtime_compatibility-兼容与性能开关)） |
 
 完整的环境变量映射与线上运行进程只读核对脚本见 **[Docker 运行配置与脱敏参考](Docs/DOCKER_RUNTIME_REFERENCE.md)** 及参考文件 [`deploy/templates/docker-server.redacted.env`](deploy/templates/docker-server.redacted.env)。
 

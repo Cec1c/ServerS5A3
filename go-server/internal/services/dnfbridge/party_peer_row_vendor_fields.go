@@ -109,7 +109,7 @@ const (
 // 厂商 9.16 op11 对端行里三个**恒定**字段（12/12 实例，见文件头表）。
 const (
 	vendorPartyPeerRowNat      byte   = 1
-	vendorPartyPeerRowMTU      uint32 = 512
+	vendorPartyPeerRowMTU      uint32 = 1472
 	vendorPartyPeerRowCharAttr byte   = 0x64
 )
 

@@ -66,7 +66,7 @@ func loadStringMap(
 			return nil, err
 		}
 		if values == nil {
-			values = make(map[string]string)
+			values = make(map[string]string, 32)
 		}
 		values[key] = value
 	}
@@ -157,7 +157,11 @@ func loadItemStackCollectionFilter(ctx context.Context, database SQLDB, itemTabl
 		stack.ExpireAt = scanTime(expireAt)
 		stack.RawEntry = append([]byte(nil), rawEntry...)
 		if values == nil {
-			values = make(map[string]repository.ItemStack)
+			initCap := 32
+			if len(wanted) > 0 && len(wanted) < initCap {
+				initCap = len(wanted)
+			}
+			values = make(map[string]repository.ItemStack, initCap)
 		}
 		values[key] = stack
 	}
@@ -181,19 +185,30 @@ func loadItemStackCollectionFilter(ctx context.Context, database SQLDB, itemTabl
 	defer extras.Close()
 	var entryKey, extraKey, extraValue string
 	extraDest := []any{&entryKey, &extraKey, &extraValue}
+	var curKey string
+	var curExtra map[string]string
+	var hasCur bool
 	for extras.Next() {
 		if err := extras.Scan(extraDest...); err != nil {
 			return nil, err
 		}
-		stack, ok := values[entryKey]
-		if !ok {
-			continue
+		if !hasCur || entryKey != curKey {
+			stack, ok := values[entryKey]
+			if !ok {
+				hasCur = false
+				curKey = ""
+				curExtra = nil
+				continue
+			}
+			if stack.Extra == nil {
+				stack.Extra = make(map[string]string, 8)
+				values[entryKey] = stack
+			}
+			curKey = entryKey
+			curExtra = stack.Extra
+			hasCur = true
 		}
-		if stack.Extra == nil {
-			stack.Extra = make(map[string]string)
-		}
-		stack.Extra[extraKey] = extraValue
-		values[entryKey] = stack
+		curExtra[extraKey] = extraValue
 	}
 	if err := extras.Err(); err != nil {
 		return nil, err

@@ -105,8 +105,8 @@ func TestVendorPeerRowFieldsReproduceCapturedBodiesThroughLiveBodyBuilder(t *tes
 		if acc := peerRowAcc(t, got, 0); acc != tc.acc {
 			t.Fatalf("%s: acc=%d want %d", tc.name, acc, tc.acc)
 		}
-		if fields := peerRowVendorFieldBytes(t, got, 0); !bytes.Equal(fields, []byte{0x01, 0x00, 0x02, 0x00, 0x00, 0x64}) {
-			t.Fatalf("%s: nat/mtu/char_attr = % X want 01 00020000 64", tc.name, fields)
+		if fields := peerRowVendorFieldBytes(t, got, 0); !bytes.Equal(fields, []byte{0x01, 0xc0, 0x05, 0x00, 0x00, 0x64}) {
+			t.Fatalf("%s: nat/mtu/char_attr = % X want 01 c0050000 64", tc.name, fields)
 		}
 	}
 }
@@ -121,8 +121,8 @@ func TestVendorPeerRowFieldsDefaultModeCarriesVendorConstants(t *testing.T) {
 	if len(body) != 1+currentPartyPeerEndpointSize {
 		t.Fatalf("body = % X, want one 22B row", body)
 	}
-	if fields := peerRowVendorFieldBytes(t, body, 0); !bytes.Equal(fields, []byte{0x01, 0x00, 0x02, 0x00, 0x00, 0x64}) {
-		t.Fatalf("default mode nat/mtu/char_attr = % X want 01 00020000 64", fields)
+	if fields := peerRowVendorFieldBytes(t, body, 0); !bytes.Equal(fields, []byte{0x01, 0xc0, 0x05, 0x00, 0x00, 0x64}) {
+		t.Fatalf("default mode nat/mtu/char_attr = % X want 01 c0050000 64", fields)
 	}
 	memberAcc := currentPartyPeerEndpointSnapshot(member).PeerRowAcc
 	if memberAcc == 0 {
@@ -349,8 +349,8 @@ func TestVendorPeerRowFieldsOnLiveFormationFrame(t *testing.T) {
 	if uid := uint16(body[1]) | uint16(body[2])<<8; uid != 1002 {
 		t.Fatalf("live op11 row uid=%d want the peer 1002", uid)
 	}
-	if fields := peerRowVendorFieldBytes(t, body, 0); !bytes.Equal(fields, []byte{0x01, 0x00, 0x02, 0x00, 0x00, 0x64}) {
-		t.Fatalf("live op11 nat/mtu/char_attr = % X want 01 00020000 64", fields)
+	if fields := peerRowVendorFieldBytes(t, body, 0); !bytes.Equal(fields, []byte{0x01, 0xc0, 0x05, 0x00, 0x00, 0x64}) {
+		t.Fatalf("live op11 nat/mtu/char_attr = % X want 01 c0050000 64", fields)
 	}
 	if acc := peerRowAcc(t, body, 0); acc != memberAcc {
 		t.Fatalf("live op11 acc=%d want the peer session stamp %d", acc, memberAcc)
@@ -401,8 +401,8 @@ func TestVendorPeerRowFieldsOnRelayFormationShape(t *testing.T) {
 	if got := uint16(body[11])<<8 | uint16(body[12]); got != port {
 		t.Fatalf("relay op11 port = %d want %d (network order)", got, port)
 	}
-	if fields := peerRowVendorFieldBytes(t, body, 0); !bytes.Equal(fields, []byte{0x01, 0x00, 0x02, 0x00, 0x00, 0x64}) {
-		t.Fatalf("relay op11 nat/mtu/char_attr = % X want 01 00020000 64", fields)
+	if fields := peerRowVendorFieldBytes(t, body, 0); !bytes.Equal(fields, []byte{0x01, 0xc0, 0x05, 0x00, 0x00, 0x64}) {
+		t.Fatalf("relay op11 nat/mtu/char_attr = % X want 01 c0050000 64", fields)
 	}
 	if acc := peerRowAcc(t, body, 0); acc != memberAcc {
 		t.Fatalf("relay op11 acc=%d want the peer session stamp %d", acc, memberAcc)

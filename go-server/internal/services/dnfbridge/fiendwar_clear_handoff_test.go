@@ -5,6 +5,7 @@ import (
 	"context"
 	"longheng.io/server/internal/modules/dnf/raid/fiendwar"
 	"testing"
+	"time"
 )
 
 func TestFiendWarAliveMemberClearBeforeLocalSettlement(t *testing.T) {
@@ -111,7 +112,10 @@ func TestFiendWarAutomaticEntryConnectionFailureThenRetry(t *testing.T) {
 		}
 		waitNativePartyAdmissionForTest(t, s, proof)
 		for _, p := range peers {
-			if (p.dungeon.runtime != nil) != (mode == "ready") {
+			p.dungeon.mu.Lock()
+			hasRuntime := p.dungeon.runtime != nil
+			p.dungeon.mu.Unlock()
+			if hasRuntime != (mode == "ready") {
 				t.Fatal(mode, "unexpected runtime", p.selectedCharacterID, f.logText(t))
 			}
 			if b.FiendWar.ImprisonCounts[p.selectedCharacterID] != 0 || !b.FiendWar.RecoveryUntil[p.selectedCharacterID].IsZero() {
@@ -120,6 +124,27 @@ func TestFiendWarAutomaticEntryConnectionFailureThenRetry(t *testing.T) {
 		}
 		if b.FiendWarAdmissionClaim.active() || mode != "ready" && (len(b.FiendWarEncounters) != 0 || b.FiendWar.Areas[area].Group != 0) {
 			t.Fatal(mode, "reservation leaked")
+		}
+		if mode != "ready" {
+			// Verify target-area failure backoff blocks an immediate rebuild, then expire it for the next scenario.
+			s.raidMu.Lock()
+			until := b.FiendWarAdmissionBackoff[area]
+			s.raidMu.Unlock()
+			if until.IsZero() || !time.Now().Before(until) {
+				t.Fatalf("%s did not record target-area failure backoff: %v", mode, until)
+			}
+			if err := s.callGameSession(context.Background(), peers[0], "test-backoff-check", func() error { return s.tryCurrentFiendWarEncounter(peers[0]) }); err != nil {
+				t.Fatal(err)
+			}
+			s.partyNativeAdmission.mu.Lock()
+			blockedProof := s.partyNativeAdmission.bySession[peers[0]]
+			s.partyNativeAdmission.mu.Unlock()
+			if blockedProof != nil {
+				t.Fatalf("%s target-area backoff failed to suppress immediate rebuild", mode)
+			}
+			s.raidMu.Lock()
+			b.FiendWarAdmissionBackoff[area] = time.Now().Add(-time.Millisecond)
+			s.raidMu.Unlock()
 		}
 	}
 }

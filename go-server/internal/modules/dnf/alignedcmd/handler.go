@@ -904,14 +904,16 @@ type EquipmentUpgradeNotice struct {
 	Body      []byte
 }
 
-// EquipmentUpgradeOutcome 描述一次已提交的强化/增幅结果，供强化直播间广播 C0/512。
+// EquipmentUpgradeOutcome 描述一次已提交的强化/增幅结果，供强化直播间广播 C0/512
+// 以及称号簿强化/增幅成就（[amplify item]）进度推进。
 type EquipmentUpgradeOutcome struct {
-	Mode      string
-	ItemID    uint32
-	OldLevel  byte
-	NewLevel  byte
-	Succeeded bool
-	Destroyed bool
+	Mode       string
+	ItemID     uint32
+	OldLevel   byte
+	NewLevel   byte
+	Succeeded  bool
+	Destroyed  bool
+	FromTicket bool
 }
 
 type Result struct {

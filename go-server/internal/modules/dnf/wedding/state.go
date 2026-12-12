@@ -21,6 +21,7 @@ var (
 	ErrUnavailable = errors.New("wedding transaction unavailable")
 	ErrOwnership   = errors.New("wedding character ownership mismatch")
 	ErrState       = errors.New("wedding relationship state invalid")
+	ErrCooldown    = errors.New("wedding divorce cooldown active")
 	ErrEligibility = errors.New("wedding participants ineligible")
 	ErrQuest       = errors.New("wedding preparation quests incomplete")
 	ErrGold        = errors.New("wedding gold insufficient")

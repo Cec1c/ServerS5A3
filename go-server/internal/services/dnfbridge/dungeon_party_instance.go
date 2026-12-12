@@ -143,6 +143,7 @@ type dungeonPartyInstance struct {
 	positions              map[uint16]partyDungeonActorPosition
 	doorArrivals           map[partyDungeonDoorArrivalKey]map[uint16]partyDungeonDoorArrival
 	deadMembers            map[uint16]bool
+	deathDueAt             map[uint16]time.Time
 	cardFlipSlots          [dungeonCardSlotsPerSide]currentDungeonOp71Slot
 	cardFlipKnown          [dungeonCardSideCount][dungeonCardSlotsPerSide]bool
 	cardFlipOwner          [dungeonCardSideCount][dungeonCardSlotsPerSide]uint16
@@ -1005,6 +1006,8 @@ func (s *Service) releasePartyDungeonInstance(runtime *runtimeDungeonState, char
 	delete(instance.memberRuntimes, characterID)
 	delete(instance.scenes, characterID)
 	delete(instance.positions, characterID)
+	delete(instance.deadMembers, characterID)
+	delete(instance.deathDueAt, characterID)
 	remaining = len(instance.members)
 	if remaining == 0 && registry.byKey != nil {
 		if current, ok := registry.byKey[instance.key]; ok && current == instance {

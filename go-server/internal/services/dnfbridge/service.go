@@ -37,6 +37,7 @@ import (
 	"longheng.io/server/internal/modules/dnf/progression"
 	dnfpvp "longheng.io/server/internal/modules/dnf/pvp"
 	dnfquest "longheng.io/server/internal/modules/dnf/quest"
+	"longheng.io/server/internal/modules/dnf/raid"
 	"longheng.io/server/internal/modules/dnf/raid/fiendwar"
 	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 	"longheng.io/server/internal/modules/dnf/signupbenefits"
@@ -102,9 +103,15 @@ type Service struct {
 	guildMerchantPurchaseCatalog *dnfguild.MerchantPurchaseCatalog // guarded by guildDungeonCatalogMu
 	// Serializes warehouse ACKs and snapshots; never acquire while holding an
 	// actor reservation. A snapshot must not overtake its transfer's ACK.
-	guildCargoMu     sync.Mutex
-	fiendWarConfig   *fiendwar.FiendWarConfig // 由 initialEquipmentMu 保护，与固定PVF归档同寿命。
-	levelUpRewards   levelUpRewardRuntime
+	guildCargoMu                 sync.Mutex
+	fiendWarMerchantMu           sync.Mutex // 仅串行化超时空动态商人购买，避免事务 I/O 持全局 raidMu。
+	fiendWarConfig               *fiendwar.FiendWarConfig // 由 initialEquipmentMu 保护，与固定PVF归档同寿命。
+	fiendWarRewardsArchive       *platformpvf.Archive
+	fiendWarRewards              *raid.AntonRewardConfiguration
+	fiendWarDepsValidatedArchive *platformpvf.Archive
+	fiendWarLandingArchive       *platformpvf.Archive
+	fiendWarLandingCoords        map[[2]int][2]int64
+	levelUpRewards               levelUpRewardRuntime
 	activityControls *onlineevent.Controls
 	logger           *slog.Logger
 	options          options

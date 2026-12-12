@@ -5,8 +5,8 @@ import "fmt"
 const currentFiendWarMerchantNPC uint32 = 20433
 const currentFiendWarMerchantShop uint32 = 400000000
 
-// 商品先按真实PVF解析；仅这个动态NPC在事务期间持raid锁，避免到期/终局和购买交错。
-// 锁序与开团扣票相同：raid -> 角色资产事务。不会在资产事务中反向获取raid锁。
+// 商品先按真实PVF解析；仅短锁 raidMu 校验动态商人归属与有效期，交易期间改持独立的
+// fiendWarMerchantMu，避免 MySQL 资产事务期间阻塞全局 raidMu 与其他团本。
 func (s *Service) lockCurrentFiendWarMerchantPurchase(p *gameSession, shop *currentNPCShopCatalog, q currentNPCShopBuyRequest) (func(), error) {
 	goods := shop.npcItems[currentFiendWarMerchantNPC]
 	_, merchantProduct := goods[q.ItemID]
@@ -41,17 +41,19 @@ func (s *Service) lockCurrentFiendWarMerchantPurchase(p *gameSession, shop *curr
 	if inside || !ready || !position.PositionValid {
 		return nil, fmt.Errorf("超时空商人只能在已确认的城镇区域交易")
 	}
+	s.fiendWarMerchantMu.Lock()
 	s.raidMu.Lock()
 	state := s.runtimeRaidByMemberLocked(p.selectedCharacterID)
-	if state == nil || !state.Started || state.Battle == nil {
-		s.raidMu.Unlock()
-		return nil, fmt.Errorf("超时空商人攻坚实例不存在")
+	valid := false
+	if state != nil && state.Started && state.Battle != nil {
+		b := state.Battle
+		f := b.FiendWar
+		valid = f != nil && b.ChannelID == p.channel.ID && b.ChannelType == p.channel.Type && b.MemberAccounts[p.selectedCharacterID] == s.accountIDForSession(p) && !b.TimedOut && !b.PhaseCompleted && !f.Complete && !f.Failed && f.MerchantArea != 0 && s.gameplayNow().Before(f.MerchantExpiresAt) && int(position.TownID) == f.Config.WaitingTown && int(position.AreaID) == f.MerchantArea && f.MemberArea(p.selectedCharacterID, b.MemberGroups[p.selectedCharacterID]) == f.MerchantArea
 	}
-	b := state.Battle
-	f := b.FiendWar
-	if f == nil || b.ChannelID != p.channel.ID || b.ChannelType != p.channel.Type || b.MemberAccounts[p.selectedCharacterID] != s.accountIDForSession(p) || b.TimedOut || b.PhaseCompleted || f.Complete || f.Failed || f.MerchantArea == 0 || !s.gameplayNow().Before(f.MerchantExpiresAt) || int(position.TownID) != f.Config.WaitingTown || int(position.AreaID) != f.MerchantArea || f.MemberArea(p.selectedCharacterID, b.MemberGroups[p.selectedCharacterID]) != f.MerchantArea {
-		s.raidMu.Unlock()
+	s.raidMu.Unlock()
+	if !valid {
+		s.fiendWarMerchantMu.Unlock()
 		return nil, fmt.Errorf("超时空商人已离开、区域或本场归属不符")
 	}
-	return s.raidMu.Unlock, nil
+	return s.fiendWarMerchantMu.Unlock, nil
 }

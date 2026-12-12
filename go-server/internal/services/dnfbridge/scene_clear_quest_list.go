@@ -222,10 +222,36 @@ func (s *Service) sendCurrentPersistedClearQuestListIfCompleted(
 		return false, err
 	}
 	record = s.projectCurrentDailyQuestRollover(ctx, record)
-	if !found || currentClearQuestCount(buildCurrentClearQuestListBody(record, true)) == 0 {
+	if !found {
 		return false, nil
 	}
-	if err := s.sendCurrentClearQuestListFromCommittedQuest(session, record, source); err != nil {
+	plain := buildCurrentClearQuestListBody(record, true)
+	completedCount := currentClearQuestCount(plain)
+	if completedCount == 0 {
+		return false, nil
+	}
+	transport, err := zlibCompress(plain)
+	if err != nil {
+		return false, fmt.Errorf("compress current clear quest list: %w", err)
+	}
+	s.logGameEvent(session, "game-upper-current-clear-quest-list-built",
+		"char_id", session.selectedCharacterID,
+		"msg_id", currentClearQuestListMsgID,
+		"source", source,
+		"quest_record_found", true,
+		"completed_count", completedCount,
+		"plain_body_len", len(plain),
+		"transport_body_len", len(transport),
+		"body_source", "current_exe_sub_1D58470_fixed_30000_byte_completed_quest_id_table")
+	if err := s.sendGameUpperFixed16Transport(
+		session,
+		currentClearQuestListMsgID,
+		transport,
+		0,
+		1,
+		true,
+		currentClearQuestListTransportCodec,
+	); err != nil {
 		return false, err
 	}
 	return true, nil
