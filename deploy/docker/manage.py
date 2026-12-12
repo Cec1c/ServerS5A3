@@ -132,6 +132,9 @@ RUNTIME_COMPATIBILITY_VALUES = {
     "DNFBRIDGE_PARTY_PEER_ENDPOINT_REBROADCAST": ("on",),
     "DNFBRIDGE_LOGIN_AREA_GATES": ("strict",),
     "DNFBRIDGE_HOTKEY_SEEDED_LAYOUT": ("off",),
+    "DNFBRIDGE_HOTKEY_ACCOUNT_SYNC": ("off", "on"),
+    "DNFBRIDGE_RAID_CLEAR_ANNOUNCEMENT": ("off", "raid", "all"),
+    "DNFBRIDGE_GUILD_LEVEL_LADDER": None,
     "DNFBRIDGE_SKILL_SWITCH_CANDIDATE_PAIRS": ("off",),
     "DNFBRIDGE_LOGIN_SKILL_SWITCH_LOADOUT_AFTER_COMMIT": ("before_transition_only",),
     "DNFBRIDGE_PEER_SKILL_PAGE_TOWN": ("off",),
@@ -230,7 +233,14 @@ def runtime_compatibility_env(config):
             raise ValueError(f"runtime_compatibility value must be a string: {key}")
         allowed = RUNTIME_COMPATIBILITY_VALUES[key]
         if allowed is None:
-            if key == "DNFBRIDGE_MYSQL_INSERT_BATCH":
+            if key == "DNFBRIDGE_GUILD_LEVEL_LADDER":
+                parts = value.split(",")
+                if not 2 <= len(parts) <= 65535 or not all(re.fullmatch(r"[0-9]{1,10}", p) for p in parts):
+                    raise ValueError("guild level thresholds must be comma-separated uint32 values")
+                bounds = [int(p) for p in parts]
+                if bounds[0] or bounds[-1] > 4294967295 or any(a >= b for a, b in zip(bounds, bounds[1:])):
+                    raise ValueError("guild level thresholds must start at 0 and increase strictly")
+            elif key == "DNFBRIDGE_MYSQL_INSERT_BATCH":
                 if not re.fullmatch(r"[0-9]+", value) or not 1 <= int(value) <= 1000:
                     raise ValueError("DNFBRIDGE_MYSQL_INSERT_BATCH must be an integer from 1 to 1000")
             elif key == "DNFBRIDGE_PVF_READ_CACHE_MIB":
