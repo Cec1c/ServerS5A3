@@ -29,6 +29,18 @@ runtime/docker/
 
 配套旧实例可以补齐缺失字段。普通双组已开启或 EXE 摘要已识别为支持双组时，顶层和 `runtime_compatibility` 中已显式填写的值都会保留。发生迁移时，准备程序在运行目录写入 `instance.before-recommended-*.json`。该备份包含实例凭据。需要回退时，用该文件恢复 `instance.json`，再重新准备和启动。
 
+> [!WARNING]
+> **旧实例执行 `prepare --apply-recommended` 时的 `channel_advertise_server` 迁移提示**：
+>
+> | 旧 `instance.json` 状态 | 操作 | 生效 `DNFBRIDGE_CHANNEL_ADVERTISE_SERVER_INDEX` |
+> | --- | --- | --- |
+> | 缺字段 | 普通 `prepare` / `up` | `0`（不变） |
+> | 缺字段 | `prepare --apply-recommended` 后 `up` | **`1`（发生 `0 → 1` 迁移，生成器会打印提示）** |
+> | 显式写 `0` | `prepare --apply-recommended` | `0`（保留原值） |
+> | 显式写 `1` | 任一流程 | `1`（保留原值） |
+>
+> 如使用校验目录区服号的登录器（例如早期 PurpleMagic profile 默认 `ChannelServerId=0`），请在切换为 `1` 前先将登录器调整为 `ChannelServerId=1`（过渡期可配 `PreviousChannelServerId=0`）；暂不调整登录器时请先在 `instance.json` 显式保留 `"channel_advertise_server": 0`。另请注意：旧非 Docker 控制器 `DNF90Control`（`deploy/templates/instance.example.json`）仍独立要求公告区服为 `0`，不要把 Docker 的 `1` 配置直接照搬到 `DNF90Control`。
+
 ```sh
 sh deploy/docker/manage.sh prepare --apply-recommended
 sh deploy/docker/manage.sh up
@@ -108,7 +120,7 @@ DNFBRIDGE_DUNGEON_TOURNAMENT=vendor
 | `DNFBRIDGE_UPGRADE_ROOM_REPLY` | `"native"`（默认开启） | 凯莉强化直播间（多人城镇观战房间）协议模式：默认 `"native"` 开启完整原生协议（需配套客户端 74B RX 放行补丁；当前公开 V219 尚未内置该补丁）；未打补丁客户端可显式设为 `"reference_drop"` 关闭回包（排障另有 `"echo_failure"`） |
 | `DNFBRIDGE_PVF_IMAGE` | `"auto"`（默认自动加载） | 控制只读 mmap `PVFIMG01` 镜像（`data/dnf/Script.pvf.img`）加载；支持 `"auto"`/`"on"`/`"off"`/`"true"`/`"false"`/`"1"`/`"0"`。镜像存在且 SHA-256 与 `Script.pvf` 一致时自动零拷贝挂载，不匹配自动回退原始 PVF |
 | `DNFBRIDGE_EVENT_QUEUE_SIZE` | `"512"`（源码默认） | 单会话事件循环队列容量，允许整数范围 `32`–`2048` |
-| `DNFBRIDGE_FAME_RULES_PATH` | `"/app/configs/fame_rules.json"` | 覆盖容器内名望权重与排除账号 JSON 规则路径（须为容器内 `/app/configs/`、`/runtime/`、`configs/` 或 `data/dnf/` 下的 `.json` 文件） |
+| `DNFBRIDGE_FAME_RULES_PATH` | `"/app/configs/fame_rules.json"` | 覆盖容器内名望权重与排除账号 JSON 规则路径（须为容器内 `/app/configs/`、`/runtime/`、`configs/` 或 `data/dnf/` 下的 `.json` 文件）。例如：在宿主机放置 `runtime/docker/server/configs/fame_rules.json`（对应容器内 `/runtime/configs/fame_rules.json`），并保证容器运行用户可读；首次加载失败时服务端会回退默认规则并记录 `dnf-fame-rules-load-failed` |
 
 > [!NOTE]
 > **凯莉强化直播间客户端说明**：服务端默认以 `DNFBRIDGE_UPGRADE_ROOM_REPLY=native` 开启多人城镇强化直播间完整原生协议（含主背包真实强化等级投影、观战进出、强化进度与结果广播），需配套包含 **74B RX 放行补丁** 的客户端。如使用未打该补丁的原版 90CN 客户端，可在 `instance.json` 的 `runtime_compatibility` 中显式设置 `"DNFBRIDGE_UPGRADE_ROOM_REPLY": "reference_drop"` 并重新执行 `prepare` / `up` 关闭回包（排障实验档另有 `"echo_failure"`）。
@@ -162,11 +174,11 @@ for key in keys:
 PY
 ```
 
-镜像同时内置了 `DNF90Doctor` 预检工具（已兼容 Docker 最小权限 `dnf` 数据库账号），可在服务运行后直接执行全链路配置、数据库与 120 频道端口自检：
+镜像同时内置了 `DNF90Doctor` 预检工具（已兼容 Docker 最小权限 `dnf` 数据库账号，并自动读取容器内已注入的 `DNFBRIDGE_CHANNEL_INFO_PATH`、`DNFBRIDGE_CHANNEL_LISTEN` 与 `DNFBRIDGE_GAME_LISTEN_HOST`），可在服务运行后执行配置、数据库与频道/管理 TCP 监听自检（注：该工具仅检查配置合法性、MySQL 连通与临时表写权限、频道及管理 TCP 监听，不替代 UDP 中继、登录、组队与 WebView 实机验收）：
 
 ```sh
 docker compose -p servers5a3-local -f runtime/docker/compose.json exec -T server \
-  DNF90Doctor --root /runtime --channel-info data/dnf/channel.override.etc --expect-listening
+  DNF90Doctor --root /runtime --expect-listening
 ```
 
 文件中的预期值与进程输出应完全一致（如 `DNFBRIDGE_DUNGEON_TOURNAMENT=vendor`、`DNFBRIDGE_JOUST_EVENT_ENABLED=false`）。活动 2365 的数据库持久化覆盖另按 [活动管理说明](BUILD_AND_DEPLOY.md#已有服检查保存值实际生效值和目录) 核对。

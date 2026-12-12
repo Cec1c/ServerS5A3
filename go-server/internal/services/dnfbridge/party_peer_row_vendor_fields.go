@@ -106,7 +106,9 @@ const (
 	partyPeerRowVendorFieldsValueLegacy = "legacy"
 )
 
-// 厂商 9.16 op11 对端行里三个**恒定**字段（12/12 实例，见文件头表）。
+// 历史抓包参考中厂商 9.16 op11 对端行观测值为 nat=1、mtu=512、char_attr=0x64；
+// 现行发送值已将 vendorPartyPeerRowMTU 提升为 1472（对齐客户端 CS op2 自报值，
+// 避免超时空之战联机冰阵/大包场景被 512 截断导致黑屏卡死）。
 const (
 	vendorPartyPeerRowNat      byte   = 1
 	vendorPartyPeerRowMTU      uint32 = 1472

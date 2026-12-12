@@ -279,25 +279,38 @@ class DeploymentBoundaries(unittest.TestCase):
                     manage.generate(self.gm_config() | {"runtime_compatibility": bad}, {"ports": [10006]})
                 self.assertEqual(list(Path(directory).iterdir()), [])
 
-    def test_prepare_copies_sibling_pvf_image_when_present(self):
-        channel_path = manage.CHANNEL_TABLE
-        raw_channel = channel_path.read_bytes()
+    def _fake_channel_report(self):
         import re
+        raw_channel = manage.CHANNEL_TABLE.read_bytes()
         ports = [10000 + int(v) for v in re.findall(rb"(?m)^[ \t]*(\d+)[ \t]+`<chn_channel_info_[^`]+>`", raw_channel)]
-        fake_report = json.dumps({
+        return json.dumps({
             "sha256": manage.CHANNEL_TABLE_SHA256,
             "source": "external:channel.override.etc",
             "channels": 120,
             "ports": ports,
         })
+
+    def _make_pvf_image_bytes(self, pvf_bytes):
+        import hashlib, struct
+        hdr = bytearray(64)
+        hdr[0:8] = b"PVFIMG01"
+        struct.pack_into("<I", hdr, 8, 1)
+        struct.pack_into("<Q", hdr, 24, len(pvf_bytes))
+        hdr[32:64] = hashlib.sha256(pvf_bytes).digest()
+        return bytes(hdr) + b"PAYLOAD"
+
+    def test_prepare_copies_sibling_pvf_image_and_cleans_stale_image(self):
+        fake_report = self._fake_channel_report()
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             src_dir = root / "src"
             src_dir.mkdir()
+            pvf_v1 = b"PVF-TEST-V1"
             src_pvf = src_dir / "Script.pvf"
             src_img = src_dir / "Script.pvf.img"
-            src_pvf.write_bytes(b"PVF-TEST")
-            src_img.write_bytes(b"PVFIMG01-TEST")
+            src_pvf.write_bytes(pvf_v1)
+            img_v1 = self._make_pvf_image_bytes(pvf_v1)
+            src_img.write_bytes(img_v1)
             runtime = root / "runtime"
             args = Namespace(
                 host_ip="192.168.1.50",
@@ -316,11 +329,79 @@ class DeploymentBoundaries(unittest.TestCase):
                 manage.prepare(args)
             copied_img = runtime / "data" / "Script.pvf.img"
             self.assertTrue(copied_img.is_file())
-            self.assertEqual(copied_img.read_bytes(), b"PVFIMG01-TEST")
+            self.assertEqual(copied_img.read_bytes(), img_v1)
             manifest = json.loads((runtime / "data" / "manifest.json").read_text())
             self.assertEqual(manifest["pvf_image_sha256"], manage.digest(src_img))
             env = (runtime / "server.env").read_text()
             self.assertIn("DNFBRIDGE_CHANNEL_ADVERTISE_SERVER_INDEX=1\n", env)
+
+            # Replacing Script.pvf without a new sibling .img removes stale Script.pvf.img.
+            (runtime / "data" / "Script.pvf").unlink()
+            src_img.unlink()
+            src_pvf.write_bytes(b"PVF-TEST-V2-LONGER")
+            with patch.object(manage, "RUNTIME", runtime), \
+                 patch.object(manage, "check_network"), \
+                 patch.object(manage, "run", return_value=fake_report), \
+                 patch("socket.socket"):
+                manage.prepare(args)
+            self.assertFalse(copied_img.exists())
+            manifest2 = json.loads((runtime / "data" / "manifest.json").read_text())
+            self.assertNotIn("pvf_image_sha256", manifest2)
+
+    def test_v219_pack_a_and_pack_b_cross_pairing_is_rejected(self):
+        pack_a_exe = "1cfb21eb2e26f5ef2d4b684113580b4de05ac7299aba2b4c5e320ef9e7909493"
+        pack_a_pvf = "7ae3ce7cdd178152322d3c40e3518a907c82b33b17d413d302b0e40ec875dcd5"
+        pack_b_exe = "ae61fffd92fae795f29f28c2869c66b293592fe9f59eb7698321737dbda7f304"
+        pack_b_pvf = "ac205ae191ab99f6fd6ad96d3093e948df0cde769197c22521b5fcc4066e8f18"
+        manage.check_v219_pack_pairing(pack_a_exe, pack_a_pvf)
+        manage.check_v219_pack_pairing(pack_b_exe, pack_b_pvf)
+        manage.check_v219_pack_pairing(pack_a_exe, "0" * 64)  # custom PVF allowed
+        with self.assertRaisesRegex(ValueError, "cannot be mixed"):
+            manage.check_v219_pack_pairing(pack_a_exe, pack_b_pvf)
+        with self.assertRaisesRegex(ValueError, "cannot be mixed"):
+            manage.check_v219_pack_pairing(pack_b_exe, pack_a_pvf)
+
+    def test_existing_instance_channel_advertise_server_migration_rules(self):
+        fake_report = self._fake_channel_report()
+        cases = [
+            ("missing_regular_prepare", {}, False, "0"),
+            ("missing_apply_recommended", {}, True, "1"),
+            ("explicit_zero_apply_recommended", {"channel_advertise_server": 0}, True, "0"),
+            ("explicit_one_regular_prepare", {"channel_advertise_server": 1}, False, "1"),
+        ]
+        for name, extra, apply_rec, want in cases:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                runtime = Path(directory) / "runtime"
+                assets = runtime / "data"
+                assets.mkdir(parents=True)
+                (assets / "Script.pvf").write_bytes(b"PVF-EXISTING")
+                (assets / "channel.override.etc").write_bytes(manage.CHANNEL_TABLE.read_bytes())
+                base = self.gm_config() | {
+                    "database_password": "ab" * 24,
+                    "root_password": "cd" * 24,
+                    "admin_token": "ef" * 32,
+                    "channel_file": "channel.override.etc",
+                    "buff_group_sync": "on",
+                    "client_version": "official-24.9",
+                } | extra
+                (runtime / "instance.json").write_text(json.dumps(base), encoding="utf-8")
+                args = Namespace(
+                    host_ip=None,
+                    client_dir=None,
+                    pvf=None,
+                    channel_info=None,
+                    public_host=None,
+                    apply_recommended=apply_rec,
+                    buff_group_sync=None,
+                    black_diamond_secret_shop=None,
+                )
+                with patch.object(manage, "RUNTIME", runtime), \
+                     patch.object(manage, "check_network"), \
+                     patch.object(manage, "run", return_value=fake_report), \
+                     patch("socket.socket"):
+                    manage.prepare(args)
+                env = (runtime / "server.env").read_text(encoding="utf-8")
+                self.assertIn(f"DNFBRIDGE_CHANNEL_ADVERTISE_SERVER_INDEX={want}\n", env)
 
 
 if __name__ == "__main__":

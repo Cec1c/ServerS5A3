@@ -37,15 +37,34 @@ type options struct {
 	expectListen bool
 }
 
+func defaultOptions() options {
+	return options{
+		root:        ".",
+		servicePath: "configs/dnfbridge.toml",
+		logicPath:   "configs/dnf/logic.toml",
+		channelPath: envOrDefault("DNFBRIDGE_CHANNEL_INFO_PATH", "data/dnf/channel_info.etc"),
+		channelAddr: envOrDefault("DNFBRIDGE_CHANNEL_LISTEN", ":7001"),
+		gameHost:    envOrDefault("DNFBRIDGE_GAME_LISTEN_HOST", ""),
+		timeout:     5 * time.Second,
+	}
+}
+
+func envOrDefault(key, fallback string) string {
+	if value := strings.TrimSpace(os.Getenv(key)); value != "" {
+		return value
+	}
+	return fallback
+}
+
 func main() {
-	var opts options
-	flag.StringVar(&opts.root, "root", ".", "runtime working directory")
-	flag.StringVar(&opts.servicePath, "config", "configs/dnfbridge.toml", "service config path, relative to root")
-	flag.StringVar(&opts.logicPath, "logic-config", "configs/dnf/logic.toml", "repository config path, relative to root")
-	flag.StringVar(&opts.channelPath, "channel-info", "data/dnf/channel_info.etc", "channel_info.etc path, relative to root")
-	flag.StringVar(&opts.channelAddr, "channel-listen", ":7001", "channel TCP listen address")
-	flag.StringVar(&opts.gameHost, "game-listen-host", "", "host used by all game TCP listeners")
-	flag.DurationVar(&opts.timeout, "timeout", 5*time.Second, "database and network check timeout")
+	opts := defaultOptions()
+	flag.StringVar(&opts.root, "root", opts.root, "runtime working directory")
+	flag.StringVar(&opts.servicePath, "config", opts.servicePath, "service config path, relative to root")
+	flag.StringVar(&opts.logicPath, "logic-config", opts.logicPath, "repository config path, relative to root")
+	flag.StringVar(&opts.channelPath, "channel-info", opts.channelPath, "channel_info.etc path, relative to root (defaults to DNFBRIDGE_CHANNEL_INFO_PATH)")
+	flag.StringVar(&opts.channelAddr, "channel-listen", opts.channelAddr, "channel TCP listen address (defaults to DNFBRIDGE_CHANNEL_LISTEN)")
+	flag.StringVar(&opts.gameHost, "game-listen-host", opts.gameHost, "host used by all game TCP listeners (defaults to DNFBRIDGE_GAME_LISTEN_HOST)")
+	flag.DurationVar(&opts.timeout, "timeout", opts.timeout, "database and network check timeout")
 	flag.BoolVar(&opts.skipDatabase, "skip-database", false, "skip MySQL connectivity check")
 	flag.BoolVar(&opts.skipPorts, "skip-ports", false, "skip TCP listen-port availability checks")
 	flag.BoolVar(&opts.expectListen, "expect-listening", false, "require server TCP ports to be accepting connections")
