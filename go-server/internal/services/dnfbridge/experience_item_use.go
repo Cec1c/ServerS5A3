@@ -134,6 +134,12 @@ func (s *Service) handleCurrentExperienceItemUse(session *gameSession, body []by
 	if handled, err := s.tryCurrentExperienceCapsule(ctx, session, slotIndex, stack.ItemID); handled {
 		return err
 	}
+	if handled, err := s.tryCurrentPVPExperienceBook(ctx, session, slotIndex, stack.ItemID); handled {
+		return err
+	}
+	if handled, err := s.tryCurrentGuildExperienceBook(ctx, session, slotIndex, stack.ItemID); handled {
+		return err
+	}
 
 	book, err := s.resolveCurrentSkillBook(stack.ItemID)
 	if err != nil {

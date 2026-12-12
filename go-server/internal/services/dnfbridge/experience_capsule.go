@@ -30,6 +30,12 @@ func (s *Service) tryCurrentExperienceCapsule(ctx context.Context, p *gameSessio
 	}
 	d, recognized, err := experienceitem.ParseCapsule(itemID, doc)
 	if !recognized {
+		// Legacy experience books (book_exp*.stk) grant a flat EXP amount and
+		// carry no [increase status type] section; they share the same
+		// settlement path as capsules.
+		d, recognized, err = experienceitem.ParseExperienceBook(itemID, doc)
+	}
+	if !recognized {
 		return false, nil
 	}
 	reject := func(cause error) (bool, error) {
