@@ -277,9 +277,11 @@ func (s *Service) sendCurrentDungeonMonsterExperienceState(session *gameSession,
 		b.adventurePending = b.adventurePending || result.AdventureExperienceGain > 0
 		return nil
 	}
+	s.currentDungeonLevelUpRefreshBeforeState(session, result.Character, result.LevelGained, "monster_experience")
 	if err := s.sendGameUpperRawClass(session, currentDungeonCharacterStateMsgID, body, 0); err != nil {
 		return err
 	}
+	s.currentDungeonLevelUpRefreshAfterState(session, result.LevelGained, "monster_experience")
 	if result.AdventureExperienceGain > 0 {
 		return s.sendCurrentMonsterAdventureInfo(session, runtime, "monster_experience_committed")
 	}
@@ -301,9 +303,11 @@ func (s *Service) flushCurrentDungeonDeathBurstLocked(session *gameSession) erro
 	b.body = nil
 	count := b.committed
 	b.growth, b.committed = 0, 0
+	s.currentDungeonLevelUpRefreshBeforeState(session, b.last.Character, b.last.LevelGained, "monster_experience_batch")
 	if err := s.sendGameUpperRawClass(session, currentDungeonCharacterStateMsgID, body, 0); err != nil {
 		return err
 	}
+	s.currentDungeonLevelUpRefreshAfterState(session, b.last.LevelGained, "monster_experience_batch")
 	s.logGameEvent(session, "连续击杀经验汇总通知", "committed_count", count, "body_len", len(body))
 	if b.adventurePending {
 		b.adventurePending = false
