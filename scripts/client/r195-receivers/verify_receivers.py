@@ -30,7 +30,7 @@ def offset(sections, va):
     raise ValueError(hex(va))
 
 
-def native(data, classes, opcodes):
+def native(data, classes, opcodes, *, max_steps=256):
     from unicorn import Uc, UC_ARCH_X86, UC_MODE_32
     from unicorn.x86_const import UC_X86_REG_EIP, UC_X86_REG_ESP, UC_X86_REG_EAX, UC_X86_REG_EBX, UC_X86_REG_ECX, UC_X86_REG_EDX, UC_X86_REG_ESI, UC_X86_REG_EDI, UC_X86_REG_EBP
     _, _, _, sections = layout(data)
@@ -58,7 +58,7 @@ def native(data, classes, opcodes):
                 for reg, value in keep + [(UC_X86_REG_ESP, sp), (UC_X86_REG_EAX, 0xdeadbeef),
                                            (UC_X86_REG_ECX, 0), (UC_X86_REG_EDX, 0x22222222)]:
                     u.reg_write(reg, value)
-                u.emu_start(CALL, RETURN, count=256)
+                u.emu_start(CALL, RETURN, count=max_steps)
                 assert u.reg_read(UC_X86_REG_EIP) == RETURN
                 assert u.reg_read(UC_X86_REG_ESP) == sp + 4
                 assert all(u.reg_read(reg) == value for reg, value in keep)
