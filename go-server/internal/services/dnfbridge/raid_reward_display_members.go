@@ -45,10 +45,9 @@ func (s *Service) currentRaidPartyRewardDisplayMembersForOwner(owner uint16, sta
 // Team Anton can show its selection masks while other players are already
 // choosing. Revealing their actual cards before this viewer commits can lose
 // those reveals when the native client advances to its own reveal stage.
-func currentRaidPartyRewardRevealReady(b *runtimeRaidBattle, viewer uint16) bool {
+func currentRaidPartyRewardRevealReady(b *runtimeRaidBattle, own *currentAntonRewardCard) bool {
 	if b.Mode != 1 || b.Single {
 		return true
 	}
-	own := b.RewardCards[b.Phase][viewer]
 	return own != nil && own.Committed
 }

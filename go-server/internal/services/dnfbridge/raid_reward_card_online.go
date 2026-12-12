@@ -284,7 +284,7 @@ func (s *Service) handleCurrentAntonMovieCompletion(session *gameSession, op uin
 		if visible[peer.CharID] && currentAntonPhaseClearCount(state.Battle, peer.CharID) >= state.Battle.AntonRewards.Phases[state.Battle.Phase].MinimumClears {
 			card := raid.RewardDisplayCard{CharacterID: peer.CharID, CardType: byte(len(cards) + 1)}
 			if selected := state.Battle.RewardCards[state.Battle.Phase][peer.CharID]; selected != nil && selected.Committed &&
-				currentRaidPartyRewardRevealReady(state.Battle, session.selectedCharacterID) {
+				currentRaidPartyRewardRevealReady(state.Battle, state.Battle.RewardCards[state.Battle.Phase][session.selectedCharacterID]) {
 				card.CardType = selected.Card
 				card.Items = currentAntonPartyDisplayItems(selected.Plan)
 			}

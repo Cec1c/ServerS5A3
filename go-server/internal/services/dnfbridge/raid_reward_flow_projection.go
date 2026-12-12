@@ -101,7 +101,7 @@ func (s *Service) sendCurrentAntonRewardFlowProjection(session *gameSession, cap
 				}
 				card := raid.RewardDisplayCard{CharacterID: recipient.CharacterID, CardType: byte(len(cards) + 1)}
 				if selected := f.Party[recipient.CharacterID]; selected != nil && selected.Committed &&
-					currentRaidPartyRewardRevealReady(b, session.selectedCharacterID) {
+					currentRaidPartyRewardRevealReady(b, f.Party[session.selectedCharacterID]) {
 					card.CardType = selected.Card
 					card.Items = currentAntonPartyDisplayItems(selected.Plan)
 				}
