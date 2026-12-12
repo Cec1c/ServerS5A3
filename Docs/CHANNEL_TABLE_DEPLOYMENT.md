@@ -46,6 +46,7 @@ Linux，在仓库根目录使用已有Docker入口。替换PVF路径与目标机
 sh deploy/docker/manage.sh build
 sh deploy/docker/manage.sh prepare \
   --pvf "/srv/dnf-assets/Script.pvf" \
+  --client-dir "/srv/dnf-assets" \
   --channel-info "go-server/internal/services/dnfbridge/testdata/channel_info.etc" \
   --host-ip 192.168.1.50
 ```
@@ -53,7 +54,7 @@ sh deploy/docker/manage.sh prepare \
 Windows对应入口：
 
 ```bat
-DOCKER.bat prepare --pvf "D:\your-client\client\Script.pvf" --channel-info "go-server\internal\services\dnfbridge\testdata\channel_info.etc" --host-ip 192.168.1.50
+DOCKER.bat prepare --pvf "D:\your-client\client\Script.pvf" --client-dir "D:\your-client\client" --channel-info "go-server\internal\services\dnfbridge\testdata\channel_info.etc" --host-ip 192.168.1.50
 ```
 
 `prepare` 将表保存为 `runtime/docker/data/channel.override.etc`，在源配置记录 `channel_file` 和 `channel_source`，再生成目录清单、监听端口、Compose和环境文件。若已有不同的外部表，入口会拒绝覆盖；核对并备份后按本次批准的替换流程处理。已有远端实例沿用其实际runtime目录、部署用户和更新入口。

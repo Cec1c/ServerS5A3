@@ -79,7 +79,7 @@ sh deploy/docker/manage.sh status
 curl http://127.0.0.1:17002/api/status
 ```
 
-旧配套实例可用 `prepare --apply-recommended` 补齐缺项。公网或 NAT 搭建另传 `--public-host <服务器公网IPv4>`，私网网卡地址仍传给 `--host-ip`。[默认预设与公网通告说明](Docs/DOCKER_RUNTIME_REFERENCE.md#推荐配置与公网通告)
+旧配套实例可用 `prepare --apply-recommended` 补齐缺项（注意：若旧 `instance.json` 未显式写 `channel_advertise_server`，`--apply-recommended` 会将其从隐式 `0` 迁移为 `1`；若旧登录器仅接受目录区服 `0`，请先升级登录器设 `ChannelServerId=1` 或在 `instance.json` 中显式写入 `"channel_advertise_server": 0` 后再升级，详见 [Docker 运行配置参考](Docs/DOCKER_RUNTIME_REFERENCE.md#推荐配置与公网通告)）。公网或 NAT 搭建另传 `--public-host <服务器公网IPv4>`，私网网卡地址仍传给 `--host-ip`。[默认预设与公网通告说明](Docs/DOCKER_RUNTIME_REFERENCE.md#推荐配置与公网通告)
 
 > [!NOTE]
 > `prepare` 生成的频道引导（`7001`）与账号 API（`17002`）默认仅绑定宿主机 `127.0.0.1`（不直接对外暴露）。局域网或公网玩家不能直连这两个端口，请通过 [PurpleMagic 玩家网关](https://github.com/Cec1c/PurpleMagic) 或 SSH 端口转发接入，详见[《玩家怎么连进来》](Docs/BUILD_AND_DEPLOY.md#玩家怎么连进来)。

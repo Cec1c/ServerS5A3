@@ -9,6 +9,7 @@ import re
 import secrets
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -57,10 +58,11 @@ def checked_channel_catalog(catalog, channel_path):
     return catalog
 
 BUFF_GROUP_SYNC_KEY = "DNFBRIDGE_BUFF_GROUP_SYNC"
-V219_FAME_CLIENTS = frozenset((
-    "1cfb21eb2e26f5ef2d4b684113580b4de05ac7299aba2b4c5e320ef9e7909493",  # V219 Pack A
-    "ae61fffd92fae795f29f28c2869c66b293592fe9f59eb7698321737dbda7f304",  # V219 Pack B
-))
+V219_FAME_PACK_PVF = {
+    "1cfb21eb2e26f5ef2d4b684113580b4de05ac7299aba2b4c5e320ef9e7909493": "7ae3ce7cdd178152322d3c40e3518a907c82b33b17d413d302b0e40ec875dcd5",  # V219 Pack A
+    "ae61fffd92fae795f29f28c2869c66b293592fe9f59eb7698321737dbda7f304": "ac205ae191ab99f6fd6ad96d3093e948df0cde769197c22521b5fcc4066e8f18",  # V219 Pack B
+}
+V219_FAME_CLIENTS = frozenset(V219_FAME_PACK_PVF)
 RAID_SHOP_CLIENTS = frozenset((
     "a853463e2e6b05b6a0f779a8fa27c0787432331b29c517d331574820d3cf43cf",
     "e3e1b2bb2fdf689a82216923d1516505c606cc4ec56cfc81fa1bab527dd52ef8",
@@ -344,6 +346,43 @@ def digest(path):
     return sha.hexdigest()
 
 
+def atomic_copy_file(source, target, mode=0o644):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
+    tmp_path = Path(tmp_name)
+    try:
+        os.close(fd)
+        shutil.copyfile(source, tmp_path)
+        tmp_path.chmod(mode)
+        os.replace(tmp_path, target)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def pvf_image_matches_source(img_path, pvf_path, pvf_sha256):
+    if not img_path.is_file() or not pvf_path.is_file():
+        return False
+    try:
+        with img_path.open("rb") as stream:
+            header = stream.read(64)
+        if len(header) < 64 or header[0:8] != b"PVFIMG01":
+            return False
+        if struct.unpack_from("<I", header, 8)[0] != 1:
+            return False
+        if struct.unpack_from("<Q", header, 24)[0] != pvf_path.stat().st_size:
+            return False
+        return header[32:64] == bytes.fromhex(pvf_sha256)
+    except (OSError, ValueError):
+        return False
+
+
+def check_v219_pack_pairing(client_sha256, pvf_sha256):
+    expected_pvf = V219_FAME_PACK_PVF.get(client_sha256)
+    if expected_pvf and pvf_sha256 in V219_FAME_PACK_PVF.values() and pvf_sha256 != expected_pvf:
+        raise ValueError("V219 Pack A/B DNF.exe and Script.pvf cannot be mixed; use both files from the same pack")
+
+
 def private_ipv4(value):
     address = ipaddress.IPv4Address(value)
     if not any(address in ipaddress.ip_network(n) for n in
@@ -500,18 +539,26 @@ def prepare(args):
     assets.mkdir(parents=True, exist_ok=True)
     target = assets / "Script.pvf"
     target_img = assets / "Script.pvf.img"
+    source_pvf_sha = None
     if args.pvf:
         source = Path(args.pvf).resolve(strict=True)
-        if target.exists() and digest(source) != digest(target):
+        source_pvf_sha = digest(source)
+        check_v219_pack_pairing(client_sha256, source_pvf_sha)
+        if target.exists() and source_pvf_sha != digest(target):
             raise ValueError("Existing PVF differs; back it up and explicitly remove the old copy first")
         if not target.exists():
             shutil.copyfile(source, target)
         source_img = Path(str(source) + ".img")
         if source_img.is_file():
             if not target_img.exists() or digest(source_img) != digest(target_img):
-                shutil.copyfile(source_img, target_img)
+                atomic_copy_file(source_img, target_img, mode=0o644)
+        elif target_img.is_file() and not pvf_image_matches_source(target_img, target, source_pvf_sha):
+            target_img.unlink()
+            print("Removed stale Script.pvf.img that does not match Script.pvf")
     if not target.is_file():
         raise ValueError("Run prepare --pvf <client/Script.pvf> first")
+    target_pvf_sha = source_pvf_sha if source_pvf_sha is not None else digest(target)
+    check_v219_pack_pairing(client_sha256, target_pvf_sha)
     target.chmod(0o644)
     if target_img.is_file():
         target_img.chmod(0o644)
@@ -531,15 +578,24 @@ def prepare(args):
                  config.get("server_image", IMAGE), "-pvf", "/data/Script.pvf", "-output", "/data/" + channel_file, *channel_args, capture=True)
     catalog = checked_channel_catalog(json.loads(report), override)
     (assets / channel_file).chmod(0o644)
-    catalog["pvf_sha256"] = digest(target)
+    catalog["pvf_sha256"] = target_pvf_sha
     if target_img.is_file():
-        catalog["pvf_image_sha256"] = digest(target_img)
+        if pvf_image_matches_source(target_img, target, target_pvf_sha):
+            catalog["pvf_image_sha256"] = digest(target_img)
+        else:
+            print("WARNING: runtime Script.pvf.img does not match Script.pvf; DNF90Server will fall back to raw PVF")
     write(assets / "manifest.json", json.dumps(catalog, indent=2) + "\n")
     if existing and apply_recommended and config != persisted:
         with tempfile.NamedTemporaryFile(dir=RUNTIME, prefix="instance.before-recommended-",
                                          suffix=".json", delete=False) as previous:
             previous.write(previous_instance)
         print(f"Saved previous instance configuration: {previous.name}")
+        if "channel_advertise_server" not in persisted and config.get("channel_advertise_server") == 1:
+            print(
+                "WARNING: channel_advertise_server migrated from implicit 0 to 1 via --apply-recommended; "
+                "ensure your launcher supports directory server 1 (e.g. PurpleMagic ChannelServerId=1) "
+                "or explicitly set \"channel_advertise_server\": 0 before running up."
+            )
     generate(config, catalog)
     write(instance, json.dumps(config, indent=2) + "\n")
     print(f"Prepared {catalog['channels']} real channels; configuration: {instance}")

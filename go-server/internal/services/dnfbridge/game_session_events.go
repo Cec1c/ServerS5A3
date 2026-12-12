@@ -21,6 +21,18 @@ const (
 	gameSessionShutdownWait      = 2 * createWriteTimeout
 )
 
+func currentGameSessionEventQueueSizes() (eventCap, callbackCap int) {
+	queueSize := currentGameSessionEventQueueSize()
+	callbackQueueSize := queueSize
+	if strings.TrimSpace(os.Getenv(gameSessionEventQueueSizeEnv)) != "" {
+		callbackQueueSize = queueSize / 2
+		if callbackQueueSize < 32 {
+			callbackQueueSize = 32
+		}
+	}
+	return queueSize, callbackQueueSize
+}
+
 func currentGameSessionEventQueueSize() int {
 	raw := strings.TrimSpace(os.Getenv(gameSessionEventQueueSizeEnv))
 	if raw == "" {
@@ -102,14 +114,7 @@ func (s *Service) startGameSessionEvents(ctx context.Context, session *gameSessi
 		session.characterGeneration = 1
 		session.visualCharacter.Store(1)
 	}
-	queueSize := currentGameSessionEventQueueSize()
-	callbackQueueSize := queueSize
-	if strings.TrimSpace(os.Getenv(gameSessionEventQueueSizeEnv)) != "" {
-		callbackQueueSize = queueSize / 2
-		if callbackQueueSize < 32 {
-			callbackQueueSize = 32
-		}
-	}
+	queueSize, callbackQueueSize := currentGameSessionEventQueueSizes()
 	events := &gameSessionEvents{}
 	events.loop = eventloop.New(
 		"dnf-game-session-"+session.connID,
