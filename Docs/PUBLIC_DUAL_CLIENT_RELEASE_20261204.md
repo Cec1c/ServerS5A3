@@ -1,4 +1,9 @@
-# V218 双版本客户端导入包与切换说明
+# V218 双版本客户端导入包与切换说明（历史归档）
+
+> [!IMPORTANT]
+> **当前最新推荐版本已升级为 [V219 公开双版本累计导入包（2026-12-12，含新版名望系统与全服排行）](PUBLIC_DUAL_CLIENT_RELEASE_20261212_V219.md)**。新搭建或升级用户请直接下载 [V219 Release](https://github.com/Cec1c/ServerS5A3/releases/tag/client-v219-public-dual-release-20261212) 一步到位覆盖；本页仅保留作 V218 历史归档与校验依据。
+>
+> **2026-12-05 归档口径说明**：[V218 Release（2026-12-04）](https://github.com/Cec1c/ServerS5A3/releases/tag/client-v218-public-dual-release-20261204) 的最终线上传包已于 2026-12-05 合并 V217 基础 DLL/NPK 成为一步到位累计包并合入剑影进图闪退热修（Pack A ZIP `190,189,844` B / `b7a901f562ed5eba779b0cc168b92d00f4de98d659cca0330ed946a8a34101dd`，Pack B ZIP `1,018,500,002` B / `35afe363cbb9f7512899d206fd7e71ae45572471ae90fe097e602044b0a14905`，Pack B `DNF.exe` `b04b5a4d6c0f4957787130da3eb842a24943c9f802d9e292ff57f5ed91329258`，`SHA256SUMS.txt` `1,914` B / `1d7e6fa16f51f0a514deb968e44ba006effa7412bcd660cb34f916d764f08bcd`）。下表保留 12-04 首版历史增量记录；最新服务端 `deploy/docker/manage.py` 同时兼容 V218（含 12-04 / 12-05）与 V219 双包。
 
 下载 [V218 公开双版本导入包（2026-12-04）](https://github.com/Cec1c/ServerS5A3/releases/tag/client-v218-public-dual-release-20261204)。同一个 Release 提供两份客户端覆盖包，共用最新 `master` 的同一份 Go 服务端二进制与 Docker 镜像。
 

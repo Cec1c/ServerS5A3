@@ -118,6 +118,8 @@ class FreshBuffConfiguration(unittest.TestCase):
 
     def test_v218_dual_packs_and_v217_prepare_keep_paired_protocols(self):
         identities = {
+            "V219 Pack A": "1cfb21eb2e26f5ef2d4b684113580b4de05ac7299aba2b4c5e320ef9e7909493",
+            "V219 Pack B": "ae61fffd92fae795f29f28c2869c66b293592fe9f59eb7698321737dbda7f304",
             "V218 Pack A": "1b457d1e7e77a844279529adf25158eb236caaaf924a08b560e3076e48f3b400",
             "V218 Pack B Dec-05": "b04b5a4d6c0f4957787130da3eb842a24943c9f802d9e292ff57f5ed91329258",
             "V218 Pack B": "670f9d2309e7fff918e0e88846f9c34a19c40851bf0d9d10084febb6bf279e77",

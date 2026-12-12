@@ -57,8 +57,10 @@ def checked_channel_catalog(catalog, channel_path):
     return catalog
 
 BUFF_GROUP_SYNC_KEY = "DNFBRIDGE_BUFF_GROUP_SYNC"
-# Populate only with the verified final Pack A/B DNF.exe digests during V219 release assembly.
-V219_FAME_CLIENTS = frozenset()
+V219_FAME_CLIENTS = frozenset((
+    "1cfb21eb2e26f5ef2d4b684113580b4de05ac7299aba2b4c5e320ef9e7909493",  # V219 Pack A
+    "ae61fffd92fae795f29f28c2869c66b293592fe9f59eb7698321737dbda7f304",  # V219 Pack B
+))
 RAID_SHOP_CLIENTS = frozenset((
     "a853463e2e6b05b6a0f779a8fa27c0787432331b29c517d331574820d3cf43cf",
     "e3e1b2bb2fdf689a82216923d1516505c606cc4ec56cfc81fa1bab527dd52ef8",
