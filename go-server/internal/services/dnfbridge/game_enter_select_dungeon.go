@@ -343,6 +343,7 @@ func (s *Service) sendEnterSelectDungeonState(
 			if err := s.sendCurrentSilentForestCount(session, character); err != nil {
 				return err
 			}
+			s.sendCurrentBastetSelectDungeonStatusNotice(session, character)
 		}
 		if err := s.sendCurrentDungeonCycleInfo(session, character); err != nil {
 			return err

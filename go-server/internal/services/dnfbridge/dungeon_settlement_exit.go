@@ -300,6 +300,23 @@ func (s *Service) handleCurrentDungeonTownExitRequest(session *gameSession, body
 			return s.sendCurrentCompletedDungeonReturnToTown(session, runtime, transition,
 				requestMsgID, "current_exe_completed_grief_floor_op42_return_to_town")
 		}
+		if currentDungeonDisablesClearReward(runtime) {
+			runtime.advanceSettlementPhase(currentDungeonSettlementPhaseEnding)
+			session.dungeon.mu.Unlock()
+			s.logGameEvent(session, "game-dungeon-disable-clear-reward-exit-accepted",
+				"char_id", session.selectedCharacterID,
+				"dungeon_id", runtime.Dungeon.ID,
+				"request_msg_id", requestMsgID,
+				"completion_key", runtime.clearMapCompletionKey,
+				"source", "pvf_disable_clear_reward_completed_exit_without_ordinary_cards")
+			return s.sendCurrentCompletedDungeonReturnToTown(
+				session,
+				runtime,
+				transition,
+				requestMsgID,
+				"current_exe_completed_disable_clear_reward_return_to_town",
+			)
+		}
 		if currentOrdinaryCompletedTownExitOwner(session, runtime) {
 			// 与已启动的回城路线一致：首个合法请求拥有后续确认。
 			// 42/132交错重放不能覆盖仍在等待真实牌面的42确认责任。
@@ -410,7 +427,7 @@ func completedDungeonSettlementExitReady(runtime *runtimeDungeonState, character
 	if !completedDungeonSettlementResultReady(runtime, characterID) {
 		return false
 	}
-	if isPVFTutorialDungeon(runtime) {
+	if isPVFTutorialDungeon(runtime) || currentDungeonDisablesClearReward(runtime) {
 		return true
 	}
 	return runtime.settlementCardLayoutSent && runtime.settlementCardSelectionSent &&
