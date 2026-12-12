@@ -651,14 +651,17 @@ func (s *Service) invalidateTownMode0Actor(session *gameSession) {
 		return
 	}
 	invalidateCurrentCrossSceneAppearance(session)
-	if s == nil || s.onlinePlayers == nil {
+	if s == nil {
 		return
 	}
 	s.mu.Lock()
 	charID := session.selectedCharacterID
 	s.mu.Unlock()
 	if charID != 0 {
-		s.onlinePlayers.InvalidateMode0Cache(charID)
+		s.invalidatePrivateCombatSnapshot(charID)
+		if s.onlinePlayers != nil {
+			s.onlinePlayers.InvalidateMode0Cache(charID)
+		}
 	}
 }
 
@@ -666,6 +669,7 @@ func (s *Service) invalidateTownMode0Character(characterID uint16) {
 	if s == nil || characterID == 0 {
 		return
 	}
+	s.invalidatePrivateCombatSnapshot(characterID)
 	if session, online := s.onlineGameSession(characterID); online && session != nil {
 		invalidateCurrentCrossSceneAppearance(session)
 	}

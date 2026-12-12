@@ -186,6 +186,29 @@ func (s *Service) handlePrivateClientFeatures(p *gameSession, class byte, q []by
 	defer cancel()
 	id := strconv.Itoa(int(identity.character))
 	now := s.gameplayNow()
+	cacheTTL := currentPrivateCombatCacheTTL()
+	isReadOnlyQuery := q[6] == 0 || q[6] == 4
+	cacheKey := privateCombatCacheKey{
+		characterID: identity.character,
+		version:     version,
+		action:      q[6],
+		slot:        q[7],
+		inDungeon:   currentDungeonSceneActive(p),
+		runToken:    privateCombatRunToken(p),
+	}
+	if isReadOnlyQuery && cacheTTL > 0 {
+		if cached, hit := s.privateCombatCache.get(cacheKey, now); hit && len(cached) >= 24 {
+			copy(cached[6:16], q[6:16])
+			binary.LittleEndian.PutUint32(cached[16:], uint32(identity.character))
+			copy(cached[22:24], q[16:18])
+			if !s.boundGameSessionCharacterCurrent(identity) {
+				return nil
+			}
+			return s.sendGameUpperRawClass(p, privateClientFeaturesOpcode, cached, 0)
+		}
+	} else if !isReadOnlyQuery {
+		s.invalidatePrivateCombatSnapshot(identity.character)
+	}
 	eq, _, err := g.Equipment.Load(ctx, id)
 	if err != nil {
 		return err
@@ -318,6 +341,11 @@ func (s *Service) handlePrivateClientFeatures(p *gameSession, class byte, q []by
 	if !s.boundGameSessionCharacterCurrent(identity) {
 		return nil
 	}
+	if isReadOnlyQuery && cacheTTL > 0 {
+		s.privateCombatCache.put(cacheKey, b, now, cacheTTL)
+	} else if !isReadOnlyQuery {
+		s.invalidatePrivateCombatSnapshot(identity.character)
+	}
 	return s.sendGameUpperRawClass(p, privateClientFeaturesOpcode, b, 0)
 }
 
@@ -420,6 +448,7 @@ func (s *Service) fillPrivateCombatSnapshot(ctx context.Context, p *gameSession,
 			put32(84, clampUint32(int64(base)))
 			put32(88, clampUint32(int64(equipmentScore)))
 		}
+		s.fillPrivateFameSnapshot(ctx, id, eq, now, version, b)
 	}
 	return nil
 }
@@ -454,6 +483,25 @@ func (s *Service) handlePrivateCombatInspection(p *gameSession, class byte, q []
 		return nil
 	}
 	id := strconv.Itoa(int(targetID))
+	now := s.gameplayNow()
+	cacheTTL := currentPrivateCombatCacheTTL()
+	peerCacheKey := privateCombatCacheKey{
+		characterID: targetID,
+		version:     2,
+		action:      6,
+		inDungeon:   currentDungeonSceneActive(actor.session),
+		runToken:    privateCombatRunToken(actor.session),
+	}
+	if cacheTTL > 0 {
+		if cached, hit := s.privateCombatCache.get(peerCacheKey, now); hit && len(cached) >= 20 {
+			copy(cached[6:16], q[6:16])
+			binary.LittleEndian.PutUint32(cached[16:], uint32(targetID))
+			if !s.boundGameSessionCharacterCurrent(viewer) || !s.boundGameSessionCharacterCurrent(actor) {
+				return nil
+			}
+			return s.sendGameUpperRawClass(p, privateClientFeaturesOpcode, cached, 0)
+		}
+	}
 	eq, _, err := g.Equipment.Load(ctx, id)
 	if err != nil {
 		return err
@@ -463,11 +511,14 @@ func (s *Service) handlePrivateCombatInspection(p *gameSession, class byte, q []
 	binary.LittleEndian.PutUint16(b[4:], 2)
 	copy(b[6:16], q[6:16])
 	binary.LittleEndian.PutUint32(b[16:], uint32(targetID))
-	if err = s.fillPrivateCombatSnapshot(ctx, actor.session, id, eq, s.gameplayNow(), 2, b); err != nil {
+	if err = s.fillPrivateCombatSnapshot(ctx, actor.session, id, eq, now, 2, b); err != nil {
 		return err
 	}
 	if !s.boundGameSessionCharacterCurrent(viewer) || !s.boundGameSessionCharacterCurrent(actor) {
 		return nil
+	}
+	if cacheTTL > 0 {
+		s.privateCombatCache.put(peerCacheKey, b, now, cacheTTL)
 	}
 	return s.sendGameUpperRawClass(p, privateClientFeaturesOpcode, b, 0)
 }

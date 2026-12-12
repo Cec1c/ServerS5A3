@@ -1,0 +1,1013 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>冒险家名望 · 全服排行榜</title>
+<style>
+  * {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+    -webkit-box-sizing: border-box;
+  }
+  html, body {
+    width: 1560px;
+    height: 1000px;
+    background: #0b0e14;
+    font-family: "Microsoft YaHei", "SimHei", Arial, sans-serif;
+    color: #f0f5ff;
+    overflow: hidden;
+  }
+
+  /* 1560x1000 (2x HiDPI -> 780x500 逻辑窗口，Awesomium 1.7.5 清晰化排版：全 2px 整数边框 + 8行大字高对比) */
+  .stage {
+    position: relative;
+    width: 1560px;
+    height: 1000px;
+    background: -webkit-linear-gradient(top, #121824 0%, #0b0e14 28%, #090c12 100%);
+    background: linear-gradient(to bottom, #121824 0%, #0b0e14 28%, #090c12 100%);
+    padding: 20px 34px 18px 34px;
+    overflow: hidden;
+  }
+  .clearfix:after {
+    content: "";
+    display: table;
+    clear: both;
+  }
+  img {
+    image-rendering: -webkit-optimize-contrast;
+  }
+
+  /* 顶部标题 + 搜索工具栏 (82px + 14px = 96px) */
+  .topbar {
+    width: 1492px;
+    height: 82px;
+    border-bottom: 2px solid #2e3d56;
+    margin-bottom: 14px;
+  }
+  .topbar-left {
+    float: left;
+    width: 680px;
+  }
+  .title-row {
+    line-height: 44px;
+  }
+  .title-badge {
+    display: inline-block;
+    vertical-align: middle;
+    padding: 2px 14px;
+    margin-right: 14px;
+    font-size: 22px;
+    font-weight: bold;
+    color: #ffe294;
+    background: #1d2536;
+    border: 2px solid #9e7b36;
+    border-radius: 4px;
+    line-height: 28px;
+  }
+  .page-title {
+    display: inline-block;
+    vertical-align: middle;
+    font-size: 38px;
+    font-weight: bold;
+    letter-spacing: 2px;
+    color: #ffffff;
+    text-shadow: 0 2px 0 #000000;
+  }
+  .page-meta {
+    margin-top: 4px;
+    font-size: 22px;
+    font-weight: bold;
+    color: #b8cae3;
+  }
+  .page-meta strong {
+    color: #ffe07a;
+    font-weight: bold;
+  }
+  .topbar-right {
+    float: right;
+    width: 810px;
+    text-align: right;
+    padding-top: 12px;
+  }
+  .search-input {
+    width: 440px;
+    height: 54px;
+    padding: 0 18px;
+    font-family: "Microsoft YaHei", "SimHei", Arial, sans-serif;
+    font-size: 25px;
+    font-weight: bold;
+    color: #ffffff;
+    background: #0d121c;
+    border: 2px solid #48628a;
+    border-radius: 6px;
+    outline: none;
+    vertical-align: middle;
+  }
+  .search-input::-webkit-input-placeholder {
+    color: #9cb4d6;
+    font-weight: bold;
+  }
+  .search-input:focus {
+    border-color: #7cc0ff;
+    background: #101826;
+  }
+  .btn {
+    display: inline-block;
+    height: 54px;
+    line-height: 50px;
+    padding: 0 24px;
+    margin-left: 10px;
+    font-family: "Microsoft YaHei", "SimHei", Arial, sans-serif;
+    font-size: 24px;
+    font-weight: bold;
+    color: #ffffff;
+    background: -webkit-linear-gradient(top, #2b5a94 0%, #193963 100%);
+    background: linear-gradient(to bottom, #2b5a94 0%, #193963 100%);
+    border: 2px solid #5c96db;
+    border-radius: 6px;
+    cursor: pointer;
+    vertical-align: middle;
+  }
+  .btn:hover {
+    background: -webkit-linear-gradient(top, #376fb3 0%, #224a7d 100%);
+    background: linear-gradient(to bottom, #376fb3 0%, #224a7d 100%);
+  }
+  .btn-sub {
+    padding: 0 20px;
+    color: #e4eeff;
+    background: #1d283b;
+    border-color: #4b6287;
+  }
+  .btn-sub:hover {
+    background: #293852;
+    color: #ffffff;
+  }
+  .btn-gold {
+    color: #1f1202;
+    background: -webkit-linear-gradient(top, #ffe08a 0%, #d49b34 100%);
+    background: linear-gradient(to bottom, #ffe08a 0%, #d49b34 100%);
+    border-color: #fff0b8;
+  }
+  .btn-gold:hover {
+    background: -webkit-linear-gradient(top, #ffea9e 0%, #e0a73d 100%);
+    background: linear-gradient(to bottom, #ffea9e 0%, #e0a73d 100%);
+  }
+  .btn[disabled] {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  /* 我的名望卡片 (112px + 14px = 126px) */
+  .self-card {
+    width: 1492px;
+    height: 112px;
+    background: #141a27;
+    border: 2px solid #967534;
+    border-radius: 8px;
+    padding: 12px 20px;
+    margin-bottom: 14px;
+  }
+  .self-badge-wrap {
+    float: left;
+    width: 84px;
+    height: 84px;
+    background: #0b0e14;
+    border: 2px solid #3d4d68;
+    border-radius: 6px;
+    text-align: center;
+    padding-top: 4px;
+    margin-right: 18px;
+  }
+  .self-badge-wrap img {
+    width: 72px;
+    height: 72px;
+  }
+  .self-main {
+    float: left;
+    width: 460px;
+    padding-top: 4px;
+  }
+  .self-tag {
+    display: inline-block;
+    padding: 2px 10px;
+    margin-right: 10px;
+    font-size: 20px;
+    font-weight: bold;
+    color: #ffe8a3;
+    background: #38290f;
+    border: 2px solid #a88032;
+    border-radius: 4px;
+    vertical-align: middle;
+  }
+  .self-name {
+    font-size: 30px;
+    font-weight: bold;
+    color: #ffffff;
+    vertical-align: middle;
+  }
+  .self-sub {
+    margin-top: 8px;
+    font-size: 23px;
+    font-weight: bold;
+    color: #c6d7ee;
+  }
+  .self-sub strong {
+    color: #ffe07a;
+    margin-right: 12px;
+  }
+  .self-score-box {
+    float: left;
+    width: 244px;
+    text-align: center;
+    border-left: 2px solid #2e3b52;
+    border-right: 2px solid #2e3b52;
+    height: 84px;
+    padding-top: 6px;
+    margin-right: 18px;
+  }
+  .self-score-val {
+    font-family: Consolas, "Microsoft YaHei", monospace;
+    font-size: 42px;
+    font-weight: bold;
+    color: #ffe070;
+    line-height: 44px;
+  }
+  .self-score-sub {
+    font-size: 22px;
+    font-weight: bold;
+    color: #82d8ff;
+    margin-top: 4px;
+  }
+  .self-cats {
+    float: left;
+    width: 624px;
+    padding-top: 2px;
+  }
+  .cat-pill {
+    float: left;
+    width: 148px;
+    height: 38px;
+    line-height: 34px;
+    margin: 0 8px 8px 0;
+    padding: 0 10px;
+    background: #0b0e14;
+    border: 2px solid #2e3c54;
+    border-radius: 4px;
+    font-size: 21px;
+    font-weight: bold;
+    color: #d6e3f7;
+  }
+  .cat-pill span {
+    float: right;
+    font-family: Consolas, "Microsoft YaHei", monospace;
+    font-weight: bold;
+    color: #ffffff;
+  }
+  .cat-pill.core span {
+    color: #ffe07a;
+  }
+  .self-empty {
+    line-height: 84px;
+    font-size: 25px;
+    font-weight: bold;
+    color: #b8cae3;
+    text-align: center;
+  }
+
+  /* 段位筛选栏 (50px + 12px = 62px) */
+  .tier-bar {
+    width: 1492px;
+    height: 50px;
+    margin-bottom: 12px;
+  }
+  .tier-tab {
+    float: left;
+    height: 46px;
+    line-height: 42px;
+    padding: 0 16px;
+    margin-right: 10px;
+    font-size: 23px;
+    font-weight: bold;
+    color: #d8e5f9;
+    background: #141a27;
+    border: 2px solid #35455f;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .tier-tab:hover {
+    border-color: #6293d1;
+    color: #ffffff;
+  }
+  .tier-tab.active {
+    color: #ffecad;
+    background: #1f324d;
+    border-color: #d9aa48;
+  }
+  .tier-tab .cnt {
+    margin-left: 6px;
+    font-size: 20px;
+    font-weight: bold;
+    color: #9db4d4;
+  }
+  .tier-tab.active .cnt {
+    color: #ffe28a;
+  }
+
+  /* 排行榜表格面板 (614px = 54px表头 + 8*70px行) */
+  .board-panel {
+    width: 1492px;
+    height: 614px;
+    background: #111622;
+    border: 2px solid #34445e;
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  table.rank-table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+  }
+  table.rank-table th {
+    height: 54px;
+    background: -webkit-linear-gradient(top, #1f2e45 0%, #152031 100%);
+    background: linear-gradient(to bottom, #1f2e45 0%, #152031 100%);
+    border-bottom: 2px solid #3b5070;
+    font-size: 24px;
+    font-weight: bold;
+    color: #e6f0ff;
+    text-align: center;
+    padding: 0 10px;
+  }
+  table.rank-table th.left,
+  table.rank-table td.left {
+    text-align: left;
+  }
+  table.rank-table td {
+    height: 70px;
+    border-bottom: 2px solid #1f293a;
+    font-size: 25px;
+    font-weight: bold;
+    color: #f0f5ff;
+    text-align: center;
+    padding: 0 10px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  table.rank-table tr.data-row {
+    background: #111622;
+    cursor: pointer;
+  }
+  table.rank-table tr.data-row:hover {
+    background: #1b263a;
+  }
+  table.rank-table tr.data-row.is-self {
+    background: #1e2940;
+  }
+  table.rank-table tr.data-row.is-self td:first-child {
+    border-left: 6px solid #f5c55d;
+  }
+
+  .rank-num {
+    display: inline-block;
+    min-width: 62px;
+    height: 42px;
+    line-height: 38px;
+    border-radius: 6px;
+    font-family: Consolas, "Microsoft YaHei", monospace;
+    font-size: 28px;
+    font-weight: bold;
+    color: #dce7f7;
+  }
+  .rank-num.top1 {
+    color: #241400;
+    background: -webkit-linear-gradient(top, #ffea9c 0%, #de9e24 100%);
+    background: linear-gradient(to bottom, #ffea9c 0%, #de9e24 100%);
+    border: 2px solid #fff5c7;
+  }
+  .rank-num.top2 {
+    color: #101824;
+    background: -webkit-linear-gradient(top, #f5f9ff 0%, #a9bdd6 100%);
+    background: linear-gradient(to bottom, #f5f9ff 0%, #a9bdd6 100%);
+    border: 2px solid #ffffff;
+  }
+  .rank-num.top3 {
+    color: #241004;
+    background: -webkit-linear-gradient(top, #f7c799 0%, #bd7138 100%);
+    background: linear-gradient(to bottom, #f7c799 0%, #bd7138 100%);
+    border: 2px solid #ffe0bf;
+  }
+
+  .tier-cell img {
+    width: 56px;
+    height: 56px;
+    vertical-align: middle;
+    margin-right: 8px;
+  }
+  .tier-name {
+    display: inline-block;
+    vertical-align: middle;
+    font-weight: bold;
+    font-size: 25px;
+  }
+  .tier-c0 { color: #ccd6e6; }
+  .tier-c1 { color: #8fe6a9; }
+  .tier-c2 { color: #7cd0ff; }
+  .tier-c3 { color: #d3a8ff; }
+  .tier-c4 { color: #ffab7d; }
+  .tier-c5 { color: #ffe070; }
+  .tier-c6 { color: #ff8cf2; }
+
+  .player-name {
+    font-size: 26px;
+    font-weight: bold;
+    color: #ffffff;
+  }
+  .self-mark {
+    display: inline-block;
+    margin-left: 8px;
+    padding: 0 8px;
+    font-size: 19px;
+    font-weight: bold;
+    color: #ffeaad;
+    background: #402f10;
+    border: 2px solid #b58932;
+    border-radius: 4px;
+    vertical-align: middle;
+  }
+  .prof-text {
+    font-size: 24px;
+    font-weight: bold;
+    color: #dce8fa;
+  }
+  .lv-text {
+    color: #a3b8d6;
+    font-size: 21px;
+    font-weight: bold;
+    margin-left: 6px;
+  }
+  .fame-total {
+    font-family: Consolas, "Microsoft YaHei", monospace;
+    font-size: 30px;
+    font-weight: bold;
+    color: #ffe070;
+  }
+  .fame-core {
+    font-family: Consolas, "Microsoft YaHei", monospace;
+    font-size: 26px;
+    font-weight: bold;
+    color: #82d8ff;
+  }
+  .sub-summary {
+    font-family: Consolas, "Microsoft YaHei", monospace;
+    font-size: 22px;
+    font-weight: bold;
+    color: #cad9f0;
+  }
+  .btn-detail {
+    display: inline-block;
+    padding: 4px 16px;
+    font-size: 22px;
+    font-weight: bold;
+    color: #eef5ff;
+    background: #1d314d;
+    border: 2px solid #4d7ab5;
+    border-radius: 6px;
+  }
+
+  .empty-row td {
+    height: 360px;
+    font-size: 28px;
+    font-weight: bold;
+    color: #adc0db;
+  }
+
+  /* 底部翻页 + 段位门槛说明 (52px + 12px = 64px) */
+  .footer-bar {
+    width: 1492px;
+    height: 52px;
+    margin-top: 12px;
+    padding-top: 4px;
+  }
+  .threshold-note {
+    float: left;
+    font-size: 20px;
+    font-weight: bold;
+    color: #aec0db;
+    line-height: 46px;
+  }
+  .pager {
+    float: right;
+  }
+  .pager-info {
+    display: inline-block;
+    margin: 0 16px;
+    font-size: 24px;
+    font-weight: bold;
+    color: #eef5ff;
+    vertical-align: middle;
+  }
+  .btn-page {
+    height: 46px;
+    line-height: 42px;
+    padding: 0 22px;
+    font-size: 23px;
+    margin-left: 0;
+  }
+
+  /* 角色名望构成详情弹窗 */
+  .modal-mask {
+    display: none;
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 1560px;
+    height: 1000px;
+    background: rgba(5, 7, 11, 0.80);
+    z-index: 30;
+  }
+  .modal-box {
+    position: absolute;
+    top: 150px;
+    left: 320px;
+    width: 920px;
+    background: #141a27;
+    border: 2px solid #b58d3e;
+    border-radius: 10px;
+    padding: 28px 34px;
+  }
+  .modal-head {
+    border-bottom: 2px solid #2e3c54;
+    padding-bottom: 16px;
+    margin-bottom: 20px;
+  }
+  .modal-badge {
+    float: left;
+    width: 84px;
+    height: 84px;
+    background: #0b0e14;
+    border: 2px solid #40526e;
+    border-radius: 8px;
+    text-align: center;
+    padding-top: 4px;
+    margin-right: 18px;
+  }
+  .modal-badge img {
+    width: 72px;
+    height: 72px;
+  }
+  .modal-title-wrap {
+    float: left;
+    width: 610px;
+  }
+  .modal-name {
+    font-size: 34px;
+    font-weight: bold;
+    color: #ffffff;
+  }
+  .modal-meta {
+    margin-top: 8px;
+    font-size: 24px;
+    font-weight: bold;
+    color: #bfd1eb;
+  }
+  .modal-close {
+    float: right;
+    width: 50px;
+    height: 50px;
+    line-height: 46px;
+    text-align: center;
+    font-size: 32px;
+    font-weight: bold;
+    color: #ffffff;
+    background: #222e42;
+    border: 2px solid #526a91;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .modal-close:hover {
+    background: #30415e;
+  }
+  .modal-summary {
+    margin-bottom: 18px;
+    padding: 14px 20px;
+    background: #0b0e14;
+    border: 2px solid #314159;
+    border-radius: 6px;
+    font-size: 26px;
+    font-weight: bold;
+  }
+  .modal-summary span {
+    margin-right: 34px;
+  }
+  .modal-summary strong.gold { color: #ffe070; }
+  .modal-summary strong.cyan { color: #82d8ff; }
+  .modal-summary strong.green { color: #8ff0b4; }
+
+  .cat-grid {
+    width: 852px;
+  }
+  .cat-bar-row {
+    float: left;
+    width: 412px;
+    margin: 0 14px 14px 0;
+    padding: 12px 16px;
+    background: #0d121c;
+    border: 2px solid #2b3a52;
+    border-radius: 6px;
+  }
+  .cat-bar-head {
+    font-size: 23px;
+    margin-bottom: 8px;
+  }
+  .cat-bar-label {
+    float: left;
+    color: #dce8fa;
+    font-weight: bold;
+  }
+  .cat-bar-val {
+    float: right;
+    font-family: Consolas, "Microsoft YaHei", monospace;
+    font-weight: bold;
+    color: #ffe070;
+  }
+  .cat-track {
+    width: 100%;
+    height: 14px;
+    background: #1b2436;
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  .cat-fill {
+    height: 14px;
+    border-radius: 6px;
+    background: -webkit-linear-gradient(left, #3078c7 0%, #78ccff 100%);
+    background: linear-gradient(to right, #3078c7 0%, #78ccff 100%);
+  }
+  .cat-fill.core {
+    background: -webkit-linear-gradient(left, #c48420 0%, #ffd86e 100%);
+    background: linear-gradient(to right, #c48420 0%, #ffd86e 100%);
+  }
+
+  .toast {
+    display: none;
+    position: absolute;
+    bottom: 86px;
+    left: 50%;
+    margin-left: -240px;
+    width: 480px;
+    text-align: center;
+    padding: 14px 22px;
+    font-size: 24px;
+    font-weight: bold;
+    color: #fff5d6;
+    background: rgba(16, 22, 34, 0.96);
+    border: 2px solid #d9aa48;
+    border-radius: 6px;
+    z-index: 40;
+  }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="topbar clearfix">
+    <div class="topbar-left">
+      <div class="title-row">
+        <span class="title-badge">DNF90</span>
+        <span class="page-title">冒险家名望 · 全服排行榜</span>
+      </div>
+      <div class="page-meta" id="metaLine">正在读取全服冒险家名望数据...</div>
+    </div>
+    <div class="topbar-right">
+      <input id="searchInput" class="search-input" type="text" maxlength="24" placeholder="输入角色名 / 职业搜索...">
+      <button class="btn" type="button" onclick="doSearch()">搜索</button>
+      <button class="btn btn-sub" type="button" onclick="doReset()">重置</button>
+      <button id="refreshBtn" class="btn btn-gold" type="button" onclick="doRefresh()">刷新</button>
+    </div>
+  </div>
+
+  <div class="self-card clearfix" id="selfCard">
+    <div class="self-empty">正在加载当前角色名望排名...</div>
+  </div>
+
+  <div class="tier-bar clearfix" id="tierBar"></div>
+
+  <div class="board-panel">
+    <table class="rank-table">
+      <thead>
+        <tr>
+          <th style="width:96px;">排名</th>
+          <th style="width:170px;">名望段位</th>
+          <th class="left" style="width:266px;">角色名称</th>
+          <th class="left" style="width:228px;">职业 / 等级</th>
+          <th style="width:148px;">总名望</th>
+          <th style="width:142px;">核心名望</th>
+          <th style="width:322px;">装扮 / 宠物 / 勋章 / 收集</th>
+          <th style="width:120px;">名望详情</th>
+        </tr>
+      </thead>
+      <tbody id="rankTbody">
+        <tr class="empty-row"><td colspan="8">正在读取全服名望排行榜...</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="footer-bar clearfix">
+    <div class="threshold-note" id="thresholdNote">
+      段位门槛：探索 &lt;2500 · 开拓 2500+ · 无畏 5000+ · 征服 7500+ · 战绝 10000+ · 英杰 12500+ · 武炼 14500+
+    </div>
+    <div class="pager">
+      <button id="prevBtn" class="btn btn-page" type="button" onclick="goPage(-1)">上一页</button>
+      <span class="pager-info" id="pageInfo">第 1 / 1 页</span>
+      <button id="nextBtn" class="btn btn-page" type="button" onclick="goPage(1)">下一页</button>
+    </div>
+  </div>
+
+  <div class="modal-mask" id="detailModal" onclick="closeDetail()">
+    <div class="modal-box" onclick="if(event && event.stopPropagation) event.stopPropagation();">
+      <div class="modal-head clearfix">
+        <div class="modal-badge"><img id="mBadge" src="/fame-rank/badge/0.png" alt=""></div>
+        <div class="modal-title-wrap">
+          <div class="modal-name" id="mName">--</div>
+          <div class="modal-meta" id="mMeta">--</div>
+        </div>
+        <div class="modal-close" onclick="closeDetail()">×</div>
+      </div>
+      <div class="modal-summary" id="mSummary"></div>
+      <div class="cat-grid clearfix" id="mCats"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+</div>
+
+<script type="text/javascript">
+(function () {
+  var CAT_NAMES = ["装备", "打造", "附魔", "徽章", "装扮", "宠物", "勋章", "收集"];
+  var DEFAULT_TIERS = ["探索", "开拓", "无畏", "征服", "战绝", "英杰", "武炼"];
+
+  function getQueryParam(name) {
+    var s = window.location.search || "";
+    if (s.charAt(0) === "?") s = s.substring(1);
+    var parts = s.split("&");
+    for (var i = 0; i < parts.length; i++) {
+      var kv = parts[i].split("=");
+      if (decodeURIComponent(kv[0] || "") === name) {
+        return decodeURIComponent((kv[1] || "").replace(/\+/g, " "));
+      }
+    }
+    return "";
+  }
+
+  function escHtml(v) {
+    if (v === null || v === undefined) return "";
+    return String(v)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function formatTime(unixSec) {
+    if (!unixSec) return "刚刚";
+    var d = new Date(unixSec * 1000);
+    function p(n) { return n < 10 ? "0" + n : "" + n; }
+    return p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+  }
+
+  var authToken = getQueryParam("t");
+  var state = {
+    page: 1,
+    pageSize: 8,
+    tier: -1,
+    search: "",
+    data: null,
+    loading: false
+  };
+  var toastTimer = null;
+
+  function showToast(msg) {
+    var el = document.getElementById("toast");
+    el.innerHTML = escHtml(msg);
+    el.style.display = "block";
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.style.display = "none"; }, 2200);
+  }
+
+  function apiGet(url, cb) {
+    var xhr = new XMLHttpRequest();
+    xhr.open("GET", url, true);
+    xhr.onreadystatechange = function () {
+      if (xhr.readyState !== 4) return;
+      var parsed = null;
+      try {
+        parsed = JSON.parse(xhr.responseText || "{}");
+      } catch (e) {
+        parsed = { ok: false, message: "数据解析失败" };
+      }
+      cb(xhr.status, parsed);
+    };
+    xhr.onerror = function () {
+      cb(0, { ok: false, message: "连接服务器失败" });
+    };
+    xhr.send(null);
+  }
+
+  function renderSelf(selfEntry, totalPlayers) {
+    var box = document.getElementById("selfCard");
+    if (!selfEntry) {
+      box.innerHTML = '<div class="self-empty">当前未绑定角色视角（共收录全服 ' + escHtml(totalPlayers) + ' 位冒险家，点击任意行可查看名望构成）</div>';
+      return;
+    }
+    var cats = selfEntry.categories || [0,0,0,0,0,0,0,0];
+    var pillsHtml = "";
+    for (var i = 0; i < 8; i++) {
+      pillsHtml += '<div class="cat-pill' + (i < 4 ? ' core' : '') + '">' + CAT_NAMES[i] + '<span>' + escHtml(cats[i] || 0) + '</span></div>';
+    }
+    var badgeUrl = "/fame-rank/badge/" + (selfEntry.rankIndex || 0) + ".png?job=" + (selfEntry.job || 0) + "&v=4";
+    box.innerHTML =
+      '<div class="self-badge-wrap"><img src="' + badgeUrl + '" alt=""></div>' +
+      '<div class="self-main">' +
+        '<div><span class="self-tag">我的排名 #' + escHtml(selfEntry.rank) + '</span><span class="self-name">' + escHtml(selfEntry.name) + '</span></div>' +
+        '<div class="self-sub"><strong>' + escHtml(selfEntry.rankName) + '</strong>' + escHtml(selfEntry.profession || "冒险家") + ' · Lv.' + escHtml(selfEntry.level) + '</div>' +
+      '</div>' +
+      '<div class="self-score-box">' +
+        '<div class="self-score-val">' + escHtml(selfEntry.total) + '</div>' +
+        '<div class="self-score-sub">核心名望 ' + escHtml(selfEntry.core) + '</div>' +
+      '</div>' +
+      '<div class="self-cats clearfix">' + pillsHtml + '</div>';
+  }
+
+  function renderTierTabs(d) {
+    var names = (d && d.rankNames && d.rankNames.length === 7) ? d.rankNames : DEFAULT_TIERS;
+    var counts = (d && d.tierCounts) ? d.tierCounts : [0,0,0,0,0,0,0];
+    var html = '<div class="tier-tab' + (state.tier === -1 ? ' active' : '') + '" onclick="selectTier(-1)">全部<span class="cnt">(' + escHtml(d ? d.totalPlayers : 0) + ')</span></div>';
+    for (var i = 6; i >= 0; i--) {
+      html += '<div class="tier-tab' + (state.tier === i ? ' active' : '') + '" onclick="selectTier(' + i + ')">' +
+        escHtml(names[i]) + '<span class="cnt">(' + escHtml(counts[i] || 0) + ')</span></div>';
+    }
+    document.getElementById("tierBar").innerHTML = html;
+  }
+
+  function renderTable(d) {
+    var tbody = document.getElementById("rankTbody");
+    var items = (d && d.items) ? d.items : [];
+    var selfId = (d && d.self) ? d.self.characterId : "";
+    if (!items.length) {
+      tbody.innerHTML = '<tr class="empty-row"><td colspan="8">暂无符合条件的冒险家记录</td></tr>';
+      return;
+    }
+    var rows = [];
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      var isSelf = selfId && it.characterId === selfId;
+      var rankCls = "rank-num";
+      if (it.rank === 1) rankCls += " top1";
+      else if (it.rank === 2) rankCls += " top2";
+      else if (it.rank === 3) rankCls += " top3";
+      var cats = it.categories || [0,0,0,0,0,0,0,0];
+      var subText = (cats[4]||0) + " / " + (cats[5]||0) + " / " + (cats[6]||0) + " / " + (cats[7]||0);
+      var badgeUrl = "/fame-rank/badge/" + (it.rankIndex || 0) + ".png?job=" + (it.job || 0) + "&v=4";
+      rows.push(
+        '<tr class="data-row' + (isSelf ? ' is-self' : '') + '" onclick="openDetail(' + i + ')">' +
+          '<td><span class="' + rankCls + '">' + escHtml(it.rank) + '</span></td>' +
+          '<td class="tier-cell"><img src="' + badgeUrl + '" alt=""><span class="tier-name tier-c' + (it.rankIndex || 0) + '">' + escHtml(it.rankName) + '</span></td>' +
+          '<td class="left"><span class="player-name">' + escHtml(it.name) + '</span>' + (isSelf ? '<span class="self-mark">自己</span>' : '') + '</td>' +
+          '<td class="left"><span class="prof-text">' + escHtml(it.profession || "冒险家") + '</span><span class="lv-text">Lv.' + escHtml(it.level) + '</span></td>' +
+          '<td class="fame-total">' + escHtml(it.total) + '</td>' +
+          '<td class="fame-core">' + escHtml(it.core) + '</td>' +
+          '<td class="sub-summary">' + escHtml(subText) + '</td>' +
+          '<td><span class="btn-detail">构成</span></td>' +
+        '</tr>'
+      );
+    }
+    tbody.innerHTML = rows.join("");
+  }
+
+  function renderAll(d) {
+    state.data = d;
+    document.getElementById("metaLine").innerHTML =
+      '全服共收录 <strong>' + escHtml(d.totalPlayers) + '</strong> 位冒险家 · 当前筛选 <strong>' +
+      escHtml(d.filteredPlayers) + '</strong> 位 · 最近同步 ' + escHtml(formatTime(d.updatedAt));
+    renderSelf(d.self, d.totalPlayers);
+    renderTierTabs(d);
+    renderTable(d);
+    document.getElementById("pageInfo").innerHTML = "第 " + escHtml(d.page) + " / " + escHtml(d.totalPages) + " 页";
+    document.getElementById("prevBtn").disabled = d.page <= 1;
+    document.getElementById("nextBtn").disabled = d.page >= d.totalPages;
+  }
+
+  function loadLeaderboard(forceRefresh) {
+    if (state.loading) return;
+    state.loading = true;
+    var btn = document.getElementById("refreshBtn");
+    if (btn) btn.disabled = true;
+
+    var url = "/api/fame/leaderboard?page=" + state.page +
+      "&size=" + state.pageSize +
+      "&tier=" + state.tier +
+      "&q=" + encodeURIComponent(state.search) +
+      (forceRefresh ? "&refresh=1" : "") +
+      (authToken ? "&t=" + encodeURIComponent(authToken) : "") +
+      "&_=" + (+new Date());
+
+    apiGet(url, function (status, resp) {
+      state.loading = false;
+      if (btn) btn.disabled = false;
+      if (!resp || !resp.ok || !resp.data) {
+        showToast((resp && resp.message) || "加载名望排行榜失败");
+        return;
+      }
+      renderAll(resp.data);
+      if (forceRefresh) showToast("全服名望榜已更新");
+    });
+  }
+
+  window.selectTier = function (tier) {
+    state.tier = tier;
+    state.page = 1;
+    loadLeaderboard(false);
+  };
+
+  window.doSearch = function () {
+    var inp = document.getElementById("searchInput");
+    state.search = inp ? inp.value.replace(/^\s+|\s+$/g, "") : "";
+    state.page = 1;
+    loadLeaderboard(false);
+  };
+
+  window.doReset = function () {
+    state.tier = -1;
+    state.search = "";
+    state.page = 1;
+    var inp = document.getElementById("searchInput");
+    if (inp) inp.value = "";
+    loadLeaderboard(false);
+  };
+
+  window.doRefresh = function () {
+    loadLeaderboard(true);
+  };
+
+  window.goPage = function (delta) {
+    if (!state.data) return;
+    var next = state.page + delta;
+    if (next < 1 || next > state.data.totalPages) return;
+    state.page = next;
+    loadLeaderboard(false);
+  };
+
+  window.openDetail = function (idx) {
+    if (!state.data || !state.data.items || !state.data.items[idx]) return;
+    var it = state.data.items[idx];
+    document.getElementById("mBadge").src = "/fame-rank/badge/" + (it.rankIndex || 0) + ".png?job=" + (it.job || 0) + "&v=4";
+    document.getElementById("mName").innerHTML = "#" + escHtml(it.rank) + " · " + escHtml(it.name);
+    document.getElementById("mMeta").innerHTML =
+      escHtml(it.rankName) + " · " + escHtml(it.profession || "冒险家") + " · Lv." + escHtml(it.level);
+    document.getElementById("mSummary").innerHTML =
+      '<span>总名望：<strong class="gold">' + escHtml(it.total) + '</strong></span>' +
+      '<span>核心名望：<strong class="cyan">' + escHtml(it.core) + '</strong></span>' +
+      '<span>细节名望：<strong class="green">' + escHtml(it.other) + '</strong></span>';
+
+    var cats = it.categories || [0,0,0,0,0,0,0,0];
+    var maxCat = 1;
+    for (var i = 0; i < 8; i++) {
+      if ((cats[i] || 0) > maxCat) maxCat = cats[i];
+    }
+    var html = "";
+    for (var j = 0; j < 8; j++) {
+      var v = cats[j] || 0;
+      var pct = Math.round((v * 100) / maxCat);
+      if (v > 0 && pct < 4) pct = 4;
+      html +=
+        '<div class="cat-bar-row">' +
+          '<div class="cat-bar-head clearfix">' +
+            '<span class="cat-bar-label">' + CAT_NAMES[j] + (j < 4 ? '（核心）' : '') + '</span>' +
+            '<span class="cat-bar-val">' + escHtml(v) + '</span>' +
+          '</div>' +
+          '<div class="cat-track"><div class="cat-fill' + (j < 4 ? ' core' : '') + '" style="width:' + pct + '%;"></div></div>' +
+        '</div>';
+    }
+    document.getElementById("mCats").innerHTML = html;
+    document.getElementById("detailModal").style.display = "block";
+  };
+
+  window.closeDetail = function () {
+    document.getElementById("detailModal").style.display = "none";
+  };
+
+  var searchInp = document.getElementById("searchInput");
+  if (searchInp) {
+    searchInp.onkeydown = function (ev) {
+      ev = ev || window.event;
+      if ((ev.keyCode || ev.which) === 13) window.doSearch();
+    };
+  }
+
+  loadLeaderboard(false);
+})();
+</script>
+</body>
+</html>

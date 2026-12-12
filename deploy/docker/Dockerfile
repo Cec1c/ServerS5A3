@@ -10,6 +10,8 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 FROM alpine@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6
 RUN addgroup -g 10001 dnf && adduser -D -u 10001 -G dnf dnf
 COPY --from=build /out/ /usr/local/bin/
+COPY --from=build /src/configs/fame_rules.json /app/configs/fame_rules.json
+ENV DNFBRIDGE_FAME_RULES_PATH=/app/configs/fame_rules.json
 WORKDIR /runtime
 USER 10001:10001
 ENTRYPOINT ["DNF90Server"]

@@ -27,6 +27,42 @@ class FreshBuffConfiguration(unittest.TestCase):
             manage.prepare(args)
         return runtime
 
+    def test_fame_webview_port_is_separate_and_optional(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            pvf = root / "fixture.pvf"
+            pvf.write_bytes(b"isolated mocked PVF")
+            args = self.args(pvf)
+            runtime = self.prepare(root, args)
+            self.assertNotIn("DNFBRIDGE_WEBVIEW_PUBLIC_LISTEN", (runtime / "server.env").read_text())
+            instance = runtime / "instance.json"
+            config = json.loads(instance.read_text())
+            config.update(webview_public_port=17003, webview_public_base_url="https://fame.example.com/")
+            instance.write_text(json.dumps(config))
+            self.prepare(root, args)
+            env = (runtime / "server.env").read_text()
+            self.assertIn("DNFBRIDGE_WEBVIEW_PUBLIC_LISTEN=10.253.90.2:17003\n", env)
+            self.assertIn("DNFBRIDGE_FAME_WEB_BASE_URL=https://fame.example.com\n", env)
+            ports = json.loads((runtime / "compose.json").read_text())["services"]["server"]["ports"]
+            self.assertIn("192.168.1.50:17003:17003/tcp", ports)
+            for port in (7001, 17002, 18111):
+                self.assertEqual([x for x in ports if x.endswith(f":{port}/tcp")], [f"127.0.0.1:{port}:{port}/tcp"])
+            config.update(webview_public_port=0, webview_public_base_url="")
+            instance.write_text(json.dumps(config))
+            self.prepare(root, args)
+            self.assertNotIn("DNFBRIDGE_WEBVIEW_PUBLIC_LISTEN", (runtime / "server.env").read_text())
+            self.assertNotIn("DNFBRIDGE_FAME_WEB_BASE_URL", (runtime / "server.env").read_text())
+
+    def test_fame_webview_rejects_conflicting_ports_and_invalid_urls(self):
+        for value in (True, "17003", -1, 1023, 65536, 7001, 17002, 18111, 3306, 30000, 30063, catalog()["ports"][0], 19000):
+            with self.subTest(port=value), self.assertRaises(ValueError):
+                manage.webview_public_settings({"webview_public_port": value, "gm_port": 19000}, catalog(), 7001, 64)
+        with self.assertRaises(ValueError):
+            manage.webview_public_settings({"webview_public_port": 17003, "diag_udp_echo_port": 17003}, catalog(), 7001, 64)
+        for base in (12, "file:///tmp", "https://name:password@example.com", "http://example.com/path", "http://example.com?x=1", "http://example.com\nInjected=x", "https://example.com:99999"):
+            with self.subTest(base=base), self.assertRaises(ValueError):
+                manage.webview_public_settings({"webview_public_base_url": base}, catalog(), 7001, 64)
+
     def test_fresh_server_persists_on_and_reprepare_preserves_it(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -82,7 +118,10 @@ class FreshBuffConfiguration(unittest.TestCase):
 
     def test_v218_dual_packs_and_v217_prepare_keep_paired_protocols(self):
         identities = {
+            "V219 Pack A": "1cfb21eb2e26f5ef2d4b684113580b4de05ac7299aba2b4c5e320ef9e7909493",
+            "V219 Pack B": "ae61fffd92fae795f29f28c2869c66b293592fe9f59eb7698321737dbda7f304",
             "V218 Pack A": "1b457d1e7e77a844279529adf25158eb236caaaf924a08b560e3076e48f3b400",
+            "V218 Pack B Dec-05": "b04b5a4d6c0f4957787130da3eb842a24943c9f802d9e292ff57f5ed91329258",
             "V218 Pack B": "670f9d2309e7fff918e0e88846f9c34a19c40851bf0d9d10084febb6bf279e77",
             "V217": "19233532acda5b6cea91e70662157a34dac769f6a5755222fe04fbd8cd41019f",
         }
