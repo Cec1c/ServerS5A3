@@ -253,13 +253,20 @@ func (s *Service) handleSaveGameOption2(session *gameSession, body []byte) error
 			"reason", "invalid_length_prefixed_blob")
 		return nil
 	}
+	accountID := strings.TrimSpace(s.accountIDForSession(session))
+	syncEnabled := hotkeyAccountSyncEnabled() && accountID != ""
+	if syncEnabled {
+		defer s.lockAccountHotkeys(accountID)()
+	}
 	characterID := strconv.FormatUint(uint64(session.selectedCharacterID), 10)
+	sourceSaved := false
 	if session.selectedCharacterID != 0 {
 		err := s.saveCharacterSettingsValues(session, characterHotkeyConfigScope(characterID), map[string]string{
 			"hotkey_config_hex": hex.EncodeToString(blob),
 			"hotkey_config_len": strconv.Itoa(len(blob)),
 			"source":            "current_exe_op198",
 		})
+		sourceSaved = err == nil
 		if err != nil {
 			s.logWarn("dnfbridge hotkey config save failed",
 				"conn_id", session.connID,
@@ -269,7 +276,6 @@ func (s *Service) handleSaveGameOption2(session *gameSession, body []byte) error
 	}
 	// The account-scoped prefix is the only part of this blob that survives a
 	// character switch (86JP AccountSettings.ExtractAccountScopedHotkeySlots).
-	accountID := strings.TrimSpace(s.accountIDForSession(session))
 	if accountID != "" {
 		accountScoped := blob
 		if limit := currentAccountScopedHotkeySlotCount * 2; len(accountScoped) > limit {
@@ -284,6 +290,9 @@ func (s *Service) handleSaveGameOption2(session *gameSession, body []byte) error
 				"account_id", accountID,
 				"error", err)
 		}
+	}
+	if syncEnabled && sourceSaved && gameOptionSaveWindowOpen(session) {
+		s.syncHotkeyConfigToAccount(session, accountID, characterID, blob)
 	}
 	s.logGameEvent(session, "game-character-hotkey-config-saved",
 		"char_id", characterID,

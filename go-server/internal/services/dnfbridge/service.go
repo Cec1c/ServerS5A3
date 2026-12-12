@@ -104,7 +104,7 @@ type Service struct {
 	// Serializes warehouse ACKs and snapshots; never acquire while holding an
 	// actor reservation. A snapshot must not overtake its transfer's ACK.
 	guildCargoMu                 sync.Mutex
-	fiendWarMerchantMu           sync.Mutex // 仅串行化超时空动态商人购买，避免事务 I/O 持全局 raidMu。
+	fiendWarMerchantMu           sync.Mutex               // 仅串行化超时空动态商人购买，避免事务 I/O 持全局 raidMu。
 	fiendWarConfig               *fiendwar.FiendWarConfig // 由 initialEquipmentMu 保护，与固定PVF归档同寿命。
 	fiendWarRewardsArchive       *platformpvf.Archive
 	fiendWarRewards              *raid.AntonRewardConfiguration
@@ -112,9 +112,9 @@ type Service struct {
 	fiendWarLandingArchive       *platformpvf.Archive
 	fiendWarLandingCoords        map[[2]int][2]int64
 	levelUpRewards               levelUpRewardRuntime
-	activityControls *onlineevent.Controls
-	logger           *slog.Logger
-	options          options
+	activityControls             *onlineevent.Controls
+	logger                       *slog.Logger
+	options                      options
 
 	mu                         sync.Mutex
 	broadcastNoticeMu          sync.Mutex
@@ -301,6 +301,7 @@ type Service struct {
 	adventureGroupLoadErr     error
 	// lastOnlineCharacter 是账号级写序列点，见 account_last_online_character.go。
 	lastOnlineCharacter    lastOnlineCharacterState
+	hotkeyAccountLocks     [64]sync.Mutex
 	honorMu                sync.Mutex
 	honorTable             *dnfhonor.Tables
 	honorLoadErr           error
