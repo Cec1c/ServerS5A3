@@ -15,7 +15,7 @@ import (
 
 const (
 	gameSessionEventQueueSizeEnv = "DNFBRIDGE_EVENT_QUEUE_SIZE"
-	gameSessionEventQueueSize    = 256
+	gameSessionEventQueueSize    = 512
 	gameSessionEventQueueMinSize = 32
 	gameSessionEventQueueMaxSize = 2048
 	gameSessionShutdownWait      = 2 * createWriteTimeout
@@ -103,9 +103,12 @@ func (s *Service) startGameSessionEvents(ctx context.Context, session *gameSessi
 		session.visualCharacter.Store(1)
 	}
 	queueSize := currentGameSessionEventQueueSize()
-	callbackQueueSize := queueSize / 2
-	if callbackQueueSize < 32 {
-		callbackQueueSize = 32
+	callbackQueueSize := queueSize
+	if strings.TrimSpace(os.Getenv(gameSessionEventQueueSizeEnv)) != "" {
+		callbackQueueSize = queueSize / 2
+		if callbackQueueSize < 32 {
+			callbackQueueSize = 32
+		}
 	}
 	events := &gameSessionEvents{}
 	events.loop = eventloop.New(
