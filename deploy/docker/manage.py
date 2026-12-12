@@ -102,7 +102,11 @@ RUNTIME_COMPATIBILITY_VALUES = {
     "DNFBRIDGE_MILEAGE_SHOP_ENABLED": ("off", "on"),
     BLACK_DIAMOND_SECRET_SHOP_KEY: ("off", "on"),
     "DNFBRIDGE_MAP_CACHE": ("true", "false", "on", "off"),
+    "DNFBRIDGE_PVF_IMAGE": ("auto", "on", "off", "true", "false", "1", "0"),
     "DNFBRIDGE_PVF_READ_CACHE_MIB": None,
+    "DNFBRIDGE_EVENT_QUEUE_SIZE": None,
+    "DNFBRIDGE_FAME_RULES_PATH": None,
+    "DNFBRIDGE_UPGRADE_ROOM_REPLY": ("native", "reference_drop", "echo_failure"),
     "DNFBRIDGE_GUILD_PRESENCE_COALESCE_MS": None,
     "DNFBRIDGE_GUILD_PRESENCE_PERSIST_MIN_INTERVAL_SEC": None,
     "DNFBRIDGE_MYSQL_INSERT_BATCH": None,
@@ -227,6 +231,14 @@ def runtime_compatibility_env(config):
                     not re.fullmatch(r"[0-9]+", value) or not 0 <= int(value) <= 4096
                 ):
                     raise ValueError("DNFBRIDGE_PVF_READ_CACHE_MIB must be off/none/unbounded or an integer from 0 to 4096")
+            elif key == "DNFBRIDGE_EVENT_QUEUE_SIZE":
+                if not re.fullmatch(r"[0-9]+", value) or not 32 <= int(value) <= 2048:
+                    raise ValueError("DNFBRIDGE_EVENT_QUEUE_SIZE must be an integer from 32 to 2048")
+            elif key == "DNFBRIDGE_FAME_RULES_PATH":
+                if (not value or "\\" in value or any(ord(ch) <= 32 or ord(ch) >= 127 for ch in value)
+                        or ".." in value.split("/") or not value.endswith(".json")
+                        or not value.startswith(("/app/configs/", "/runtime/", "configs/", "data/dnf/"))):
+                    raise ValueError("DNFBRIDGE_FAME_RULES_PATH must be a container .json path under /app/configs/, /runtime/, configs/ or data/dnf/")
             elif key == "DNFBRIDGE_GUILD_PRESENCE_COALESCE_MS":
                 if value not in ("off", "false", "none") and (
                     not re.fullmatch(r"[0-9]+", value) or not 0 <= int(value) <= 5000
@@ -377,7 +389,7 @@ def compose(*args):
 def management_token(c):
     # Validate before preparation touches assets, instance.json or Compose.
     if c.get("gm_enabled", False) is not False:
-        raise ValueError("GM moved to https://github.com/Cec1c/DNF90GM; migrate it separately before regenerating this profile")
+        raise ValueError("GM moved to https://github.com/Cec1c/PurpleMagic; migrate it separately before regenerating this profile")
     token = c.get("player_admin_secret", "")
     if not isinstance(token, str) or (token and not re.fullmatch(r"[0-9a-f]{32,128}", token)):
         raise ValueError("player_admin_secret must be a generated hex secret of at least 32 characters")
@@ -487,15 +499,22 @@ def prepare(args):
     assets = RUNTIME / "data"
     assets.mkdir(parents=True, exist_ok=True)
     target = assets / "Script.pvf"
+    target_img = assets / "Script.pvf.img"
     if args.pvf:
         source = Path(args.pvf).resolve(strict=True)
         if target.exists() and digest(source) != digest(target):
             raise ValueError("Existing PVF differs; back it up and explicitly remove the old copy first")
         if not target.exists():
             shutil.copyfile(source, target)
+        source_img = Path(str(source) + ".img")
+        if source_img.is_file():
+            if not target_img.exists() or digest(source_img) != digest(target_img):
+                shutil.copyfile(source_img, target_img)
     if not target.is_file():
         raise ValueError("Run prepare --pvf <client/Script.pvf> first")
     target.chmod(0o644)
+    if target_img.is_file():
+        target_img.chmod(0o644)
     override = assets / "channel.override.etc"
     if not override.exists():
         shutil.copyfile(channel_source, override)
@@ -513,6 +532,8 @@ def prepare(args):
     catalog = checked_channel_catalog(json.loads(report), override)
     (assets / channel_file).chmod(0o644)
     catalog["pvf_sha256"] = digest(target)
+    if target_img.is_file():
+        catalog["pvf_image_sha256"] = digest(target_img)
     write(assets / "manifest.json", json.dumps(catalog, indent=2) + "\n")
     if existing and apply_recommended and config != persisted:
         with tempfile.NamedTemporaryFile(dir=RUNTIME, prefix="instance.before-recommended-",
@@ -602,12 +623,6 @@ def generate(c, catalog):
     advertised_server = c.get("channel_advertise_server", 0)
     if type(advertised_server) is not int or not 0 <= advertised_server < 250:
         raise ValueError("channel_advertise_server must be an integer from 0 to 249")
-    multiplier = c.get("main_quest_exp_multiplier")
-    if "main_quest_exp_multiplier" in c and (type(multiplier) is not int or not 1 <= multiplier <= 100):
-        raise ValueError("main_quest_exp_multiplier must be an integer from 1 to 100")
-    percent = c.get("main_quest_exp_percent")
-    if "main_quest_exp_percent" in c and (type(percent) is not int or not 0 <= percent <= 100):
-        raise ValueError("main_quest_exp_percent must be an integer from 0 to 100")
     gold_diagnostic_character = c.get("gold_diagnostic_character")
     if "gold_diagnostic_character" in c and (
             type(gold_diagnostic_character) is not int

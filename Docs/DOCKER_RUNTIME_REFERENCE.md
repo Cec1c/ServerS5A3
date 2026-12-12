@@ -52,12 +52,13 @@ sh deploy/docker/manage.sh up
 | `buff_swap_reapply` | `"on"` | `DNFBRIDGE_BUFF_SWAP_REAPPLY=on` | 登记 Buff 换装栏物品变动后按选定技能即时重算生效 |
 | `tag_buff_group_sync` | `"auto"` | `DNFBRIDGE_TAG_BUFF_GROUP_SYNC` | 已启用普通双组且 `client_dir` 中的 EXE 通过配对核验时开启帝国双组 |
 | `black_diamond_secret_shop` | `"auto"` | `DNFBRIDGE_BLACK_DIAMOND_SECRET_SHOP` | 核对 `client_dir` 中的配套 EXE 摘要后开启加百利秘密商店（含黑钻加成）；未传 `--client-dir` 时回退关闭 |
-| `wedding_gender_policy` | `"default"` | `DNFBRIDGE_WEDDING_GENDER_POLICY` | 结婚系统性别规则策略（默认 `default`） |
+| `wedding_gender_policy` | `"opposite_only"` | `DNFBRIDGE_WEDDING_GENDER_POLICY` | 结婚系统性别规则策略（默认 `"opposite_only"`；配套客户端可按需设为 `"deny_male_male"`） |
 | `packet_log` | `false` | `DNFBRIDGE_PACKET_LOG=false` | 原始协议报文日志开关；排障时可临时设为 `true`，结束后须恢复 `false` 以防记录登录令牌 |
 | `runtime_compatibility.DNFBRIDGE_MILEAGE_SHOP_ENABLED` | `"on"` | `DNFBRIDGE_MILEAGE_SHOP_ENABLED=on` | 启用原生积分账本和商城。客户端须接收余额通知 427 |
 | `disjoint_epic_display` | `"paired-v1"` | `DNFBRIDGE_DISJOINT_EPIC_DISPLAY=paired-v1` | 配套 V210+ 客户端正常弹出史诗分解无色/史诗灵魂结算结果框 |
 | `town_display_only` | `"on"` | `DNFBRIDGE_TOWN_DISPLAY_ONLY=on` | 配套 V211+ 客户端启用共享城镇非队友轻量外观初始化，大幅降低主城同屏重加载开销 |
 | `channel_directory_owner_range` | `"u8"` | `DNFBRIDGE_CHANNEL_DIRECTORY_OWNER_RANGE=u8` | 保证 120 频道目录（含 187 帝国、191–197 PVP 等 >127 频道号）按无符号字节正确表达 |
+| `channel_advertise_server` | `1` | `DNFBRIDGE_CHANNEL_ADVERTISE_SERVER_INDEX=1` | 目录通告区服与 `op9` 场景/组队记录 `route` 字段。配套 V176–V219 客户端 `.prsafe` 全部 5 处组队记录保护/修复补丁（`0x06EC5007`/`0x06EC50E3`/`0x06EC5207`/`0x06EC52A4`/`0x06EC52B8`）均校验 `route == 1`，且公会创建下拉框只枚举 `1..249`。旧实例省略时仍回退 `0`；切换为 `1` 前须确保登录器配置支持目录区服 `1`（如 PurpleMagic 的 `ChannelServerId=1`） |
 
 ### 2. 青龙/黄龙/魂大会与赛马活动开关（最易踩坑项）
 
@@ -104,18 +105,23 @@ DNFBRIDGE_DUNGEON_TOURNAMENT=vendor
 | `DNFBRIDGE_SKILL_SWITCH_CANDIDATE_PAIRS` / `DNFBRIDGE_SKILL_SWITCH_DOWNLINK_SHAPE` / `DNFBRIDGE_SKILL_SWITCH_ANSWER_AT_SCENE_READY` | `"off"` | 双天赋/技能切换下行实验项保持保守关闭 |
 | `DNFBRIDGE_LOGIN_SKILL_SWITCH_LOADOUT_AFTER_COMMIT` | `"before_transition_only"` | 仅在切场景前应用登录后技能切换配装，避免过图竞态 |
 | `DNFBRIDGE_PEER_SKILL_PAGE_TOWN` | `"off"` | 城镇非战斗场景不重复广播队友技能页切换 |
-| `DNFBRIDGE_UPGRADE_ROOM_REPLY` | `"native"`（默认开启） | 凯莉强化直播间（多人城镇观战房间）协议模式：默认 `"native"` 开启完整原生协议（需配套客户端 74B RX 放行补丁）；未打补丁的原版客户端可显式设为 `"reference_drop"` 关闭回包 |
+| `DNFBRIDGE_UPGRADE_ROOM_REPLY` | `"native"`（默认开启） | 凯莉强化直播间（多人城镇观战房间）协议模式：默认 `"native"` 开启完整原生协议（需配套客户端 74B RX 放行补丁；当前公开 V219 尚未内置该补丁）；未打补丁客户端可显式设为 `"reference_drop"` 关闭回包（排障另有 `"echo_failure"`） |
+| `DNFBRIDGE_PVF_IMAGE` | `"auto"`（默认自动加载） | 控制只读 mmap `PVFIMG01` 镜像（`data/dnf/Script.pvf.img`）加载；支持 `"auto"`/`"on"`/`"off"`/`"true"`/`"false"`/`"1"`/`"0"`。镜像存在且 SHA-256 与 `Script.pvf` 一致时自动零拷贝挂载，不匹配自动回退原始 PVF |
+| `DNFBRIDGE_EVENT_QUEUE_SIZE` | `"512"`（源码默认） | 单会话事件循环队列容量，允许整数范围 `32`–`2048` |
+| `DNFBRIDGE_FAME_RULES_PATH` | `"/app/configs/fame_rules.json"` | 覆盖容器内名望权重与排除账号 JSON 规则路径（须为容器内 `/app/configs/`、`/runtime/`、`configs/` 或 `data/dnf/` 下的 `.json` 文件） |
 
 > [!NOTE]
 > **凯莉强化直播间客户端说明**：服务端默认以 `DNFBRIDGE_UPGRADE_ROOM_REPLY=native` 开启多人城镇强化直播间完整原生协议（含主背包真实强化等级投影、观战进出、强化进度与结果广播），需配套包含 **74B RX 放行补丁** 的客户端。如使用未打该补丁的原版 90CN 客户端，可在 `instance.json` 的 `runtime_compatibility` 中显式设置 `"DNFBRIDGE_UPGRADE_ROOM_REPLY": "reference_drop"` 并重新执行 `prepare` / `up` 关闭回包（排障实验档另有 `"echo_failure"`）。
 
-### 5. 多人服容量模板（可选）
+### 5. 多人服容量模板与 PVF 只读镜像（可选）
 
 对于 **4 核 16 GiB** 同机运行游戏与 MariaDB 的服务器，可在 `instance.json` 顶层增加 `"performance_profile": "shared-4c-16g"`（自动设置 `server_memory_limit="10g"`、`go_memory_limit="8GiB"`、`database_memory_limit="3g"`、`database_buffer_pool_size="1g"`），也可根据机器实际内存显式指定 `database_memory_limit` 与 `database_buffer_pool_size`（缓冲池不得超过数据库容器内存上限的 60% 且须预留至少 256 MiB 余量）。
 
+直接解析原始 `Script.pvf` 空载常驻内存约 `2 GiB` 且首次加载耗时较长。使用仓库内 [`tools/rust-pvf-imgc/`](../tools/rust-pvf-imgc/) 为同版 `Script.pvf` 预编译 `Script.pvf.img` 并放在 `Script.pvf` 同目录后，执行 `manage.sh prepare --pvf <path/to/Script.pvf>` 会自动将其复制到 `runtime/docker/data/Script.pvf.img` 并记录 `pvf_image_sha256` 到 `manifest.json`，容器启动时自动 mmap 挂载；如需临时禁用可设 `runtime_compatibility.DNFBRIDGE_PVF_IMAGE="off"`。
+
 ## 只读核对运行中游戏进程的真实生效值
 
-容器启动后，不要只看磁盘上的配置文件，建议在 Linux 宿主机运行以下只读脚本读取 `DNF90Server` 进程的 `/proc/<pid>/environ`，确认关键开关已真正进入运行进程（自定义项目名或路径请按实际替换）：
+容器启动后，不要只看磁盘上的配置文件，建议在 Linux 宿主机运行以下只读脚本读取 `DNF90Server` 进程的 `/proc/<pid>/environ`，确认关键开关已真正进入运行进程（自定义项目名或路径请按实际替换）。注意 Compose 已启用 `"init": true`，容器内 **PID 1 是 `docker-init` 而不是 `DNF90Server`**，切勿直接读 `/proc/1/environ`，务必按进程名定位 `DNF90Server`（宿主机用 `docker top`，容器内用 `pidof DNF90Server`）：
 
 ```sh
 container_id=$(docker compose -p servers5a3-local -f runtime/docker/compose.json ps -q server)
@@ -142,15 +148,25 @@ keys = (
     "DNFBRIDGE_MILEAGE_SHOP_ENABLED",
     "DNFBRIDGE_DISJOINT_EPIC_DISPLAY",
     "DNFBRIDGE_TOWN_DISPLAY_ONLY",
+    "DNFBRIDGE_CHANNEL_ADVERTISE_SERVER_INDEX",
     "DNFBRIDGE_EXPERIMENTAL_PEAK",
     "DNFBRIDGE_INVENTORY_SAVE_SCOPE",
     "DNFBRIDGE_EQUIPMENT_SAVE_SCOPE",
+    "DNFBRIDGE_UPGRADE_ROOM_REPLY",
+    "DNFBRIDGE_PVF_IMAGE",
 )
 raw = pathlib.Path(f"/proc/{pid}/environ").read_bytes().decode()
 values = dict(row.split("=", 1) for row in raw.split("\0") if "=" in row)
 for key in keys:
     print(f"{key}={values.get(key, '<UNSET>')}")
 PY
+```
+
+镜像同时内置了 `DNF90Doctor` 预检工具（已兼容 Docker 最小权限 `dnf` 数据库账号），可在服务运行后直接执行全链路配置、数据库与 120 频道端口自检：
+
+```sh
+docker compose -p servers5a3-local -f runtime/docker/compose.json exec -T server \
+  DNF90Doctor --root /runtime --channel-info data/dnf/channel.override.etc --expect-listening
 ```
 
 文件中的预期值与进程输出应完全一致（如 `DNFBRIDGE_DUNGEON_TOURNAMENT=vendor`、`DNFBRIDGE_JOUST_EVENT_ENABLED=false`）。活动 2365 的数据库持久化覆盖另按 [活动管理说明](BUILD_AND_DEPLOY.md#已有服检查保存值实际生效值和目录) 核对。

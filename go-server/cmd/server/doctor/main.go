@@ -226,14 +226,11 @@ func checkDatabase(dsn, expectedDatabase, tablePrefix string, autoCreate bool, t
 	if err := db.QueryRowContext(ctx, "SELECT DATABASE(), CURRENT_USER()").Scan(&selectedDatabase, &currentUser); err != nil {
 		return false, fmt.Errorf("query mysql identity: %w", err)
 	}
-	if selectedDatabase != expectedDatabase {
-		return false, fmt.Errorf("mysql DSN selects database %q, route requires %q", selectedDatabase, expectedDatabase)
-	}
-	if !strings.HasPrefix(strings.ToLower(currentUser), "root@") {
-		return false, fmt.Errorf("mysql account must be root, server reports %q", currentUser)
+	if err := validateMySQLIdentity(selectedDatabase, expectedDatabase, currentUser); err != nil {
+		return false, err
 	}
 	if _, err := db.ExecContext(ctx, "CREATE TEMPORARY TABLE dnf90_preflight_write (id INT NOT NULL)"); err != nil {
-		return false, fmt.Errorf("mysql root account cannot create a temporary table: %w", err)
+		return false, fmt.Errorf("mysql account %q cannot create a temporary table: %w", currentUser, err)
 	}
 	if _, err := db.ExecContext(ctx, "DROP TEMPORARY TABLE dnf90_preflight_write"); err != nil {
 		return false, fmt.Errorf("drop mysql preflight temporary table: %w", err)
@@ -255,6 +252,16 @@ func checkDatabase(dsn, expectedDatabase, tablePrefix string, autoCreate bool, t
 		return false, fmt.Errorf("mysql schema is missing and repository auto_create_schema is disabled")
 	}
 	return tableCount > 0, nil
+}
+
+func validateMySQLIdentity(selectedDatabase, expectedDatabase, currentUser string) error {
+	if selectedDatabase != expectedDatabase {
+		return fmt.Errorf("mysql DSN selects database %q, route requires %q", selectedDatabase, expectedDatabase)
+	}
+	if strings.TrimSpace(currentUser) == "" {
+		return fmt.Errorf("mysql account identity is empty")
+	}
+	return nil
 }
 
 func checkTCP(address string, timeout time.Duration) error {

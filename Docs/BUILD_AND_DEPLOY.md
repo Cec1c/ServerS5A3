@@ -198,7 +198,20 @@ sh deploy/docker/manage.sh prepare \
 ```
 
 > [!NOTE]
-> 请务必传入 `--client-dir` 指向含配套 `DNF.exe` 的目录；省略该参数会使帝国双组 Buff（`tag_buff_group_sync`）与加百利秘密商店（`black_diamond_secret_shop`）在 `auto` 模式下自动回退为关闭。
+> 请务必传入 `--client-dir` 指向含配套 `DNF.exe` 的目录；省略该参数会使帝国双组 Buff（`tag_buff_group_sync`）与加百利秘密商店（`black_diamond_secret_shop`）在 `auto` 模式下自动回退为关闭。另外，新实例推荐预设已自动启用 `"channel_advertise_server": 1`（对应 `DNFBRIDGE_CHANNEL_ADVERTISE_SERVER_INDEX=1`，匹配配套客户端 `.prsafe` 组队补丁 `route == 1` 与公会创建区服 `1..249`）；若使用 PurpleMagic 或自定义登录器校验目录区服号，请同步将登录器 `ChannelServerId` 设为 `1`。
+
+### PVF 预编译只读镜像（`Script.pvf.img`，可选推荐）
+
+服务端直接加载原始 `Script.pvf` 空载约占 `2 GiB` 内存且启动解析耗时较长。若服务器安装了 Rust 工具链，可在仓库根目录用 [`tools/rust-pvf-imgc/`](../tools/rust-pvf-imgc/) 将同版 `Script.pvf` 离线编译为只读 mmap 镜像：
+
+```sh
+cargo build --release --manifest-path tools/rust-pvf-imgc/Cargo.toml
+./tools/rust-pvf-imgc/target/release/pvf-imgc \
+  /srv/dnf-assets/Script.pvf \
+  /srv/dnf-assets/Script.pvf.img
+```
+
+将生成的 `Script.pvf.img` 放在与 `Script.pvf` 相同的目录后再执行 `sh deploy/docker/manage.sh prepare --pvf /srv/dnf-assets/Script.pvf ...`，准备脚本会自动把它复制到 `runtime/docker/data/Script.pvf.img`；`DNF90Server` 启动时会校验该镜像与 `Script.pvf` 的大小和 SHA-256 一致后自动零拷贝挂载，若替换了 PVF 但未重新编译镜像则自动安全回退原始 PVF 解析。
 
 `prepare` 会生成独立数据库密码和管理令牌，保存PVF和明确选定的外部频道表，并生成Compose、环境文件和服务端配置。本方案应输出120条频道，清单摘要及部署后验收见[频道表说明](CHANNEL_TABLE_DEPLOYMENT.md)。
 
