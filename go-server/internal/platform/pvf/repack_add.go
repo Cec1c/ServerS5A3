@@ -38,6 +38,9 @@ func (a *Archive) RepackScriptAdditions(additions []ScriptAddition) ([]byte, err
 	if a == nil || a.format != FormatProtectedNKPI || len(additions) == 0 {
 		return nil, fmt.Errorf("script additions require protected NKPI and nonempty additions")
 	}
+	if err := a.ensureRawMaterialized(); err != nil {
+		return nil, err
+	}
 	layout, err := a.layout()
 	if err != nil {
 		return nil, err

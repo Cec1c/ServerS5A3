@@ -320,7 +320,7 @@ type UseStackableResult struct {
 	UnlimitedUse bool
 	// TrainingRoomPreserved 为真表示本次使用发生在已提交的风振修炼道场内，
 	// 经运行时 PVF 确证无持久/经济副作用的战斗消耗品保留原数量不扣库。
-	TrainingRoomPreserved bool
+	TrainingRoomPreserved   bool
 	PVFPath                 string
 	StackableType           string
 	PremiumActivated        bool
@@ -1817,9 +1817,13 @@ func (o *Owner) Upgrade(ctx context.Context, cmd Command) (UpgradeResult, error)
 	if successWeight <= 0 && !cmd.UpgradePolicyRequired {
 		successWeight = currentUpgradeSuccessBase // backward compat: guaranteed success
 	}
-	successWeight = min(currentUpgradeSuccessBase, max(0, successWeight+equippedBonus.AddWeight))
-	successWeight = int(int64(successWeight) * int64(10000+equippedBonus.CompoundRate) / 10000)
-	successWeight = min(currentUpgradeSuccessBase, successWeight)
+	// 穿戴强化宠物/称号（赫尔德、一决胜负、凯丽的最爱等）：
+	// PVF [increase upgrade compound rate]（万分比 100=1%）与 [upgrade prob increase]（十万分比）
+	// 均为加算，直接叠加到基础成功率上并封顶 100000，再乘算便携器与药水 Buff。
+	if successWeight > 0 {
+		equippedAddWeight := int64(equippedBonus.AddWeight) + int64(equippedBonus.CompoundRate)*10
+		successWeight = int(min(int64(currentUpgradeSuccessBase), max(int64(0), int64(successWeight)+equippedAddWeight)))
+	}
 	// 十万分比**乘算**加成（厂商 `CalculateFinalSuccessWeight` 的 multiplier 分支）：
 	// 便携消耗品 `[action type]` 第 3 参数（真档只出现在「成功之兆强化器/增幅器」
 	// = 30000 ⇒ ×1.3）。结果封顶 100000 = 必定成功，因此不会与失败惩罚档错位。

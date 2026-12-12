@@ -20,8 +20,15 @@ func (s *Service) currentFiendWarLanding(town, area int) (int64, int64, error) {
 		return 0, 0, err
 	}
 	if town == c.Battle.WaitingTown && area == c.Battle.WaitingArea {
+		key := [2]int{town, area}
 		s.initialEquipmentMu.Lock()
 		archive, err := s.initialEquipmentArchiveLocked()
+		if err == nil && s.fiendWarLandingArchive == archive {
+			if coords, cached := s.fiendWarLandingCoords[key]; cached {
+				s.initialEquipmentMu.Unlock()
+				return coords[0], coords[1], nil
+			}
+		}
 		s.initialEquipmentMu.Unlock()
 		if err != nil {
 			return 0, 0, err
@@ -30,6 +37,15 @@ func (s *Service) currentFiendWarLanding(town, area int) (int64, int64, error) {
 		if ok {
 			for _, npc := range m.NPCs {
 				if slices.Contains(c.Battle.WaitingNPCs, int(npc.NPCID)) {
+					s.initialEquipmentMu.Lock()
+					if s.initialEquipmentArchive == archive {
+						if s.fiendWarLandingArchive != archive || s.fiendWarLandingCoords == nil {
+							s.fiendWarLandingArchive = archive
+							s.fiendWarLandingCoords = make(map[[2]int][2]int64)
+						}
+						s.fiendWarLandingCoords[key] = [2]int64{npc.Position.X, npc.Position.Y}
+					}
+					s.initialEquipmentMu.Unlock()
 					return npc.Position.X, npc.Position.Y, nil
 				}
 			}

@@ -185,7 +185,8 @@ func (s *Service) handleDungeonDieCharacter(session *gameSession, body []byte) e
 		return nil
 	}
 
-	if err := s.armCurrentDungeonDeathReturnLocked(session, runtime, transition); err != nil {
+	deathDelay := s.currentFiendWarDeathReturnDelayLocked(session, runtime, characterID)
+	if err := s.armCurrentDungeonDeathReturnWithDelayLocked(session, runtime, transition, deathDelay); err != nil {
 		s.logGameEvent(session, "game-dungeon-character-death-blocked",
 			"char_id", characterID,
 			"body_len", len(body),
@@ -217,6 +218,7 @@ func (s *Service) handleDungeonDieCharacter(session *gameSession, body []byte) e
 		return err
 	}
 	markPartyDungeonLife(runtime, characterID, true)
+	markPartyDungeonDeathDueAt(runtime, characterID, runtime.deathReturnDueAt)
 	runtime.deathStateSent = true
 	update, accountingErr := s.recordCurrentRaidCharacterLifeLocked(session, runtime, true, time.Now())
 	raidLifeProjections = update.Projections
@@ -258,6 +260,18 @@ func (s *Service) armCurrentDungeonDeathReturnLocked(
 	runtime *runtimeDungeonState,
 	transition currentDungeonTownTransition,
 ) error {
+	return s.armCurrentDungeonDeathReturnWithDelayLocked(session, runtime, transition, currentDungeonDeathReturnDelay)
+}
+
+func (s *Service) armCurrentDungeonDeathReturnWithDelayLocked(
+	session *gameSession,
+	runtime *runtimeDungeonState,
+	transition currentDungeonTownTransition,
+	delay time.Duration,
+) error {
+	if delay <= 0 {
+		delay = currentDungeonDeathReturnDelay
+	}
 	if s == nil || session == nil || runtime == nil || session.dungeon.runtime != runtime || s.gameplayTimers == nil {
 		return errGameplayTimeQueueUnavailable
 	}
@@ -270,7 +284,7 @@ func (s *Service) armCurrentDungeonDeathReturnLocked(
 	timerName := fmt.Sprintf("dnf-dungeon-death:%s:run:%d", session.connID, runtime.lifecycleToken)
 	runtime.deathReturnWaiting = true
 	runtime.deathReturnTimerName = timerName
-	runtime.deathReturnDueAt = s.gameplayTimers.Now().Add(currentDungeonDeathReturnDelay)
+	runtime.deathReturnDueAt = s.gameplayTimers.Now().Add(delay)
 	runtime.deathReturnTransition = cloneCurrentDungeonTownTransition(transition)
 	characterID, characterGeneration, err := gameSessionCharacterEventIdentity(session, session.selectedCharacterID)
 	if err != nil {
@@ -282,7 +296,7 @@ func (s *Service) armCurrentDungeonDeathReturnLocked(
 
 	err = s.gameplayTimers.ScheduleAfter(
 		timerName,
-		currentDungeonDeathReturnDelay,
+		delay,
 		func(due time.Time) {
 			postErr := s.postGameSessionCharacterEvent(
 				session,
@@ -331,6 +345,16 @@ func (s *Service) fireCurrentDungeonDeathReturn(
 	if s == nil || session == nil || runtime == nil {
 		return
 	}
+	var fiendWarWipeProjection *runtimeRaidState
+	triggerFiendWarMaintenance := false
+	defer func() {
+		if fiendWarWipeProjection != nil {
+			s.queueCurrentRaidDungeonProgress(*fiendWarWipeProjection)
+		}
+		if triggerFiendWarMaintenance {
+			s.queueCurrentFiendWarMaintenance()
+		}
+	}()
 	session.dungeon.mu.Lock()
 	defer session.dungeon.mu.Unlock()
 	if session.dungeon.runtime != runtime || !runtime.deathReturnWaiting ||
@@ -384,20 +408,31 @@ func (s *Service) fireCurrentDungeonDeathReturn(
 			"source", "tournament_death_deadline_mechanism_decision")
 		return
 	}
+	isFiendWar := isCurrentFiendWarRuntime(runtime)
+	returnSource := "current_exe_op40_death_state_10s_timequeue"
 	if partyDungeonHasPartner(runtime, session.selectedCharacterID) {
-		// Keep the authoritative death state, including late coin eligibility.
-		// Room movement and the shared settlement retain this participant.
-		s.logGameEvent(session, "game-dungeon-party-death-spectator-retained",
-			"char_id", session.selectedCharacterID, "instance_id", runtime.partyInstance.id,
-			"timer_generation", generation, "waiting_for_shared_settlement", true)
-		return
+		if !isFiendWar || !s.shouldTriggerCurrentFiendWarPartyWipeLocked(session, runtime, due) {
+			// Keep the authoritative death state, including late coin eligibility.
+			// Room movement and the shared settlement retain this participant.
+			s.logGameEvent(session, "game-dungeon-party-death-spectator-retained",
+				"char_id", session.selectedCharacterID, "instance_id", runtime.partyInstance.id,
+				"timer_generation", generation, "waiting_for_shared_settlement", true)
+			return
+		}
+		runtime.fiendWarRetreatKeepsParty = true
+		returnSource = "fiendwar_party_wipe_return"
+		s.logGameEvent(session, "game-fiendwar-party-wipe-return-triggered",
+			"char_id", session.selectedCharacterID,
+			"dungeon_id", runtime.Dungeon.ID,
+			"instance_id", runtime.partyInstance.id,
+			"timer_generation", generation)
 	}
 	if err := s.sendCurrentDungeonReturnToTownLocked(
 		session,
 		runtime,
 		cloneCurrentDungeonTownTransition(runtime.deathReturnTransition),
 		uint16(dnfenum.CmdPacketDieCharacter),
-		"current_exe_op40_death_state_10s_timequeue",
+		returnSource,
 	); err != nil {
 		s.logGameEvent(session, "game-dungeon-character-death-return-failed",
 			"char_id", runtime.Character.CharacterID,
@@ -405,6 +440,20 @@ func (s *Service) fireCurrentDungeonDeathReturn(
 			"run_token", runtime.lifecycleToken,
 			"timer_generation", generation,
 			"error", err)
+		return
+	}
+	if isFiendWar {
+		proj, wipeErr := s.beginCurrentFiendWarPartyWipeRetreatLocked(session, runtime, s.gameplayNow())
+		if wipeErr != nil {
+			s.logGameEvent(session, "超时空团灭撤退登记失败",
+				"char_id", session.selectedCharacterID,
+				"dungeon_id", runtime.Dungeon.ID,
+				"error", wipeErr)
+		}
+		if proj != nil {
+			fiendWarWipeProjection = proj
+			triggerFiendWarMaintenance = true
+		}
 	}
 }
 

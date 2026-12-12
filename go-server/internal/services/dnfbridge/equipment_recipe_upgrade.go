@@ -51,10 +51,14 @@ func currentEquipmentRecipeUpgradeDocument(entry equipmentRecipeEntry, source dn
 		}
 	}
 	shopPrice, err := currentHeblonOwnedUpgradeShopPrice(entry, document)
+	guaranteedSuccess := false
 	if err != nil {
 		shopPrice, err = currentInfiniteDevourerOwnedUpgradeShopPrice(entry, document)
 		if err != nil {
-			return nil, err
+			shopPrice, guaranteedSuccess, err = currentTerraReconstructionOwnedUpgradeShopPrice(entry, document)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	plain := entry
@@ -62,9 +66,12 @@ func currentEquipmentRecipeUpgradeDocument(entry equipmentRecipeEntry, source dn
 	plain.MaintainSocketStat, plain.MinimumItemmakingFound = false, false
 	plain.MinimumItemmakingLevel = 0
 	if shopPrice {
-		// Only the validated owned Heblon drawing treats this field as its
+		// Only validated owned upgrade drawings treat this field as their
 		// purchase-domain price. The catalog and generic compound stay intact.
 		plain.ExtraMaterials = nil
+	}
+	if guaranteedSuccess {
+		plain.SuccessRateFound, plain.SuccessRate = false, 0
 	}
 	if reason := currentEquipmentRecipeCompoundRejectReason(plain, nil); reason != "" {
 		return nil, fmt.Errorf("%w: %s", errCurrentEquipmentRecipeCompoundUnsupported, reason)
@@ -72,10 +79,14 @@ func currentEquipmentRecipeUpgradeDocument(entry equipmentRecipeEntry, source dn
 	filtered := *document
 	filtered.Sections = make([]dnfpvf.Section, 0, len(document.Sections))
 	for _, section := range document.Sections {
-		if shopPrice && strings.EqualFold(strings.TrimPrefix(strings.TrimSpace(section.Name), "/"), "need material") {
+		trimmed := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(section.Name)), "/")
+		if shopPrice && trimmed == "need material" {
 			continue
 		}
-		switch strings.TrimPrefix(strings.ToLower(strings.TrimSpace(section.Name)), "/") {
+		if guaranteedSuccess && trimmed == "success rate" {
+			continue
+		}
+		switch trimmed {
 		case "maintain ability", "maintain socket stat", "minimum itemmaking level":
 			continue
 		}

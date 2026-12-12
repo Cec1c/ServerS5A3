@@ -417,7 +417,8 @@ func (b *FiendWarBattle) act(a FiendWarInstruction, now time.Time) {
 					roll -= rate.Weight
 					if roll < 0 {
 						b.MerchantKind = rate.Kind
-						b.MerchantDuration = time.Duration(rate.DurationSeconds) * time.Second
+						// PVF [MERCHANT CREATE RATE] 第二列为分钟数（30/60 分钟；[CREATE MERCHANT] 仅开团初始化触发一次）。
+						b.MerchantDuration = time.Duration(rate.DurationSeconds) * time.Minute
 						b.MerchantExpiresAt = now.Add(b.MerchantDuration)
 						break
 					}
@@ -518,6 +519,41 @@ func (b *FiendWarBattle) MemberArea(character uint16, group byte) int {
 		return area
 	}
 	return b.Config.WaitingArea
+}
+
+// ValidateMoveMember checks whether character can move to target without
+// mutating or cloning the battle state.
+func (b *FiendWarBattle) ValidateMoveMember(character uint16, group byte, target int, now time.Time) error {
+	area, found := b.Config.Areas[target]
+	if character == 0 || !found {
+		return fmt.Errorf("invalid fiendwar member or area")
+	}
+	if now.Before(b.RecoveryUntil[character]) {
+		return fmt.Errorf("fiendwar member recovering")
+	}
+	occupants := 0
+	for other, location := range b.MemberAreas {
+		if other != character && location == target {
+			occupants++
+		}
+	}
+	if area.MemberMax > 0 && occupants >= area.MemberMax {
+		return fmt.Errorf("fiendwar area member limit reached")
+	}
+	if group == 0 || b.Complete || b.Failed {
+		return fmt.Errorf("fiendwar group inactive")
+	}
+	from := b.MemberArea(character, group)
+	if from == target {
+		return nil
+	}
+	if !slices.Contains(b.Config.Areas[from].Next, target) {
+		return fmt.Errorf("fiendwar areas are not adjacent")
+	}
+	if strings.HasSuffix(b.Config.Areas[target].Kind, "boss") && !b.AreaOpen(target) {
+		return fmt.Errorf("fiendwar boss gate closed")
+	}
+	return nil
 }
 
 func (b *FiendWarBattle) MoveMember(character uint16, group byte, target int, now time.Time) error {
@@ -628,6 +664,26 @@ func (b *FiendWarBattle) Clear(dungeon int, now time.Time) error {
 		b.set(a.Kind+" state", 1)
 	} else if a.Kind != "" && !strings.HasSuffix(a.Kind, "boss") {
 		b.set(a.Kind+" state", 0)
+		// 前哨拆除后立即清理该前哨自身遗留的刷怪/预警计时器，防止已拆除前哨继续向前方区域刷出可移动怪物。
+		// 兵营（27/28/29）若仍存活，其 300s 反扑计时器仍由 PVF [ON CHANGE SYMBOL] 规则正常启动。
+		if lane, ok := strings.CutSuffix(a.Kind, " outpost"); ok {
+			delete(b.Timers, FiendWarTimerKey{a.Index, lane + "_create_enemy"})
+			delete(b.Timers, FiendWarTimerKey{a.Index, "warning_enemy"})
+			if front, hasFront := map[string]int{"top": 14, "mid": 16, "bot": 18}[lane]; hasFront {
+				if fa, exists := b.Areas[front]; exists && fa.Warning && fa.Enemy.ID == 0 {
+					fa.Warning = false
+					b.updateArea(front, fa)
+				}
+			}
+		} else if lane, ok := strings.CutSuffix(a.Kind, " command center"); ok {
+			delete(b.Timers, FiendWarTimerKey{a.Index, "warning_enemy"})
+			if front, hasFront := map[string]int{"top": 24, "mid": 25, "bot": 26}[lane]; hasFront {
+				if fa, exists := b.Areas[front]; exists && fa.Warning && fa.Enemy.ID == 0 {
+					fa.Warning = false
+					b.updateArea(front, fa)
+				}
+			}
+		}
 	}
 	b.DungeonStates[dungeon] = "clear"
 	return b.Apply(FiendWarEvent{Kind: "on change dungeon state", ID: dungeon}, now)
@@ -688,6 +744,7 @@ func (b *FiendWarBattle) Abandon(dungeon int, now time.Time) error {
 		b.set("boss pattern state", 0)
 		b.set(a.Kind+" hp", 0)
 		b.set(a.Kind+" view hp", 0)
+		return b.Apply(FiendWarEvent{}, now)
 	}
 	return nil
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"longheng.io/server/internal/modules/dnf/raid/fiendwar"
 	"longheng.io/server/internal/modules/dnf/worldmap"
+	"strings"
 	"time"
 )
 
@@ -124,12 +125,57 @@ func fiendWarGameplayModule() gameplayModuleDefinition {
 		UpperHandlers:  map[uint16]gameplayHandler{currentFiendWarBossCommand: handler},
 	}
 }
+func (s *Service) fiendWarBossHPReportNoop(p *gameSession, value int) bool {
+	if p == nil || !p.loginPacketSeen || !p.accountFromToken {
+		return false
+	}
+	p.dungeon.mu.Lock()
+	r := p.dungeon.runtime
+	if r == nil || r.raidEntry == nil || r.Session == nil || r.townReturnPending || !p.postStartMapPlayerStateSent || !dungeonRuntimeOwnsCharacter(r, p.selectedCharacterID) || r.Session.Snapshot().Run.Status != worldmap.DungeonRunActive {
+		p.dungeon.mu.Unlock()
+		return true
+	}
+	s.raidMu.Lock()
+	state := s.raids[r.raidEntry.RaidKey]
+	noop := true
+	if state != nil && state.Started && state.Battle != nil && state.Battle.InstanceID == r.raidEntry.InstanceID && state.Battle.FiendWar != nil && !state.Battle.PhaseCompleted && !state.Battle.TimedOut && state.Battle.MemberAccounts[p.selectedCharacterID] == s.accountIDForSession(p) && state.Battle.ChannelID == p.channel.ID {
+		b := state.Battle
+		if err := validateCurrentFiendWarDungeon(b, p.selectedCharacterID, r); err == nil {
+			f := b.FiendWar
+			if a, ok := f.AreaForDungeon(int(r.Dungeon.ID)); ok && strings.HasSuffix(a.Kind, "boss") && f.Areas[a.Index].Group != 0 {
+				side := 0
+				if a.Kind == "bot boss" {
+					side = 1
+				}
+				bossState := f.Value(a.Kind + " state")
+				if bossState >= 1 && bossState <= 9 {
+					hp := f.Value(a.Kind + " hp")
+					viewHP := f.Value(a.Kind + " view hp")
+					willDrop := f.BossDamageWindowOpen(int(r.Dungeon.ID)) && !f.BossWindowDone[side] && value < hp
+					if willDrop || viewHP != hp {
+						noop = false
+					}
+				}
+			}
+		}
+	}
+	s.raidMu.Unlock()
+	p.dungeon.mu.Unlock()
+	return noop
+}
+
 func (s *Service) handleCurrentFiendWarBoss(p *gameSession, body []byte) error {
-	if !isCurrentFiendWarChannel(p) || !s.currentRaidAuthenticated(p) || len(body) != 8 {
+	if !isCurrentFiendWarChannel(p) || len(body) != 8 {
 		return nil
 	}
 	kind, value := binary.LittleEndian.Uint32(body), binary.LittleEndian.Uint32(body[4:])
 	if kind > 2 || value > 100 {
+		return nil
+	}
+	if kind == 0 && s.fiendWarBossHPReportNoop(p, int(value)) {
+		return nil
+	}
+	if !s.currentRaidAuthenticated(p) {
 		return nil
 	}
 	p.dungeon.mu.Lock()
@@ -157,10 +203,14 @@ func (s *Service) handleCurrentFiendWarBoss(p *gameSession, body []byte) error {
 			beforePeerState = next.Value(peerName)
 			reason = "boss_report_rejected"
 			if err = next.BossReport(int(r.Dungeon.ID), int(kind), int(value), time.Now()); err == nil {
-				b.FiendWar = next
-				b.ProgressVersion++
-				snapshot = cloneRuntimeRaidState(*state)
-				reason = "committed"
+				if b.FiendWar.SameProjection(next) {
+					reason = "unchanged"
+				} else {
+					b.FiendWar = next
+					b.ProgressVersion++
+					snapshot = cloneRuntimeRaidState(*state)
+					reason = "committed"
+				}
 			}
 			afterPool, afterState = b.FiendWar.Value("boss pattern state"), b.FiendWar.Value(area.Kind+" state")
 			afterPeerState = b.FiendWar.Value(peerName)

@@ -81,6 +81,19 @@ func (s *Service) sendCurrentWeddingReservationDailyLimit(session *gameSession, 
 	return errors.Join(ack, s.sendGameUpperRawClass(session, currentWeddingResponseNotice, buildCurrentWeddingResponseRecord(result, -11, false), 0))
 }
 
+// CMD1032 ACK maps -6 to a silent return while NOTI998 op1 maps -6 to native
+// window726 with dstr72983 (divorce/cancel cooldown). Finish CMD1032 silently
+// with flag0 and emit NOTI998 so the requester sees the exact cooldown dialog
+// instead of opening a doomed invitation or showing "character not found" (-1).
+func (s *Service) sendCurrentWeddingEngageFailure(session *gameSession, q currentWeddingRequest, code int32) error {
+	body := buildCurrentWeddingRequestRecord(q, -1, true)
+	body[0] = 0
+	ack := s.sendGameUpperRawClass(session, currentWeddingRequestOpcode, body, 1)
+	result := currentWeddingResponse{currentWeddingRequest: q}
+	s.logGameEvent(session, "game-wedding-engage-rejected", "target", q.Target, "result", code)
+	return errors.Join(ack, s.sendGameUpperRawClass(session, currentWeddingResponseNotice, buildCurrentWeddingResponseRecord(result, code, false), 0))
+}
+
 // Classification1/1032 flag0 is a native silent failure. Explain the actual
 // precondition through the existing system-text channel instead of mapping
 // every rejected request to the unrelated "character not found" result -1.

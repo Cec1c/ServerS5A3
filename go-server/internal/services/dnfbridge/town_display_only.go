@@ -45,10 +45,21 @@ func (s *Service) currentTownDisplayOnlyProjection(target *gameSession, actor on
 		observer.ChannelID == 0 || observer.ChannelID != currentActor.ChannelID ||
 		currentTownPresenceChannelID(target) != observer.ChannelID ||
 		currentTownPresenceChannelID(actor.Session) != currentActor.ChannelID ||
-		observer.Instance != 0 || currentActor.Instance != 0 ||
-		observer.RaidBattleInstance != "" || currentActor.RaidBattleInstance != "" ||
 		!s.onlinePlayers.PeerInSameArea(actor.CharacterID, target.selectedCharacterID) {
 		return false
+	}
+	if observer.Instance != 0 || currentActor.Instance != 0 ||
+		observer.RaidBattleInstance != "" || currentActor.RaidBattleInstance != "" {
+		// Allow lightweight display-only projection inside the same raid
+		// waiting/battle area (Fiend War town=98 area>=2, Anton/Luke waiting
+		// areas) where peers share the exact raid and battle instance.
+		// Private rooms and guild halls remain excluded.
+		if observer.Instance == 0 || observer.Instance != currentActor.Instance ||
+			observer.RaidBattleInstance != currentActor.RaidBattleInstance ||
+			!s.currentAntonWaitingArea(observer.TownID, observer.AreaID) ||
+			!s.currentAntonWaitingArea(currentActor.TownID, currentActor.AreaID) {
+			return false
+		}
 	}
 	// Any two town actors that are not members of the same multiplayer party
 	// stay on lightweight mode0 display-only projection. Their authoritative

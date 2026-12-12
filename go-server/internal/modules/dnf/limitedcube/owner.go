@@ -5,6 +5,8 @@ package limitedcube
 import (
 	"context"
 	cryptorand "crypto/rand"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	dnfitemlock "longheng.io/server/internal/modules/dnf/itemlock"
@@ -216,6 +218,9 @@ func (o *Owner) Use(ctx context.Context, command Command, policy Policy) (Result
 		resultStack.Bind = input.Bind
 		if resultStack.ExpireAt.IsZero() {
 			resultStack.ExpireAt = input.ExpireAt
+		}
+		if strings.EqualFold(strings.TrimSpace(resultStack.Extra["item_kind"]), "equipment") {
+			preserveTitleInstanceFields(&resultStack, input)
 		}
 		// A new item template cannot reuse the old raw item row: item-specific
 		// fields in that row would otherwise survive a PVF template change.
@@ -453,4 +458,87 @@ func minInt64(left, right int64) int64 {
 
 func limitedCubeItemLocked(stack dnfrepo.ItemStack) bool {
 	return dnfitemlock.IsLocked(stack)
+}
+
+const limitedCubeRawEntryWireSize = 0x77
+
+// preserveTitleInstanceFields copies enchant (ordinary bead card or random title
+// enchant), trade/seal state, and durability/quality instance attributes from the
+// input title onto the transformed title template, clearing any cached raw row.
+func preserveTitleInstanceFields(dst *dnfrepo.ItemStack, src dnfrepo.ItemStack) {
+	if dst == nil {
+		return
+	}
+	if dst.Extra == nil {
+		dst.Extra = make(map[string]string)
+	}
+	raw := src.RawEntry
+	if len(raw) != limitedCubeRawEntryWireSize {
+		for _, key := range []string{"raw_entry_hex", "current_raw_entry_77", "raw_entry_77"} {
+			if rawHex := strings.TrimSpace(src.Extra[key]); rawHex != "" {
+				if decoded, err := hex.DecodeString(rawHex); err == nil && len(decoded) == limitedCubeRawEntryWireSize {
+					raw = decoded
+					break
+				}
+			}
+		}
+	}
+
+	// Copy explicit trade/seal and instance metadata keys.
+	for _, key := range []string{
+		"seal_flag", "seal", "bind_flag", "bind",
+		"seal_removed_by_first_equip", "trade_locked_by_first_equip",
+		"durability", "current_durability", "max_durability",
+		"quality_seed",
+	} {
+		if value, ok := src.Extra[key]; ok {
+			dst.Extra[key] = value
+		}
+	}
+	if _, hasSeal := dst.Extra["seal_flag"]; !hasSeal {
+		if _, hasShortSeal := dst.Extra["seal"]; !hasShortSeal && len(raw) == limitedCubeRawEntryWireSize {
+			seal := strconv.Itoa(int(raw[0x0D]))
+			dst.Extra["seal_flag"] = seal
+			dst.Extra["bind_flag"] = seal
+		}
+	}
+
+	// Preserve random title enchant (mutually exclusive with ordinary card enchant).
+	randomCfg := strings.TrimSpace(src.Extra["random_title_enchant_config_id"])
+	randomRow := strings.TrimSpace(src.Extra["random_title_enchant_row_id"])
+	if (randomCfg == "" || randomRow == "") && len(raw) == limitedCubeRawEntryWireSize {
+		cfg := binary.LittleEndian.Uint16(raw[0x61:0x63])
+		row := binary.LittleEndian.Uint16(raw[0x63:0x65])
+		if cfg != 0 && row != 0 {
+			randomCfg = strconv.FormatUint(uint64(cfg), 10)
+			randomRow = strconv.FormatUint(uint64(row), 10)
+		}
+	}
+	if randomCfg != "" && randomRow != "" && randomCfg != "0" && randomRow != "0" {
+		dst.Extra["random_title_enchant_config_id"] = randomCfg
+		dst.Extra["random_title_enchant_row_id"] = randomRow
+		dst.Extra["value_a"] = "0"
+		dst.Extra["enchant_card_id"] = "0"
+		dst.Extra["byte_12"] = "0"
+		dst.Extra["enchant_upgrade_count"] = "0"
+	} else {
+		// Preserve ordinary title bead enchant.
+		for _, key := range []string{"value_a", "enchant_card_id", "byte_12", "enchant_upgrade_count"} {
+			if value, ok := src.Extra[key]; ok {
+				dst.Extra[key] = value
+			}
+		}
+		if strings.TrimSpace(dst.Extra["value_a"]) == "" && strings.TrimSpace(dst.Extra["enchant_card_id"]) == "" && len(raw) == limitedCubeRawEntryWireSize {
+			if cardID := binary.LittleEndian.Uint32(raw[0x0E:0x12]); cardID != 0 {
+				dst.Extra["value_a"] = strconv.FormatUint(uint64(cardID), 10)
+				dst.Extra["enchant_card_id"] = strconv.FormatUint(uint64(cardID), 10)
+				dst.Extra["byte_12"] = strconv.Itoa(int(raw[0x12]))
+				dst.Extra["enchant_upgrade_count"] = strconv.Itoa(int(raw[0x12]))
+			}
+		}
+	}
+
+	delete(dst.Extra, "raw_entry_hex")
+	delete(dst.Extra, "current_raw_entry_77")
+	delete(dst.Extra, "raw_entry_77")
 }

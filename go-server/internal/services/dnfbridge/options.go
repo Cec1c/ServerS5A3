@@ -895,11 +895,10 @@ func optionsFromConfig(cfg config.ServiceConfig) options {
 			envString(equipAppearanceTrailingEnv, ""),
 		),
 		// 强化直播（576 家族）的客户端回包档，见 upgrade_room.go。
-		// 默认 reference_drop（关闭，不回包只记具名事件）：原版 90CN 客户端缺少对应下行放行逻辑；
-		// 配套客户端 74B RX 放行补丁后可显式设 DNFBRIDGE_UPGRADE_ROOM_REPLY=native 开启完整原生协议；
+		// 默认 native（完整原生强化直播协议）；可设 DNFBRIDGE_UPGRADE_ROOM_REPLY=reference_drop 回退关闭，
 		// echo_failure 是形状未证实的受控实验档。
 		upgradeRoomReplyMode: normalizeUpgradeRoomReplyMode(
-			envString(upgradeRoomReplyModeEnv, upgradeRoomReplyReferenceDrop),
+			envString(upgradeRoomReplyModeEnv, upgradeRoomReplyNative),
 		),
 		// 技能换装背包 / 「Buff 强化」换装栏（op1428）档，见 skill_switch_inventory.go。
 		// **默认 shape_guard = 修复档**：落库（幂等），并在下发前校验包体形状与客户端

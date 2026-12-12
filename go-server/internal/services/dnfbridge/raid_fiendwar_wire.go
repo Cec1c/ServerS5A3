@@ -29,6 +29,7 @@ type currentFiendWarProjection struct {
 	Battle   *fiendwar.FiendWarBattle
 	Members  []runtimeRaidMemberState
 	Deadline time.Time
+	Dirty    bool
 }
 type currentFiendWarWire struct {
 	opcode uint16
@@ -70,8 +71,45 @@ func runtimeFiendWarBoardEnemy(b *fiendwar.FiendWarBattle, id int) fiendwar.Fien
 	return fiendwar.FiendWarUnit{}
 }
 
+type fiendWarOrderedTimerKind struct {
+	name string
+	kind byte
+}
+
+var fiendWarOrderedTimerKinds = func() []fiendWarOrderedTimerKind {
+	list := make([]fiendWarOrderedTimerKind, 0, len(fiendwar.FiendWarTimerKinds))
+	for name, kind := range fiendwar.FiendWarTimerKinds {
+		list = append(list, fiendWarOrderedTimerKind{name: name, kind: kind})
+	}
+	sort.Slice(list, func(i, j int) bool {
+		return list[i].kind < list[j].kind
+	})
+	return list
+}()
+
 func runtimeFiendWarFixtureKind(kind string) byte {
-	return map[string]byte{"radar": 5, "battery": 6, "top outpost": 7, "mid outpost": 8, "bot outpost": 9, "top command center": 10, "mid command center": 11, "bot command center": 12, "top boss": 13, "bot boss": 13}[kind]
+	switch kind {
+	case "radar":
+		return 5
+	case "battery":
+		return 6
+	case "top outpost":
+		return 7
+	case "mid outpost":
+		return 8
+	case "bot outpost":
+		return 9
+	case "top command center":
+		return 10
+	case "mid command center":
+		return 11
+	case "bot command center":
+		return 12
+	case "top boss", "bot boss":
+		return 13
+	default:
+		return 0
+	}
 }
 
 func runtimeFiendWarRadarRevealed(b *fiendwar.FiendWarBattle) bool {
@@ -234,14 +272,18 @@ func buildCurrentFiendWarBoard(state, previous currentFiendWarProjection, viewer
 		}
 	}
 	shared := map[uint32]uint32{}
+	sharedChanged := old == nil || forceBossHP
 	var symbols [][]byte
 	for _, key := range keys {
 		ukey := uint32(key)
 		value := b.Symbols[ukey]
+		unchanged := old != nil && old.Symbols[ukey] == value
 		if key < 121 {
 			shared[ukey] = uint32(value)
+			if !unchanged {
+				sharedChanged = true
+			}
 		}
-		unchanged := old != nil && old.Symbols[ukey] == value
 		if forceBossHP && bossHPKeys[ukey] {
 			unchanged = false
 		}
@@ -252,11 +294,13 @@ func buildCurrentFiendWarBoard(state, previous currentFiendWarProjection, viewer
 		r = binary.LittleEndian.AppendUint32(r, uint32(value))
 		symbols = append(symbols, r)
 	}
-	sharedBody, err := raid.BuildSymbolBody(shared)
-	if err != nil {
-		return nil, err
+	if sharedChanged {
+		sharedBody, err := raid.BuildSymbolBody(shared)
+		if err != nil {
+			return nil, err
+		}
+		packets = append(packets, currentFiendWarWire{583, sharedBody})
 	}
-	packets = append(packets, currentFiendWarWire{583, sharedBody})
 	appendRows(currentFiendWarSymbol, symbols)
 	ids := make([]int, 0, len(b.Config.Areas))
 	for id := range b.Config.Areas {
@@ -307,15 +351,8 @@ func buildCurrentFiendWarBoard(state, previous currentFiendWarProjection, viewer
 		if a.Warning && !prior.Warning {
 			warnings = append(warnings, []byte{byte(id), 1})
 		}
-		timerNames := make([]string, 0, len(fiendwar.FiendWarTimerKinds))
-		for name := range fiendwar.FiendWarTimerKinds {
-			timerNames = append(timerNames, name)
-		}
-		sort.Slice(timerNames, func(i, j int) bool {
-			return fiendwar.FiendWarTimerKinds[timerNames[i]] < fiendwar.FiendWarTimerKinds[timerNames[j]]
-		})
-		for _, kindName := range timerNames {
-			kind := fiendwar.FiendWarTimerKinds[kindName]
+		for _, entry := range fiendWarOrderedTimerKinds {
+			kindName, kind := entry.name, entry.kind
 			timer, active := b.Timers[fiendwar.FiendWarTimerKey{Area: id, Kind: kindName}]
 			if !active || !timer.Deadline.After(now) {
 				if old != nil && !old.Timers[fiendwar.FiendWarTimerKey{Area: id, Kind: kindName}].Deadline.IsZero() {
@@ -379,8 +416,19 @@ func buildCurrentFiendWarBoard(state, previous currentFiendWarProjection, viewer
 	if b.Complete || b.Failed || !b.MerchantExpiresAt.IsZero() && !now.Before(b.MerchantExpiresAt) {
 		merchant = 0
 	}
-	packets = append(packets, currentFiendWarWire{currentFiendWarMerchant, []byte{byte(merchant)}})
+	merchantChanged := old == nil
+	if !merchantChanged {
+		priorMerchant := old.MerchantArea
+		if old.Complete || old.Failed {
+			priorMerchant = 0
+		}
+		merchantChanged = merchant != priorMerchant
+	}
+	if merchantChanged {
+		packets = append(packets, currentFiendWarWire{currentFiendWarMerchant, []byte{byte(merchant)}})
+	}
 	var gates []raid.DungeonState
+	gatesChanged := old == nil
 	for _, id := range ids {
 		a := b.Config.Areas[id]
 		if a.Dungeon <= 0 {
@@ -389,6 +437,15 @@ func buildCurrentFiendWarBoard(state, previous currentFiendWarProjection, viewer
 		status := byte(2)
 		if b.AreaOpen(id) || b.Areas[id].Group != 0 {
 			status = 0
+		}
+		if !gatesChanged {
+			priorStatus := byte(2)
+			if old.AreaOpen(id) || old.Areas[id].Group != 0 {
+				priorStatus = 0
+			}
+			if status != priorStatus {
+				gatesChanged = true
+			}
 		}
 		gates = append(gates, raid.DungeonState{ID: uint32(a.Dungeon), State: status})
 	}
@@ -408,10 +465,13 @@ func buildCurrentFiendWarBoard(state, previous currentFiendWarProjection, viewer
 			packets = append(packets, currentFiendWarWire{596, raid.BuildTimerBody(1, uint32(a.Dungeon), end, duration)})
 		}
 	}
-	gateBody, err := raid.BuildDungeonStateBody(gates, 0)
-	if err != nil {
-		return nil, err
+	if gatesChanged {
+		gateBody, err := raid.BuildDungeonStateBody(gates, 0)
+		if err != nil {
+			return nil, err
+		}
+		packets = append(packets, currentFiendWarWire{585, gateBody})
 	}
-	packets = append(packets, currentFiendWarWire{585, gateBody}, currentFiendWarWire{597, raid.BuildRemainingTimeBody(0, runtimeFiendWarViewerClockSeconds(state, viewer, now))})
+	packets = append(packets, currentFiendWarWire{597, raid.BuildRemainingTimeBody(0, runtimeFiendWarViewerClockSeconds(state, viewer, now))})
 	return packets, nil
 }

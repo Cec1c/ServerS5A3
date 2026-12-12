@@ -26,6 +26,10 @@ func (s *Service) currentAntonWaitingArea(townID, areaID byte) bool {
 // Release before repository work and all network/store/party projection calls.
 // Final publication revalidates membership; removal uses the same short lock.
 func (s *Service) lockCurrentAntonWaitingAreaScope(session *gameSession, townID, areaID byte) (uint32, string, bool, func()) {
+	return s.lockCurrentAntonWaitingAreaScopeWithViewer(session, townID, areaID, nil)
+}
+
+func (s *Service) lockCurrentAntonWaitingAreaScopeWithViewer(session *gameSession, townID, areaID byte, verified *currentRaidViewer) (uint32, string, bool, func()) {
 	noop := func() {}
 	if !s.currentAntonWaitingArea(townID, areaID) {
 		return 0, "", true, noop
@@ -37,7 +41,16 @@ func (s *Service) lockCurrentAntonWaitingAreaScope(session *gameSession, townID,
 	if s.currentLukeWaitingArea(townID, areaID) {
 		channelType, route = 32, 1
 	}
-	if !s.currentRaidAuthenticated(session) || session.channel.Type != channelType || session.channel.ID <= 0 || session.channel.ID > 255 {
+	authenticated := false
+	if verified != nil && verified.bound.session == session && verified.current(s) {
+		authenticated = true
+	} else if viewer, ok := s.currentRaidViewerIdentity(session); ok {
+		authenticated = true
+		if verified != nil {
+			*verified = viewer
+		}
+	}
+	if !authenticated || session.channel.Type != channelType || session.channel.ID <= 0 || session.channel.ID > 255 {
 		return 0, "", false, noop
 	}
 	s.raidMu.Lock()

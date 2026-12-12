@@ -2,6 +2,7 @@ package dnfbridge
 
 import (
 	"encoding/binary"
+	"time"
 
 	"longheng.io/server/internal/modules/dnf/alignedcmd"
 )
@@ -22,9 +23,85 @@ func markPartyDungeonLife(runtime *runtimeDungeonState, characterID uint16, dead
 		instance.deadMembers = make(map[uint16]bool, 4)
 	}
 	instance.deadMembers[characterID] = dead
+	if !dead && instance.deathDueAt != nil {
+		delete(instance.deathDueAt, characterID)
+	}
 	for _, votes := range instance.doorArrivals {
 		delete(votes, characterID)
 	}
+}
+
+func markPartyDungeonDeathDueAt(runtime *runtimeDungeonState, characterID uint16, dueAt time.Time) {
+	if runtime == nil || runtime.partyInstance == nil || characterID == 0 || dueAt.IsZero() {
+		return
+	}
+	instance := runtime.partyInstance
+	instance.mu.Lock()
+	defer instance.mu.Unlock()
+	if _, present := instance.members[characterID]; !present {
+		return
+	}
+	if instance.deathDueAt == nil {
+		instance.deathDueAt = make(map[uint16]time.Time, 4)
+	}
+	instance.deathDueAt[characterID] = dueAt
+}
+
+func partyDungeonAllOthersDead(runtime *runtimeDungeonState, characterID uint16) bool {
+	if runtime == nil || runtime.partyInstance == nil {
+		return true
+	}
+	instance := runtime.partyInstance
+	instance.mu.Lock()
+	defer instance.mu.Unlock()
+	for member := range instance.members {
+		if member == characterID {
+			continue
+		}
+		if !instance.deadMembers[member] {
+			return false
+		}
+	}
+	return true
+}
+
+func partyDungeonAllMembersDead(runtime *runtimeDungeonState) bool {
+	if runtime == nil || runtime.partyInstance == nil {
+		return false
+	}
+	instance := runtime.partyInstance
+	instance.mu.Lock()
+	defer instance.mu.Unlock()
+	if len(instance.members) == 0 {
+		return false
+	}
+	for member := range instance.members {
+		if !instance.deadMembers[member] {
+			return false
+		}
+	}
+	return true
+}
+
+func partyDungeonAllMembersDeadAndExpired(runtime *runtimeDungeonState, now time.Time) bool {
+	if runtime == nil || runtime.partyInstance == nil || now.IsZero() {
+		return false
+	}
+	instance := runtime.partyInstance
+	instance.mu.Lock()
+	defer instance.mu.Unlock()
+	if len(instance.members) == 0 {
+		return false
+	}
+	for member := range instance.members {
+		if !instance.deadMembers[member] {
+			return false
+		}
+		if dueAt := instance.deathDueAt[member]; !dueAt.IsZero() && now.Before(dueAt) {
+			return false
+		}
+	}
+	return true
 }
 
 func partyDungeonHasPartner(runtime *runtimeDungeonState, characterID uint16) bool {

@@ -172,7 +172,11 @@ func (s *Service) handleTownSetUserAreaWithCommit(session *gameSession, body []b
 		s.logTownSetUserAreaBlocked(session, request, "target_town_area_missing_from_runtime_pvf")
 		return nil
 	}
-	raidInstance, raidBattle, admitted, releaseRaid := s.lockCurrentAntonWaitingAreaScope(session, request.TownID, request.AreaID)
+	var verifiedRaidViewer currentRaidViewer
+	if fplan != nil && fplan.authenticated {
+		verifiedRaidViewer = fplan.viewer
+	}
+	raidInstance, raidBattle, admitted, releaseRaid := s.lockCurrentAntonWaitingAreaScopeWithViewer(session, request.TownID, request.AreaID, &verifiedRaidViewer)
 	if !admitted {
 		s.logTownSetUserAreaBlocked(session, request, "anton_waiting_area_requires_current_owned_raid_membership")
 		return nil
@@ -421,13 +425,22 @@ func (s *Service) handleTownSetUserAreaWithCommit(session *gameSession, body []b
 	// Initial town bootstrap installs the completed-quest bitmap before op24.
 	// Ordinary town transitions need the same order because op24 constructs the
 	// destination scene; a later op356 cannot restore an omitted quest gate.
-	if _, err := s.sendCurrentPersistedClearQuestListIfCompleted(
-		ctx,
-		session,
-		repositories,
-		"current_exe_op36_after_op23_before_op24_seed_completed_quest_scene_state",
-	); err != nil {
-		return rollbackLocation(err)
+	// Intra-battlefield FiendWar grid steps stay within town 98 with no town
+	// quest gates, so skip the 30KB Quest.Load + zlib pass unless returning
+	// from a dungeon or entering from outside town 98.
+	skipFiendWarClearQuest := isCurrentFiendWarChannel(session) &&
+		!refreshQuestsAfterDungeonReturn &&
+		currentTown == int64(request.TownID) &&
+		s.currentFiendWarTownArea(request.TownID, request.AreaID)
+	if !skipFiendWarClearQuest {
+		if _, err := s.sendCurrentPersistedClearQuestListIfCompleted(
+			ctx,
+			session,
+			repositories,
+			"current_exe_op36_after_op23_before_op24_seed_completed_quest_scene_state",
+		); err != nil {
+			return rollbackLocation(err)
+		}
 	}
 	if request.TownID == 10 && request.AreaID == 4 {
 		if err := s.sendCurrentPVPDojoSkillsBeforeTransition(ctx, session, character); err != nil {
@@ -437,7 +450,7 @@ func (s *Service) handleTownSetUserAreaWithCommit(session *gameSession, body []b
 	if err := s.sendGameUpperRawClass(session, currentSceneTransitionMsgID, response, 0); err != nil {
 		return rollbackLocation(err)
 	}
-	finalRaidInstance, finalRaidBattle, finalAdmitted, releaseFinalRaid := s.lockCurrentAntonWaitingAreaScope(session, request.TownID, request.AreaID)
+	finalRaidInstance, finalRaidBattle, finalAdmitted, releaseFinalRaid := s.lockCurrentAntonWaitingAreaScopeWithViewer(session, request.TownID, request.AreaID, &verifiedRaidViewer)
 	if !finalAdmitted || finalRaidInstance != raidInstance || (raidBattle != "" && finalRaidBattle != raidBattle) {
 		releaseFinalRaid()
 		_ = rollbackLocation(nil)
@@ -511,7 +524,7 @@ func (s *Service) handleTownSetUserAreaWithCommit(session *gameSession, body []b
 		// native close notification and stale visitors are detached.
 		s.closeCurrentExpertJobStoreSession(session, true)
 		s.cleanupUpgradeRoomSession(session)
-		finalRaidInstance, finalRaidBattle, finalAdmitted, releaseCommitRaid := s.lockCurrentAntonWaitingAreaScope(session, request.TownID, request.AreaID)
+		finalRaidInstance, finalRaidBattle, finalAdmitted, releaseCommitRaid := s.lockCurrentAntonWaitingAreaScopeWithViewer(session, request.TownID, request.AreaID, &verifiedRaidViewer)
 		if !finalAdmitted || finalRaidInstance != raidInstance || finalRaidBattle != raidBattle {
 			releaseCommitRaid()
 			_ = rollbackLocation(nil)

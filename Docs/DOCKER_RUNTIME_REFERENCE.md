@@ -104,10 +104,10 @@ DNFBRIDGE_DUNGEON_TOURNAMENT=vendor
 | `DNFBRIDGE_SKILL_SWITCH_CANDIDATE_PAIRS` / `DNFBRIDGE_SKILL_SWITCH_DOWNLINK_SHAPE` / `DNFBRIDGE_SKILL_SWITCH_ANSWER_AT_SCENE_READY` | `"off"` | 双天赋/技能切换下行实验项保持保守关闭 |
 | `DNFBRIDGE_LOGIN_SKILL_SWITCH_LOADOUT_AFTER_COMMIT` | `"before_transition_only"` | 仅在切场景前应用登录后技能切换配装，避免过图竞态 |
 | `DNFBRIDGE_PEER_SKILL_PAGE_TOWN` | `"off"` | 城镇非战斗场景不重复广播队友技能页切换 |
-| `DNFBRIDGE_UPGRADE_ROOM_REPLY` | `"reference_drop"`（默认关闭） | 凯莉强化直播间（多人城镇观战房间）协议模式：默认 `"reference_drop"` 关闭（仅记事件不回包）；服务端已内置完整原生协议，**需配套客户端 74B RX 放行补丁后方可显式设为 `"native"` 开启** |
+| `DNFBRIDGE_UPGRADE_ROOM_REPLY` | `"native"`（默认开启） | 凯莉强化直播间（多人城镇观战房间）协议模式：默认 `"native"` 开启完整原生协议（需配套客户端 74B RX 放行补丁）；未打补丁的原版客户端可显式设为 `"reference_drop"` 关闭回包 |
 
 > [!NOTE]
-> **凯莉强化直播间客户端前置说明**：服务端已内置多人城镇强化直播间完整原生协议（含主背包真实强化等级投影、观战进出、强化进度与结果广播），但原版 90CN 客户端缺少对应下行放行逻辑，因此公开仓默认以 `DNFBRIDGE_UPGRADE_ROOM_REPLY=reference_drop` 保持关闭（不回包）。仅在已配套包含 **74B RX 放行补丁** 的客户端时，可在 `instance.json` 的 `runtime_compatibility` 中显式设置 `"DNFBRIDGE_UPGRADE_ROOM_REPLY": "native"` 并重新执行 `prepare` / `up` 开启（排障实验档另有 `"echo_failure"`）。
+> **凯莉强化直播间客户端说明**：服务端默认以 `DNFBRIDGE_UPGRADE_ROOM_REPLY=native` 开启多人城镇强化直播间完整原生协议（含主背包真实强化等级投影、观战进出、强化进度与结果广播），需配套包含 **74B RX 放行补丁** 的客户端。如使用未打该补丁的原版 90CN 客户端，可在 `instance.json` 的 `runtime_compatibility` 中显式设置 `"DNFBRIDGE_UPGRADE_ROOM_REPLY": "reference_drop"` 并重新执行 `prepare` / `up` 关闭回包（排障实验档另有 `"echo_failure"`）。
 
 ### 5. 多人服容量模板（可选）
 

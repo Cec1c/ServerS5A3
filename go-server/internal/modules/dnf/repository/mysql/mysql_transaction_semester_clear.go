@@ -3,6 +3,8 @@ package mysql
 import (
 	"context"
 	"errors"
+	"strings"
+
 	"longheng.io/server/internal/modules/dnf/repository"
 )
 
@@ -46,6 +48,17 @@ func (u *mysqlSemesterClearUnitOfWork) WithinSemesterClear(ctx context.Context, 
 	scoped := repository.SemesterClearScopedGroup(raw, source, ordered, scope)
 	if _, _, err = scoped.Settings.Load(ctx, scope); err != nil {
 		return err
+	}
+	accountIDs := make([]string, 0, len(ordered))
+	for _, owner := range ordered {
+		if accID := strings.TrimSpace(owner.AccountID); accID != "" {
+			accountIDs = append(accountIDs, accID)
+		}
+	}
+	for _, accID := range sortedUniqueStrings(accountIDs) {
+		if _, err = router.lockAccountRow(ctx, accID); err != nil {
+			return err
+		}
 	}
 	for _, owner := range ordered {
 		if _, _, err = repository.LoadCharacterIdentity(ctx, scoped.Character, owner.CharacterID); err != nil {

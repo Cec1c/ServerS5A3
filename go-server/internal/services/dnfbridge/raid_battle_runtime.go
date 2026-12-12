@@ -447,7 +447,11 @@ func (s *Service) sendCurrentRaidBattleState(session *gameSession, state runtime
 	if b.FiendWar != nil {
 		session.raidProjection.mu.Lock()
 		defer session.raidProjection.mu.Unlock()
-		return s.sendCurrentFiendWarProjectionLocked(session, state, true, false)
+		latest, err := s.latestCurrentRaidProjectionState(session, state)
+		if err != nil {
+			return err
+		}
+		return s.sendCurrentFiendWarProjectionPreparedLocked(session, latest, true, false)
 	}
 	session.raidProjection.mu.Lock()
 	defer session.raidProjection.mu.Unlock()

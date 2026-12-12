@@ -141,7 +141,7 @@ func parseFiendWarBattle(recruitment *FiendWarConfig, doc, symbolDoc *dnfpvf.Doc
 		if values[i] < 0 || values[i+1] <= 0 || values[i+2] <= 0 {
 			return nil, fmt.Errorf("invalid fiendwar merchant rate")
 		}
-		// 与独立FiendWarConfiguration一致：种类、秒数、权重；第三列合计100000。
+		// 与独立FiendWarConfiguration一致：种类、持续分钟数（30/60）、权重；第三列合计100000。
 		c.MerchantRates = append(c.MerchantRates, FiendWarMerchantRate{Kind: values[i], DurationSeconds: values[i+1], Weight: values[i+2]})
 	}
 	p := phases[0]
