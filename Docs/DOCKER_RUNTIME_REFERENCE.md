@@ -117,7 +117,7 @@ DNFBRIDGE_DUNGEON_TOURNAMENT=vendor
 | `DNFBRIDGE_SKILL_SWITCH_CANDIDATE_PAIRS` / `DNFBRIDGE_SKILL_SWITCH_DOWNLINK_SHAPE` / `DNFBRIDGE_SKILL_SWITCH_ANSWER_AT_SCENE_READY` | `"off"` | 双天赋/技能切换下行实验项保持保守关闭 |
 | `DNFBRIDGE_LOGIN_SKILL_SWITCH_LOADOUT_AFTER_COMMIT` | `"before_transition_only"` | 仅在切场景前应用登录后技能切换配装，避免过图竞态 |
 | `DNFBRIDGE_PEER_SKILL_PAGE_TOWN` | `"off"` | 城镇非战斗场景不重复广播队友技能页切换 |
-| `DNFBRIDGE_UPGRADE_ROOM_REPLY` | `"native"`（默认开启） | 凯莉强化直播间（多人城镇观战房间）协议模式：默认 `"native"` 开启完整原生协议（需配套客户端 74B RX 放行补丁；当前公开 V219 尚未内置该补丁）；未打补丁客户端可显式设为 `"reference_drop"` 关闭回包（排障另有 `"echo_failure"`） |
+| `DNFBRIDGE_UPGRADE_ROOM_REPLY` | `"native"`（默认开启） | 凯莉强化直播间（多人城镇观战房间）协议模式：默认 `"native"` 开启完整原生协议（需配套客户端 74B RX 放行补丁，**V220 Pack A/B 已内置**）；V219 或未打补丁的原版客户端可显式设为 `"reference_drop"` 关闭回包（排障另有 `"echo_failure"`） |
 | `DNFBRIDGE_PVF_IMAGE` | `"auto"`（默认自动加载） | 控制只读 mmap `PVFIMG01` 镜像（`data/dnf/Script.pvf.img`）加载；支持 `"auto"`/`"on"`/`"off"`/`"true"`/`"false"`/`"1"`/`"0"`。镜像存在且 SHA-256 与 `Script.pvf` 一致时自动零拷贝挂载，不匹配自动回退原始 PVF |
 | `DNFBRIDGE_EVENT_QUEUE_SIZE` | `"512"`（源码默认） | 单会话事件循环队列容量，允许整数范围 `32`–`2048` |
 | `DNFBRIDGE_FAME_RULES_PATH` | `"/app/configs/fame_rules.json"` | 覆盖容器内名望权重与排除账号 JSON 规则路径（须为容器内 `/app/configs/`、`/runtime/`、`configs/` 或 `data/dnf/` 下的 `.json` 文件）。例如：在宿主机放置 `runtime/docker/server/configs/fame_rules.json`（对应容器内 `/runtime/configs/fame_rules.json`），并保证容器运行用户可读；首次加载失败时服务端会回退默认规则并记录 `dnf-fame-rules-load-failed` |

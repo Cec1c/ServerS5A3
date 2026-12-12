@@ -25,7 +25,7 @@ import (
 
 // 现场形态的自报值：两台客户端 inner 相同（同局域网/同机双开）。
 var (
-	lanFixtureInner     = [4]byte{192, 168, 0, 101}
+	lanFixtureInner     = [4]byte{192, 168, 1, 50}
 	lanFixtureOtherLAN  = [4]byte{192, 168, 1, 2}
 	lanFixtureReported  = [4]byte{192, 0, 2, 12} // 客户端自报的 outer（公网/加速器地址，与本档判定**无关**）
 	lanFixtureObservedA = net.IPv4(203, 0, 113, 7)
@@ -299,7 +299,7 @@ func TestPartyLANDirectAdvertisesInnerAddressForSameLANParty(t *testing.T) {
 	logged := readPeerEndpointTestLog(t, logger, logPath)
 	for _, want := range []string{
 		"game-party-peer-endpoint-lan-direct",
-		"inner_ipv4=192.168.0.101",
+		"inner_ipv4=192.168.1.50",
 		"observed_outer_ipv4=203.0.113.7",
 		"udp_port=61566",
 		"port_endian=be",
@@ -536,7 +536,7 @@ func TestPartyLANDirectModeParsingAndDefaults(t *testing.T) {
 // 6) 纯函数级的安全条件：可用地址判据 + "服务端观测到的地址"来源。
 func TestPartyLANUsableIPv4RejectsUnusableAddresses(t *testing.T) {
 	usable := [][4]byte{
-		{192, 168, 0, 101}, {10, 0, 0, 7}, {172, 16, 3, 4}, {169, 254, 1, 1}, {203, 0, 113, 7},
+		{192, 168, 1, 50}, {10, 0, 0, 7}, {172, 16, 3, 4}, {169, 254, 1, 1}, {203, 0, 113, 7},
 	}
 	for _, address := range usable {
 		if !partyLANUsableIPv4(address) {

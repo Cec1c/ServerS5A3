@@ -58,11 +58,16 @@ def checked_channel_catalog(catalog, channel_path):
     return catalog
 
 BUFF_GROUP_SYNC_KEY = "DNFBRIDGE_BUFF_GROUP_SYNC"
+V220_CLIENT_PACK_PVF = {
+    "26026e2baf73523c328deb65b117324892d322ee3ae0d5dd35486fe7c9fd9897": "7ae3ce7cdd178152322d3c40e3518a907c82b33b17d413d302b0e40ec875dcd5",  # V220 Pack A
+    "b8175d322d32afea8544b10e52dd2fde1a275ffea73494b4b1eaf66b1af7ad00": "ac205ae191ab99f6fd6ad96d3093e948df0cde769197c22521b5fcc4066e8f18",  # V220 Pack B
+}
 V219_FAME_PACK_PVF = {
     "1cfb21eb2e26f5ef2d4b684113580b4de05ac7299aba2b4c5e320ef9e7909493": "7ae3ce7cdd178152322d3c40e3518a907c82b33b17d413d302b0e40ec875dcd5",  # V219 Pack A
     "ae61fffd92fae795f29f28c2869c66b293592fe9f59eb7698321737dbda7f304": "ac205ae191ab99f6fd6ad96d3093e948df0cde769197c22521b5fcc4066e8f18",  # V219 Pack B
 }
-V219_FAME_CLIENTS = frozenset(V219_FAME_PACK_PVF)
+DUAL_PACK_CLIENT_PVF = V219_FAME_PACK_PVF | V220_CLIENT_PACK_PVF
+V219_FAME_CLIENTS = frozenset(DUAL_PACK_CLIENT_PVF)
 RAID_SHOP_CLIENTS = frozenset((
     "a853463e2e6b05b6a0f779a8fa27c0787432331b29c517d331574820d3cf43cf",
     "e3e1b2bb2fdf689a82216923d1516505c606cc4ec56cfc81fa1bab527dd52ef8",
@@ -378,9 +383,9 @@ def pvf_image_matches_source(img_path, pvf_path, pvf_sha256):
 
 
 def check_v219_pack_pairing(client_sha256, pvf_sha256):
-    expected_pvf = V219_FAME_PACK_PVF.get(client_sha256)
-    if expected_pvf and pvf_sha256 in V219_FAME_PACK_PVF.values() and pvf_sha256 != expected_pvf:
-        raise ValueError("V219 Pack A/B DNF.exe and Script.pvf cannot be mixed; use both files from the same pack")
+    expected_pvf = DUAL_PACK_CLIENT_PVF.get(client_sha256)
+    if expected_pvf and pvf_sha256 in DUAL_PACK_CLIENT_PVF.values() and pvf_sha256 != expected_pvf:
+        raise ValueError("Pack A/B DNF.exe and Script.pvf cannot be mixed; use both files from the same pack")
 
 
 def private_ipv4(value):

@@ -11,7 +11,7 @@ import (
 
 // The reported refusal ("cannot perform this operation during the tournament")
 // is produced by the client before it ever sends the legacy op3 EXIT: on
-// 2026-09-24 the session on channel 121 (dnf:10005) sent zero exit requests all
+// 2026-09-24 the session on channel 121 (dnf:20005) sent zero exit requests all
 // day while the sessions on channels 10/253 (dnf:10001) were acknowledged
 // normally. The server side must therefore never grow a channel-kind gate on
 // this route - the acknowledgement stays byte-identical no matter which channel

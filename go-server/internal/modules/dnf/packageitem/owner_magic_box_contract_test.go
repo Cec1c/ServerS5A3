@@ -24,7 +24,7 @@ import (
 // dnfbridge 在解析奖励模板时钉进 alignedcmd.MagicBoxRewardItem.PremiumType，
 // 因此这里用显式契约模板复现。
 
-const magicBoxContractTestAccountID = "dnf:10005"
+const magicBoxContractTestAccountID = "dnf:20005"
 
 // magicBoxContractRewardItem：item 30 = 霸王之契约(1天)，PVF premium type 22 / 86400s。
 func magicBoxContractRewardItem() alignedcmd.MagicBoxRewardItem {

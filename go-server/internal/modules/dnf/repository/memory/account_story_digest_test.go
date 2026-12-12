@@ -71,7 +71,7 @@ func TestMemoryAccountStoryDigestViewedLevelIsMonotonicAndIdempotent(t *testing.
 func TestMemoryAccountStoryDigestViewedLevelConcurrentAdvancesKeepMaximum(t *testing.T) {
 	ctx := context.Background()
 	group := NewMemoryGroup()
-	if err := group.Account.Save(ctx, repository.AccountRecord{AccountID: "dnf:10005"}); err != nil {
+	if err := group.Account.Save(ctx, repository.AccountRecord{AccountID: "dnf:20005"}); err != nil {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup
@@ -79,13 +79,13 @@ func TestMemoryAccountStoryDigestViewedLevelConcurrentAdvancesKeepMaximum(t *tes
 		wg.Add(1)
 		go func(level uint32) {
 			defer wg.Done()
-			if err := repository.AdvanceAccountStoryDigestViewedLevel(ctx, group.Account, "dnf:10005", level); err != nil {
+			if err := repository.AdvanceAccountStoryDigestViewedLevel(ctx, group.Account, "dnf:20005", level); err != nil {
 				t.Errorf("advance %d: %v", level, err)
 			}
 		}(level)
 	}
 	wg.Wait()
-	record, found, err := group.Account.Load(ctx, "dnf:10005")
+	record, found, err := group.Account.Load(ctx, "dnf:20005")
 	if err != nil || !found {
 		t.Fatalf("load account found=%t err=%v", found, err)
 	}
