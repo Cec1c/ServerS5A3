@@ -86,7 +86,7 @@ func TestVendorPeerRowFieldsReproduceCapturedBodiesThroughLiveBodyBuilder(t *tes
 		// 输入刻意用"旧值"（acc = char_id、四字段全零），证明出口把它们全部换掉。
 		got := service.buildPartyPeerEndpointInfoBody([]party.PeerEndpoint{{
 			UserID:    tc.uid,
-			IPv4:      [4]byte{192, 168, 0, 101},
+			IPv4:      [4]byte{192, 168, 1, 50},
 			Port:      tc.port,
 			AccountID: uint32(tc.uid),
 		}})

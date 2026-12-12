@@ -644,7 +644,7 @@ func TestBuildCSharpSelectedUserInfoSubtype0UsesSessionChannelContext(t *testing
 	// kind any more: republishing the served kind here handed the client a
 	// per-character special channel family (the 121-line ancient-dungeon kind
 	// 22 was the only per-character downlink value that differed between the
-	// blocked dnf:10005 session and the working dnf:10001 sessions on
+	// blocked dnf:20005 session and the working dnf:10001 sessions on
 	// 2026-09-24 - see docs/20260925-whc4m-channel-switch-forensics.md). The
 	// persisted row value (dnf_characters.channel_type, schema default 0) is
 	// authoritative, so the session kind 3 must not appear. The display-mode and

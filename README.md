@@ -8,7 +8,7 @@
 
 面向 `official-24.9` 客户端的 DNF90 Go 游戏服务端：在 Linux 容器环境中运行游戏服务与 MariaDB 存档，支持 Windows 玩家通过登录器连接。
 
-[构建与部署指南](Docs/BUILD_AND_DEPLOY.md) ｜ [Docker 运行配置包必读](Docs/DOCKER_RUNTIME_REFERENCE.md) ｜ [常见假 BUG 速查](#常见假-bug-与运行开关速查) ｜ [120 频道表必读](Docs/CHANNEL_TABLE_DEPLOYMENT.md) ｜ [V219 公开双版本累计包（2026-12-12）](https://github.com/Cec1c/ServerS5A3/releases/tag/client-v219-public-dual-release-20261212)
+[构建与部署指南](Docs/BUILD_AND_DEPLOY.md) ｜ [Docker 运行配置包必读](Docs/DOCKER_RUNTIME_REFERENCE.md) ｜ [常见假 BUG 速查](#常见假-bug-与运行开关速查) ｜ [120 频道表必读](Docs/CHANNEL_TABLE_DEPLOYMENT.md) ｜ [V220 公开双版本累计包（2026-12-12）](https://github.com/Cec1c/ServerS5A3/releases/tag/client-v220-public-dual-release-20261212)
 
 [PurpleMagic 登录器与 GM](https://github.com/Cec1c/PurpleMagic) ｜ [报告问题](https://github.com/Cec1c/ServerS5A3/issues/new/choose) ｜ [参与贡献](CONTRIBUTING.md)
 
@@ -35,25 +35,25 @@
 | **战力/名望侧栏仍显示旧战力，或名望显示 `--`** | V218 客户端显示旧战力；新版名望侧栏需要配套 V219 EXE/NPK 与包含 FAM1 的最新服务端 | 直接覆盖 [V219 双版本累计包](Docs/PUBLIC_DUAL_CLIENT_RELEASE_20261212_V219.md) 并同步服务端同包 `DNF.exe`/`Script.pvf`；V219 连旧服时显示 `--` 不崩溃，升级服务端后显示 8 项名望。规则可用 `DNFBRIDGE_FAME_RULES_PATH` 覆盖，默认不排除任何账号 |
 | **点击「全服排行」无法加载** | 未开放独立只读排行端口或玩家通告 URL 不可达 | 设置 `"webview_public_port": 17003`，重跑配置生成器并开放该端口；反代/NAT 可设 `"webview_public_base_url": "https://fame.example.com"`，该域名只代理排行端口。7001/17002/18111 保持回环；无需开放账号/管理接口 |
 | **剑影进图闪退或误装早期 12-04 Pack B 增量包** | 客户端仍在使用 2026-12-04 早期 Pack B（`DNF.exe` `670f9d23...`），或与 Pack A 混装/缺基础 DLL | 核对 `DNF.exe` SHA-256，直接覆盖最新 **V219 Pack B 累计包**（`DNF.exe` `ae61fffd...`，已内置 12-05 剑影进图热修与基础 DLL），并确保服务端使用同包 `DNF.exe` 与 `Script.pvf` |
-| **凯莉强化直播间异常或 V219 / 原版客户端需关闭** | 服务端默认已开启完整原生强化直播协议（`native`），需配套客户端 **74B RX 放行补丁**；当前公开 **V219 Pack A/B** 尚未内置该 74B RX 客户端补丁（及黑魔塔 78B UDP 空指针防护） | 若使用 V219 或未打补丁的原版 90CN 客户端且遇到强化直播异常，可在 `runtime_compatibility` 中显式设 `"DNFBRIDGE_UPGRADE_ROOM_REPLY": "reference_drop"` 并重跑 `up` 关闭回包（详见 [Docker 运行配置参考](Docs/DOCKER_RUNTIME_REFERENCE.md#4-runtime_compatibility-兼容与性能开关)） |
+| **凯莉强化直播间异常或旧版（V219/原版）客户端需关闭** | 服务端默认开启完整原生强化直播协议（`native`），需配套客户端 **74B RX 放行补丁**（已内置于 **V220 Pack A/B**）；V219 及更早原版客户端不含该补丁 | 推荐直接覆盖最新 **[V220 双版本累计包](Docs/PUBLIC_DUAL_CLIENT_RELEASE_20261212_V220.md)**（已同时内置 74B RX 强化直播放行与超时空 UDP 防闪退）；若继续使用 V219 或原版 90CN 客户端，可在 `runtime_compatibility` 中显式设 `"DNFBRIDGE_UPGRADE_ROOM_REPLY": "reference_drop"` 并重跑 `up` |
 
 完整的环境变量映射与线上运行进程只读核对脚本见 **[Docker 运行配置与脱敏参考](Docs/DOCKER_RUNTIME_REFERENCE.md)** 及参考文件 [`deploy/templates/docker-server.redacted.env`](deploy/templates/docker-server.redacted.env)。
 
 ## 快速开始：使用 Docker 运行配置包
 
-最新推荐配套为 [V219 公开双版本累计导入包（2026-12-12）](https://github.com/Cec1c/ServerS5A3/releases/tag/client-v219-public-dual-release-20261212)（新增新版 8 项名望系统与全服名望排行榜）：**一步到位覆盖包，直接在完整 `official-24.9` 客户端上二选一覆盖无剑影 Pack A（`190,269,332` B）或含剑影 Pack B（`1,018,579,455` B）即可运行，无需先装 V217 或 V218**。两包共用同一份最新 `master` 服务端，将所选同包的 `DNF.exe` 与 `Script.pvf` 交给搭建入口；完整步骤、SHA-256 与排行只读端口说明见 [V219 双版本客户端累计导入包与新版名望部署说明](Docs/PUBLIC_DUAL_CLIENT_RELEASE_20261212_V219.md)。
+最新推荐配套为 [V220 公开双版本累计导入包（2026-12-12）](https://github.com/Cec1c/ServerS5A3/releases/tag/client-v220-public-dual-release-20261212)（在 V219 新版 8 项名望系统基础上新增 **凯莉强化直播 74B RX 放行** 与 **超时空 UDP `FindActor` 空指针 / `SetPeerMTU >= 1472` 防护**）：**一步到位覆盖包，直接在完整 `official-24.9` 客户端上二选一覆盖无剑影 Pack A（`190,269,739` B）或含剑影 Pack B（`1,018,579,883` B）即可运行，无需先装 V217/V218/V219**。两包共用同一份最新 `master` 服务端，将所选同包的 `DNF.exe` 与 `Script.pvf` 交给搭建入口；完整步骤、SHA-256 与排行只读端口说明见 [V220 双版本客户端累计导入包部署说明](Docs/PUBLIC_DUAL_CLIENT_RELEASE_20261212_V220.md)。
 
 ### 方式一：把仓库和配置包交给编程 Agent 自动部署（推荐）
 
 准备一台装有 Docker Engine、Compose v2 与 Python 3.10+ 的 Linux 服务器，以及配套的 Windows 客户端目录，把下面这段话发给你的 Agent（详细步骤见[《大肥鱼也能看得明白的构建与部署说明》](Docs/BUILD_AND_DEPLOY.md)）：
 
 ```text
-请阅读这个项目的 AGENTS.md、Docs/BUILD_AND_DEPLOY.md、Docs/DOCKER_RUNTIME_REFERENCE.md、Docs/CHANNEL_TABLE_DEPLOYMENT.md 和 Docs/PUBLIC_DUAL_CLIENT_RELEASE_20261212_V219.md，
+请阅读这个项目的 AGENTS.md、Docs/BUILD_AND_DEPLOY.md、Docs/DOCKER_RUNTIME_REFERENCE.md、Docs/CHANNEL_TABLE_DEPLOYMENT.md 和 Docs/PUBLIC_DUAL_CLIENT_RELEASE_20261212_V220.md，
 帮我在指定的 Linux 服务器部署一套 DNF90。
 服务器连接信息和 Windows 客户端目录由我提供。
 
 要求：
-1. 按 Docs/PUBLIC_DUAL_CLIENT_RELEASE_20261212_V219.md 在完整 official-24.9 客户端上一步二选一覆盖 V219 Pack A 或 Pack B 累计包（无需先装 V217/V218）；两包共用最新 master 服务端。核对目标机器、源码提交、数据库容量及同包 EXE/PVF 摘要。Docker prepare 用 --client-dir 指向服务端可读取的配套 DNF.exe 目录；如需开放游戏内全服名望排行榜，在 instance.json 配置独立只读 webview_public_port（如 17003）。
+1. 按 Docs/PUBLIC_DUAL_CLIENT_RELEASE_20261212_V220.md 在完整 official-24.9 客户端上一步二选一覆盖 V220 Pack A 或 Pack B 累计包（无需先装 V217/V218/V219）；两包共用最新 master 服务端。核对目标机器、源码提交、数据库容量及同包 EXE/PVF 摘要。Docker prepare 用 --client-dir 指向服务端可读取的配套 DNF.exe 目录；如需开放游戏内全服名望排行榜，在 instance.json 配置独立只读 webview_public_port（如 17003）。
 2. 使用 deploy/docker/manage.sh 构建镜像并执行首次 prepare，默认使用 go-server/internal/services/dnfbridge/testdata/channel_info.etc（统一120频道外部表）；显式指定的表须匹配同一摘要，不能提取PVF目录代替。
 3. 配套新实例自动应用推荐配置，赛马 2365 默认关闭。旧配套实例可用 prepare --apply-recommended 补缺，检查 2365 的旧数据库保存值。公网搭建另设 --public-host，核对玩家通告地址、端口转发及登录器入口。
 4. 启动容器后，按 Docs/DOCKER_RUNTIME_REFERENCE.md 读取实际 DNF90Server 进程的 /proc/<pid>/environ 与活动生效状态核对无误。
@@ -96,16 +96,16 @@ curl http://127.0.0.1:17002/api/status
 
 ## 下载配套 PVF 与客户端 EXE
 
-当前推荐配套为 [V219 公开双版本累计导入包（2026-12-12）](https://github.com/Cec1c/ServerS5A3/releases/tag/client-v219-public-dual-release-20261212)：**Pack A 无剑影纯净版 / Pack B 含剑影完整版，二选一、一步覆盖直达，共用同一份最新 `master` 服务端与 Docker 镜像**。服务端按实际 PVF 自动识别剑影能力，并与 V218 保持双向兼容。
+当前推荐配套为 [V220 公开双版本累计导入包（2026-12-12）](https://github.com/Cec1c/ServerS5A3/releases/tag/client-v220-public-dual-release-20261212)：**Pack A 无剑影纯净版 / Pack B 含剑影完整版，二选一、一步覆盖直达，共用同一份最新 `master` 服务端与 Docker 镜像**。服务端按实际 PVF 自动识别剑影能力，并与 V218/V219 保持双向兼容。
 
 | 变体 | 下载文件 | ZIP 字节数 | ZIP SHA-256 | `DNF.exe` SHA-256 |
 | --- | --- | ---: | --- | --- |
-| **Pack A（无剑影）** | `ServerS5A3-V219-PackA-NoSwordGhost-20261212.zip` | `190,269,332`（约 181.5 MiB） | `41b67683cc4154d7e9bc23767b1718bab06ae639c8c05855c5b81c3ce3965243` | `1cfb21eb2e26f5ef2d4b684113580b4de05ac7299aba2b4c5e320ef9e7909493` |
-| **Pack B（含剑影）** | `ServerS5A3-V219-PackB-WithSwordGhost-20261212.zip` | `1,018,579,455`（约 971.4 MiB） | `0a7dbf3987e7f7703e3b15754ecfb647ea1611cf75efb7005d43269de161bd23` | `ae61fffd92fae795f29f28c2869c66b293592fe9f59eb7698321737dbda7f304` |
+| **Pack A（无剑影）** | `ServerS5A3-V220-PackA-NoSwordGhost-20261212.zip` | `190,269,739`（约 181.5 MiB） | `21981b85ecfc01e070533f385f800567b6e1f2f59ea16c62bf24483f93d623b4` | `26026e2baf73523c328deb65b117324892d322ee3ae0d5dd35486fe7c9fd9897` |
+| **Pack B（含剑影）** | `ServerS5A3-V220-PackB-WithSwordGhost-20261212.zip` | `1,018,579,883`（约 971.4 MiB） | `d82d0a986e6a2de40fd03ffe479e430d46d74e85a0efc598d9c7de744d1cfa64` | `b8175d322d32afea8544b10e52dd2fde1a275ffea73494b4b1eaf66b1af7ad00` |
 
-两包均已内置 `AtlasWorkers101.dll`、`CombatPower.dll`、`DpsMeter.dll`、新版 88 帧名望 NPK（`61cc809a...`）及 V217/V218 全部历史公开修复（武器幻化、Win10/11 IME、FPS 不限档、账号统计 V2、罗什 v3、成长胶囊 C1/1496 确认修复；Pack B 另含完整纯剑影及 12-05 进图闪退热修），直接在完整 `official-24.9` 客户端上按需二选一覆盖一次即可运行，A/B 不可混装。完整校验表与开源补丁配方见 [V219 双版本部署说明](Docs/PUBLIC_DUAL_CLIENT_RELEASE_20261212_V219.md) 与 [`resource-recipes/20261212-fame-v219/`](resource-recipes/20261212-fame-v219/)。
+两包在 V219 基础上新增 **凯莉强化直播 74B RX 放行补丁** 与 **超时空 UDP `FindActor` 空指针 / `SetPeerMTU >= 1472` 防闪退补丁**，并完整内置 `AtlasWorkers101.dll`、`CombatPower.dll`、`DpsMeter.dll`、新版 88 帧名望 NPK（`61cc809a...`）及 V217/V218 全部历史公开修复（武器幻化、Win10/11 IME、FPS 不限档、账号统计 V2、罗什 v3、成长胶囊 C1/1496 确认修复；Pack B 另含完整纯剑影及 12-05 进图闪退热修），直接在完整 `official-24.9` 客户端上按需二选一覆盖一次即可运行，A/B 不可混装。完整校验表与开源补丁配方见 [V220 双版本部署说明](Docs/PUBLIC_DUAL_CLIENT_RELEASE_20261212_V220.md) 与 [`resource-recipes/20261212-v220-upgrade-room-fiendwar/`](resource-recipes/20261212-v220-upgrade-room-fiendwar/)。
 
-[V218 公开双版本包（2026-12-04，含 12-05 热修）](https://github.com/Cec1c/ServerS5A3/releases/tag/client-v218-public-dual-release-20261204)（见 [V218 历史归档说明](Docs/PUBLIC_DUAL_CLIENT_RELEASE_20261204.md)）、[V217 累计配套包](https://github.com/Cec1c/ServerS5A3/releases/tag/client-v217-public-native-cumulative-20261123) 及更早 V212–V216 / 武器外观资源 Release 均保留作历史与配方重建依据。权威源码与下载以 GitHub 的明确版本及摘要为准，[GitGud](https://gitgud.io/16ww/servers5a3/-/releases) 仅作异步镜像。
+[V219 公开双版本包（2026-12-12，新版名望底座）](https://github.com/Cec1c/ServerS5A3/releases/tag/client-v219-public-dual-release-20261212)（见 [V219 说明](Docs/PUBLIC_DUAL_CLIENT_RELEASE_20261212_V219.md)）、[V218 公开双版本包（2026-12-04，含 12-05 热修）](https://github.com/Cec1c/ServerS5A3/releases/tag/client-v218-public-dual-release-20261204)（见 [V218 历史归档说明](Docs/PUBLIC_DUAL_CLIENT_RELEASE_20261204.md)）、[V217 累计配套包](https://github.com/Cec1c/ServerS5A3/releases/tag/client-v217-public-native-cumulative-20261123) 及更早 V212–V216 / 武器外观资源 Release 均保留作历史与配方重建依据。权威源码与下载以 GitHub 的明确版本及摘要为准，[GitGud](https://gitgud.io/16ww/servers5a3/-/releases) 仅作异步镜像。
 
 ## 项目结构、登录器与 GM 边界
 
@@ -176,7 +176,8 @@ python3 -m unittest discover -s deploy/docker -p "test_*.py" -v
 
 | 任务场景 | 文档入口 |
 | --- | --- |
-| 最新双版本累计客户端（V219 新版名望系统） | [V219 双版本部署说明](Docs/PUBLIC_DUAL_CLIENT_RELEASE_20261212_V219.md) · [`resource-recipes/20261212-fame-v219/`](resource-recipes/20261212-fame-v219/) |
+| 最新双版本累计客户端（V220 强化直播 + 超时空防闪退 + 名望） | [V220 双版本部署说明](Docs/PUBLIC_DUAL_CLIENT_RELEASE_20261212_V220.md) · [`resource-recipes/20261212-v220-upgrade-room-fiendwar/`](resource-recipes/20261212-v220-upgrade-room-fiendwar/) |
+| V219 新版名望与只读排行端口说明 | [V219 双版本部署说明](Docs/PUBLIC_DUAL_CLIENT_RELEASE_20261212_V219.md) · [`resource-recipes/20261212-fame-v219/`](resource-recipes/20261212-fame-v219/) |
 | 从零搭建测试服 / 复制许愿词给 Agent | [《大肥鱼也能看得明白的构建与部署说明》](Docs/BUILD_AND_DEPLOY.md) |
 | 核对 Docker 环境变量、青龙/黄龙大会与推荐开关包 | [Docker 运行配置与脱敏参考](Docs/DOCKER_RUNTIME_REFERENCE.md) · [`docker-instance.recommended.json`](deploy/templates/docker-instance.recommended.json) |
 | Windows 本机 Docker 测试环境 | [Docker Linux 本地测试环境](Docs/DOCKER_LOCAL.md) |

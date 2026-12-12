@@ -15,9 +15,9 @@ import (
 // 现场两台客户端跑在**同一台机器/同一个局域网**里（`game-party-peer-endpoint-registered`，
 // `source=current_exe_cs_op2_dynamic_udp_endpoint`）：
 //
-//	char_id=0 inner_ipv4=192.168.0.101 outer_ipv4=192.168.0.101 udp_port=61694
-//	char_id=0 inner_ipv4=192.168.0.101 outer_ipv4=192.168.0.101 udp_port=61566
-//	char_id=1 inner_ipv4=192.168.0.101 outer_ipv4=192.168.0.101 udp_port=61566
+//	char_id=0 inner_ipv4=192.168.1.50 outer_ipv4=192.168.1.50 udp_port=61694
+//	char_id=0 inner_ipv4=192.168.1.50 outer_ipv4=192.168.1.50 udp_port=61566
+//	char_id=1 inner_ipv4=192.168.1.50 outer_ipv4=192.168.1.50 udp_port=61566
 //
 // 两台客户端自报的 inner 完全相同、端口不同，而服务端看到的 outer（游戏 TCP 会话远端地址）
 // 也是同一个公网地址。此时 op11 通告的是**中继端点**（港机 `192.0.2.12:<port>`），

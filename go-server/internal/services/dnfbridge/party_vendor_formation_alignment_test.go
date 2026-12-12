@@ -22,8 +22,8 @@ import (
 
 // 厂商 9.16 两条 op11 body（各 23B = `1 字节员数 + 22B/行`），逐字节照抄包日志。
 const (
-	vendorOp11BodyToChar2 = "010200c0a80065c0a8006575301c00000001c005000064"
-	vendorOp11BodyToChar1 = "010100c0a80065c0a8006575311b00000001c005000064"
+	vendorOp11BodyToChar2 = "010200c0a80132c0a8013275301c00000001c005000064"
+	vendorOp11BodyToChar1 = "010100c0a80132c0a8013275311b00000001c005000064"
 )
 
 func mustDecodeVendorHex(t *testing.T, value string) []byte {
@@ -45,8 +45,8 @@ func vendorOp11Row(
 ) currentPartyPeerEndpointRow {
 	return currentPartyPeerEndpointRow{
 		userID:    uid,
-		inner:     [4]byte{192, 168, 0, 101},
-		outer:     [4]byte{192, 168, 0, 101},
+		inner:     [4]byte{192, 168, 1, 50},
+		outer:     [4]byte{192, 168, 1, 50},
 		port:      port,
 		accountID: accountID,
 		// 厂商这两行的 nat/mtu/char_attr 不是我们的默认值，夹具必须逐字段给出，

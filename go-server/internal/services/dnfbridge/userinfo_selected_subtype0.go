@@ -251,7 +251,7 @@ func (r csharpLegacyUserInfoReader) writeCSharpUserInfoSubtype0Tail(w *packetWri
 	// death-tower channel 508 kind 22 - gives the client a second place to read
 	// a special/arena channel family for the character, and it is the only
 	// per-character downlink value that differed between the blocked session
-	// (dnf:10005 on channel 121, kind 22) and the working sessions (dnf:10001 on
+	// (dnf:20005 on channel 121, kind 22) and the working sessions (dnf:10001 on
 	// channels 10/11, kind 11) on 2026-09-24. Town operations such as the channel
 	// move must not depend on it; the persisted row value
 	// (dnf_characters.channel_type, schema default 0) is authoritative here.

@@ -204,7 +204,7 @@ class DeploymentBoundaries(unittest.TestCase):
         for value in ("0.0.0.0", "127.0.0.1", "8.8.8.8", "169.254.1.1", "::1"):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 manage.private_ipv4(value)
-        self.assertEqual(manage.private_ipv4("192.168.0.101"), "192.168.0.101")
+        self.assertEqual(manage.private_ipv4("192.168.1.50"), "192.168.1.50")
 
     def test_secrets_and_database_are_not_published(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(manage, "RUNTIME", Path(directory)):
@@ -349,17 +349,25 @@ class DeploymentBoundaries(unittest.TestCase):
             self.assertNotIn("pvf_image_sha256", manifest2)
 
     def test_v219_pack_a_and_pack_b_cross_pairing_is_rejected(self):
-        pack_a_exe = "1cfb21eb2e26f5ef2d4b684113580b4de05ac7299aba2b4c5e320ef9e7909493"
         pack_a_pvf = "7ae3ce7cdd178152322d3c40e3518a907c82b33b17d413d302b0e40ec875dcd5"
-        pack_b_exe = "ae61fffd92fae795f29f28c2869c66b293592fe9f59eb7698321737dbda7f304"
         pack_b_pvf = "ac205ae191ab99f6fd6ad96d3093e948df0cde769197c22521b5fcc4066e8f18"
-        manage.check_v219_pack_pairing(pack_a_exe, pack_a_pvf)
-        manage.check_v219_pack_pairing(pack_b_exe, pack_b_pvf)
-        manage.check_v219_pack_pairing(pack_a_exe, "0" * 64)  # custom PVF allowed
-        with self.assertRaisesRegex(ValueError, "cannot be mixed"):
-            manage.check_v219_pack_pairing(pack_a_exe, pack_b_pvf)
-        with self.assertRaisesRegex(ValueError, "cannot be mixed"):
-            manage.check_v219_pack_pairing(pack_b_exe, pack_a_pvf)
+        for pack_a_exe, pack_b_exe in (
+            ("1cfb21eb2e26f5ef2d4b684113580b4de05ac7299aba2b4c5e320ef9e7909493",
+             "ae61fffd92fae795f29f28c2869c66b293592fe9f59eb7698321737dbda7f304"),  # V219
+            ("26026e2baf73523c328deb65b117324892d322ee3ae0d5dd35486fe7c9fd9897",
+             "b8175d322d32afea8544b10e52dd2fde1a275ffea73494b4b1eaf66b1af7ad00"),  # V220
+        ):
+            self.assertEqual(manage.BUFF_GROUP_CLIENTS.get(pack_a_exe), "on")
+            self.assertEqual(manage.BUFF_GROUP_CLIENTS.get(pack_b_exe), "on")
+            self.assertIn(pack_a_exe, manage.TAG_BUFF_CLIENTS)
+            self.assertIn(pack_b_exe, manage.BLACK_DIAMOND_SECRET_SHOP_CLIENTS)
+            manage.check_v219_pack_pairing(pack_a_exe, pack_a_pvf)
+            manage.check_v219_pack_pairing(pack_b_exe, pack_b_pvf)
+            manage.check_v219_pack_pairing(pack_a_exe, "0" * 64)  # custom PVF allowed
+            with self.assertRaisesRegex(ValueError, "cannot be mixed"):
+                manage.check_v219_pack_pairing(pack_a_exe, pack_b_pvf)
+            with self.assertRaisesRegex(ValueError, "cannot be mixed"):
+                manage.check_v219_pack_pairing(pack_b_exe, pack_a_pvf)
 
     def test_existing_instance_channel_advertise_server_migration_rules(self):
         fake_report = self._fake_channel_report()
