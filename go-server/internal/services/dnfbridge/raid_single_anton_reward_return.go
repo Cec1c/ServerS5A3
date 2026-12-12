@@ -73,7 +73,7 @@ func (s *Service) sendCurrentAntonRewardReturn(session *gameSession, state runti
 	}
 	displayed = displayed && !o.failed && o.resultSent && o.resultIdentity == identity && !shownAt.IsZero()
 	if displayed {
-		deadline := shownAt.Add(currentAntonMovieWindow(f))
+		deadline := shownAt.Add(currentRaidTeamDisplayWindow(f))
 		if wait := time.Until(deadline); wait > 0 {
 			// A late subscriber still gets the full display window. One bounded
 			// callback re-enters its session queue; it cannot return a replacement

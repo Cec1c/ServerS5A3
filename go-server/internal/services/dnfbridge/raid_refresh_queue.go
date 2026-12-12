@@ -301,6 +301,9 @@ func (s *Service) sendCurrentRaidQueuedProgress(peer *gameSession, latest runtim
 	if err := s.sendCurrentAntonTerminalResult(peer, latest); err != nil {
 		return err
 	}
+	if err := s.deliverHeldCurrentAntonPartyScreen(peer, latest); err != nil {
+		return err
+	}
 	if err := s.sendCurrentAntonRewardFlowProjection(peer, latest); err != nil {
 		return err
 	}

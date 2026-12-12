@@ -97,6 +97,11 @@ func (s *Service) advanceCurrentRaidClocks(now time.Time) ([]runtimeRaidState, [
 					errors = append(errors, fmt.Errorf("raid %d final weekly entitlement: %w", state.RaidKey, err))
 				}
 			}
+			if currentRaidSyncedAntonBattle(b) && !b.TimedOut && b.Phase <= 1 {
+				if s.openCurrentAntonPartyStageLocked(state, now) {
+					states = append(states, cloneRuntimeRaidState(*state))
+				}
+			}
 			continue
 		}
 		if b.FiendWar != nil && b.TimedOut {
@@ -148,11 +153,11 @@ func (s *Service) advanceCurrentRaidClocks(now time.Time) ([]runtimeRaidState, [
 			changed := false
 			if previous.TickDue(now) {
 				next := previous.Clone()
-			if err := next.Tick(now); err != nil {
-				errors = append(errors, err)
-				continue
-			}
-			b.FiendWar = next
+				if err := next.Tick(now); err != nil {
+					errors = append(errors, err)
+					continue
+				}
+				b.FiendWar = next
 				changed = !previous.SameProjection(next)
 			}
 			// Moves, retreats and confirmed returns can change the board
@@ -166,13 +171,13 @@ func (s *Service) advanceCurrentRaidClocks(now time.Time) ([]runtimeRaidState, [
 			b.fiendWarClockVersion = b.ProgressVersion
 			syncCurrentFiendWarDungeons(b)
 			if b.FiendWar.Failed {
-					b.FiendWarEndedAt = now
-					b.TimedOut = true
-					if err := s.freezeCurrentRaidFailureRefundLocked(*state, now); err != nil {
-						errors = append(errors, fmt.Errorf("fiendwar failure refund entitlement: %w", err))
-					}
+				b.FiendWarEndedAt = now
+				b.TimedOut = true
+				if err := s.freezeCurrentRaidFailureRefundLocked(*state, now); err != nil {
+					errors = append(errors, fmt.Errorf("fiendwar failure refund entitlement: %w", err))
 				}
-				states = append(states, cloneRuntimeRaidState(*state))
+			}
+			states = append(states, cloneRuntimeRaidState(*state))
 			continue
 		}
 		if b.Single || b.Anton == nil {
