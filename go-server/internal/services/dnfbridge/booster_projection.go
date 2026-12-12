@@ -147,6 +147,14 @@ func grantCurrentBoosterPetArtifact(
 	if inventory == nil || reward.Definition.Kind != dungeonDropItemEquipment || reward.Placement != currentBoosterRewardPetArtifact {
 		return 0, errCurrentBoosterPVFInvalid
 	}
+	return grantCurrentPetArtifact(inventory, reward.Definition, reward.Seal, "booster_item")
+}
+
+// Keep raw list-7 data and expiry identical for shop and booster equipment.
+func grantCurrentPetArtifact(inventory *dnfrepo.InventoryRecord, definition dungeonDropItemDefinition, seal bool, source string) (int16, error) {
+	if inventory == nil || definition.ItemID == 0 || !currentPVFItemTargetContainer(definition).PetArtifact {
+		return 0, errDungeonPickupInventoryFull
+	}
 	if inventory.Slots == nil {
 		inventory.Slots = make(map[string]dnfrepo.ItemStack)
 	}
@@ -156,25 +164,25 @@ func grantCurrentBoosterPetArtifact(
 			continue
 		}
 		extra := map[string]string{
-			"source":          "booster_item",
+			"source":          source,
 			"item_kind":       "equipment",
-			"pvf_path":        reward.Definition.PVFPath,
-			"equipment_type":  reward.Definition.EquipmentType,
+			"pvf_path":        definition.PVFPath,
+			"equipment_type":  definition.EquipmentType,
 			"amount_or_count": "0",
 		}
-		if reward.Seal {
+		if seal {
 			extra["seal_flag"] = "1"
 		}
-		stack := dnfrepo.ItemStack{ItemID: int64(reward.Definition.ItemID), Count: 1, Extra: extra}
-		if !reward.Definition.ExpirationDate.IsZero() {
-			stack, _ = applyCurrentPVFItemExpiration(stack, reward.Definition)
+		stack := dnfrepo.ItemStack{ItemID: int64(definition.ItemID), Count: 1, Extra: extra}
+		if !definition.ExpirationDate.IsZero() {
+			stack, _ = applyCurrentPVFItemExpiration(stack, definition)
 		}
 		entry := currentItemListEntryFromStack(currentPetInventoryListType, slot, stack)
 		stack.RawEntry = append([]byte(nil), entry.data[:]...)
 		inventory.Slots[key] = stack
 		return slot, nil
 	}
-	return 0, fmt.Errorf("%w: pet artifact item=%d range=%d..%d", errDungeonPickupInventoryFull, reward.Definition.ItemID, currentBoosterPetArtifactStart, currentBoosterPetArtifactEnd)
+	return 0, fmt.Errorf("%w: pet artifact item=%d range=%d..%d", errDungeonPickupInventoryFull, definition.ItemID, currentBoosterPetArtifactStart, currentBoosterPetArtifactEnd)
 }
 
 func findCurrentBoosterMaterial(

@@ -884,8 +884,8 @@ func (s *Service) commitCurrentCeraShopPurchase(
 				// → list 7 189..238。旧代码只看 isCurrentCeraShopPetConsumable（只认
 				// [feed]），于是商城新买的更名卡落到了主背包消耗品页（65..120）。
 				switch container := currentPVFItemTargetContainer(definition); {
-				case container.PetBody:
-					slot, err := grantCurrentCeraShopPet(inventory, definition)
+				case container.PetBody, container.PetArtifact:
+					slot, err := grantCurrentShopPetEquipment(inventory, definition, product.Count, "cera_shop_pet_artifact")
 					if err != nil {
 						return dnfcerashop.CheckoutChanges{}, err
 					}

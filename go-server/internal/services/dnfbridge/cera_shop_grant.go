@@ -964,3 +964,17 @@ func grantCurrentCeraShopPet(inventory *dnfrepo.InventoryRecord, definition dung
 	}
 	return 0, fmt.Errorf("%w: pet body slots 0-139 full", errCurrentCeraShopProductUnavailable)
 }
+
+func grantCurrentShopPetEquipment(inventory *dnfrepo.InventoryRecord, definition dungeonDropItemDefinition, count uint32, source string) (int16, error) {
+	if count != 1 {
+		return 0, errCurrentCeraShopProductUnavailable
+	}
+	if currentPVFItemTargetContainer(definition).PetBody {
+		return grantCurrentCeraShopPet(inventory, definition)
+	}
+	slot, err := grantCurrentPetArtifact(inventory, definition, false, source)
+	if err != nil {
+		return 0, fmt.Errorf("%w: %w", errCurrentCeraShopProductUnavailable, err)
+	}
+	return slot, nil
+}
