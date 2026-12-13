@@ -147,6 +147,26 @@ func (o *Owner) ApplyAcceptAt(ctx context.Context, catalog *Catalog, eligibility
 		return AcceptResult{}, ErrQuestIDRequired
 	}
 	definition, found := catalog.Find(int64(cmd.QuestID))
+	if found && catalog.IsStoryBookQuest(definition.ID) {
+		// Serialize the account check with op34 on every character.
+		if o.repositories.CharacterSettlement == nil {
+			return AcceptResult{}, ErrOwnerUnavailable
+		}
+		var result AcceptResult
+		err := o.repositories.CharacterSettlement.WithinCharacterSettlement(ctx, strconv.Itoa(int(cmd.SelectedCharacterID)), func(tx dnfrepo.Group) error {
+			owner, err := NewOwner(tx)
+			if err != nil {
+				return err
+			}
+			eligibility.StoryBooks, err = LoadStoryBooks(ctx, tx.Account, cmd.AccountID)
+			if err != nil {
+				return err
+			}
+			result, err = owner.applyAcceptAt(ctx, catalog, eligibility, cmd, now, false)
+			return err
+		})
+		return result, err
+	}
 	if !found || !weddingPreparationDefinition(definition) {
 		return o.applyAcceptAt(ctx, catalog, eligibility, cmd, now, false)
 	}
@@ -236,9 +256,9 @@ func (o *Owner) applyAcceptAt(ctx context.Context, catalog *Catalog, eligibility
 	}
 	before := record
 	record = dnfrepo.CloneQuest(record)
-	// The explicitly enabled350 prerequisites retain exact physical ownership.
+	// Account unlocks and event 350 prerequisites require exact physical ownership.
 	// This narrow policy does not change ordinary legacy quest acceptance.
-	if cmd.QuestID == 5578 || cmd.QuestID == 5579 {
+	if cmd.QuestID == 5578 || cmd.QuestID == 5579 || catalog.IsStoryBookQuest(int64(cmd.QuestID)) {
 		if strings.TrimSpace(character.CharacterID) != characterID || strings.TrimSpace(cmd.AccountID) == "" || strings.TrimSpace(character.AccountID) != strings.TrimSpace(cmd.AccountID) {
 			return AcceptResult{}, ErrCharacterNotFound
 		}

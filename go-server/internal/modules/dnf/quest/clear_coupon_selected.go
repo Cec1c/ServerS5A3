@@ -32,7 +32,7 @@ func (c *Catalog) applySelectedCouponQuests(result *UseClearCouponResult, inv *r
 	for pass := 0; pass <= len(c.ordered); pass++ {
 		changed := false
 		for _, d := range c.ordered {
-			if !selectedCouponDefinition(d, ch, in.Coupon, selected) {
+			if c.IsStoryBookQuest(d.ID) || !selectedCouponDefinition(d, ch, in.Coupon, selected) {
 				continue
 			}
 			state, field, known := mutableQuestState(&result.Quests, d.ID)
