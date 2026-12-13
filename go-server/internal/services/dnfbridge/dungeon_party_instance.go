@@ -130,6 +130,7 @@ type dungeonPartyInstance struct {
 	key             dungeonPartyRunKey
 	createdAt       time.Time
 	entryPartyCount int
+	soloAfterExit   *dungeonSoloAfterExit
 	// Native per-actor party records may outlive earlier personal departures.
 	// Bound to this instance; eight is the client's maximum slot count.
 	retiredPartyRecordKeys [8]uint16
@@ -144,6 +145,7 @@ type dungeonPartyInstance struct {
 	doorArrivals           map[partyDungeonDoorArrivalKey]map[uint16]partyDungeonDoorArrival
 	deadMembers            map[uint16]bool
 	deathDueAt             map[uint16]time.Time
+	settlementCardOwners   [dungeonCardSlotsPerSide]uint16 // fixed party slot -> UID for this settlement
 	cardFlipSlots          [dungeonCardSlotsPerSide]currentDungeonOp71Slot
 	cardFlipKnown          [dungeonCardSideCount][dungeonCardSlotsPerSide]bool
 	cardFlipOwner          [dungeonCardSideCount][dungeonCardSlotsPerSide]uint16
@@ -1003,6 +1005,11 @@ func (s *Service) releasePartyDungeonInstance(runtime *runtimeDungeonState, char
 	}
 	delete(instance.members, characterID)
 	delete(instance.sessions, characterID)
+	if solo := instance.soloAfterExit; solo != nil && solo.runtime == runtime {
+		// The return owner has already captured its proof. Other sessions
+		// may retain this instance for late cleanup, but not the old runtime.
+		instance.soloAfterExit = nil
+	}
 	delete(instance.memberRuntimes, characterID)
 	delete(instance.scenes, characterID)
 	delete(instance.positions, characterID)

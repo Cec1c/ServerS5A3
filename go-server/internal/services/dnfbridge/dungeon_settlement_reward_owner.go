@@ -210,7 +210,8 @@ func (s *Service) produceCurrentDungeonSettlementPlanWithResourcesLocked(
 			"failure_stage", "committed_pickup_projection", "error", err)
 		return err
 	}
-	cardSlots := currentDungeonClearRewardCardSlotsFromRuntime(runtime, currentDungeonCardFlipRowStateValue(session))
+	cardOwner := s.dungeonCardPartySlot(session, runtime)
+	cardSlots := currentDungeonClearRewardCardSlotsFromRuntime(runtime, cardOwner)
 	var bonusPresentation [currentDungeonClearRewardBonusFieldCount]uint32
 	bonusPresentation[currentDungeonClearRewardBonusClearEventIndex] = welcomeBonus
 	bonusPresentation[currentDungeonClearRewardBonusClearLuckyCharacterIndex] = luckyBonus
@@ -262,7 +263,7 @@ func (s *Service) produceCurrentDungeonSettlementPlanWithResourcesLocked(
 		bonus := cloneDungeonCardRewardBundle(runtime.settlementCardRewardState.plan.BlackDiamondBonus)
 		runtime.settlementCardRewardState.mu.Unlock()
 		if bonus.Gold > 0 || len(bonus.Items) > 0 {
-			currentDungeonProjectCardBundleToClearRewardSlots(&reward.AuxGroupsA, int(currentDungeonCardFlipRowStateValue(session)), bonus)
+			currentDungeonProjectCardBundleToClearRewardSlots(&reward.AuxGroupsA, int(cardOwner), bonus)
 		}
 	}
 	// 2026-10-02 (V22)：投影摘要进日志 —— 这是"队友看到黑钻角色额外翻牌"唯一的线上自证点。

@@ -692,6 +692,7 @@ func (s *Service) sendCurrentCompletedDungeonReturnToTown(
 
 	session.dungeon.mu.Lock()
 	leaderExitInstance := (*dungeonPartyInstance)(nil)
+	var solo *dungeonSoloAfterExit
 	petClockRetired := false
 	if session.dungeon.runtime == runtime {
 		runtime.townReturnOp24Sent = true
@@ -710,6 +711,7 @@ func (s *Service) sendCurrentCompletedDungeonReturnToTown(
 		// dungeon_party_completion_return.go（默认档：**保留队伍**，队员由自己的
 		// completed_town_route 回城，最后一个成员到位后重建城镇同屏）。
 		leaderExitInstance = runtime.partyInstance
+		solo = s.completedSoloReturnLocked(session, runtime)
 		captureCurrentDungeonPartyRetirementLocked(session, runtime)
 		setSessionDungeonRuntimeLocked(session, nil)
 		setCurrentAikenSupportTitleProjection(session, nil)
@@ -747,7 +749,7 @@ func (s *Service) sendCurrentCompletedDungeonReturnToTown(
 				if err := s.leaveRuntimePartyOnMemberGiveup(session, leaderExitInstance); err != nil {
 					return err
 				}
-			} else {
+			} else if !s.retireCompletedDungeonSolo(session, leaderExitInstance, solo) {
 				s.settleRuntimePartyOnDungeonCompletionReturn(session, leaderExitInstance, characterID, "completed_town_route")
 			}
 		}
@@ -894,6 +896,7 @@ func (s *Service) commitPendingDungeonReturnForExpectedSceneRequest(session *gam
 	}
 	snapshot := runtime.Session.Snapshot()
 	deadlineOwner := runtime.raidDeadlineReturn
+	wasDeadline := deadlineOwner != nil
 	if deadlineOwner == nil && runtime.townReturnRequestMsgID != uint16(dnfenum.CmdPacketLeaveParty) &&
 		isPartyDungeonInitialEntryLoadingPendingLocked(session, runtime) {
 		partyID := runtime.partyInstance.key.PartyID
@@ -979,7 +982,14 @@ func (s *Service) commitPendingDungeonReturnForExpectedSceneRequest(session *gam
 	// 队长退出副本（回城）提交：先留下共享实例指针，release 会把它置空。
 	leaderExitInstance := runtime.partyInstance
 	leaderExitCharacterID := session.selectedCharacterID
+	var solo *dungeonSoloAfterExit
+	if !wasDeadline && committedStatus == worldmap.DungeonRunCompleted {
+		solo = s.completedSoloReturnLocked(session, runtime)
+	}
 	captureCurrentDungeonPartyRetirementLocked(session, runtime)
+	if leaderExitInstance != nil {
+		session.dungeon.partyRetirement.abandoned = !wasDeadline && committedStatus == worldmap.DungeonRunAbandoned
+	}
 	setSessionDungeonRuntimeLocked(session, nil)
 	setCurrentAikenSupportTitleProjection(session, nil)
 	s.releaseCurrentTagTournamentAfterTownCommit(session, runtime)
@@ -1028,7 +1038,9 @@ func (s *Service) commitPendingDungeonReturnForExpectedSceneRequest(session *gam
 			s.logGameEvent(session, "game-party-member-giveup-projection-failed", "char_id", leaderExitCharacterID, "error", err)
 		}
 	} else if committedStatus == worldmap.DungeonRunCompleted {
-		s.settleRuntimePartyOnDungeonCompletionReturn(session, leaderExitInstance, leaderExitCharacterID, "back_to_village_committed")
+		if !s.retireCompletedDungeonSolo(session, leaderExitInstance, solo) {
+			s.settleRuntimePartyOnDungeonCompletionReturn(session, leaderExitInstance, leaderExitCharacterID, "back_to_village_committed")
+		}
 	} else if runtime.fiendWarRetreatKeepsParty {
 		s.logGameEvent(session, "超时空整队撤退已保留临时队伍", "source", source)
 	} else if runtime.raidTablePartyReturn != nil {

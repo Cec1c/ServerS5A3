@@ -3,10 +3,11 @@ package dnfbridge
 // Captured at the real return commit, while the exact runtime still owns the
 // session. Room seeds change during an ordinary run; they are not run IDs.
 type currentDungeonPartyRetirement struct {
-	instance *dungeonPartyInstance
-	token    uint64
-	key      dungeonPartyRunKey
-	keyValid bool
+	instance  *dungeonPartyInstance
+	token     uint64
+	key       dungeonPartyRunKey
+	keyValid  bool
+	abandoned bool
 }
 
 func captureCurrentDungeonPartyRetirementLocked(session *gameSession, runtime *runtimeDungeonState) {
@@ -15,7 +16,10 @@ func captureCurrentDungeonPartyRetirementLocked(session *gameSession, runtime *r
 	}
 	session.dungeonPartyRunMu.Lock()
 	defer session.dungeonPartyRunMu.Unlock()
-	session.dungeon.partyRetirement = currentDungeonPartyRetirement{runtime.partyInstance, session.dungeon.runToken, session.dungeonPartyRun, session.dungeonPartyRunValid}
+	session.dungeon.partyRetirement = currentDungeonPartyRetirement{
+		instance: runtime.partyInstance, token: session.dungeon.runToken,
+		key: session.dungeonPartyRun, keyValid: session.dungeonPartyRunValid,
+	}
 }
 
 // The same lobby can start another dungeon without changing PartyID. A return
