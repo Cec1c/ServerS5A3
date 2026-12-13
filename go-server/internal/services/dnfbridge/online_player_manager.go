@@ -1274,11 +1274,16 @@ func (s *Service) rebindTownCopresenceAfterDungeonReturn(
 		}
 		for i := range newOthers {
 			peer := newOthers[i]
-			if peer.Session == nil {
+			if peer.Session == nil || peer.Session == session || peer.CharacterID == characterID ||
+				!containsRuntimePartyMember(runtimePartyMembers(partyStateAfter), peer.CharacterID) {
 				continue
 			}
 			s.queueTownPeerDelivery(peer, source+"_dungeon_return_peer_roster_rebind", nil, func() error {
 				peerState := s.townCopresenceActorPartyState(peer.Session)
+				if peerState.PartyID != partyStateAfter.PartyID ||
+					!containsRuntimePartyMember(runtimePartyMembers(peerState), characterID) {
+					return nil
+				}
 				return s.sendRuntimePartyRosterLocal(peer.Session, peerState, source+"_dungeon_return_peer_roster_rebind")
 			})
 		}
