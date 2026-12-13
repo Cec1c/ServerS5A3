@@ -107,7 +107,7 @@ func (s *Service) rejectCurrentDungeonPaidCardSelectionLocked(session *gameSessi
 	runtime.refreshCurrentDungeonFreeCardReadiness()
 	// 86拒付时重新投影未选择牌面；使用当前已证明的完整8槽读者，
 	// 保留免费行和队友已完成的牌面，不猜金币不足的专用错误编号。
-	slots, _ := currentDungeonSelectedCardSlots(runtime, currentDungeonCardFlipRowStateValue(session))
+	slots, _ := currentDungeonSelectedCardSlots(runtime, s.dungeonCardPartySlot(session, runtime))
 	body, err := buildCurrentDungeonOp71SuccessBody(slots)
 	if err != nil {
 		return err

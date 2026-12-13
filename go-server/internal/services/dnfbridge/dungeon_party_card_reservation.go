@@ -2,14 +2,14 @@ package dnfbridge
 
 // Automatic reveals used to select card zero for every session. Reserve before
 // sending the ACK so concurrent member queues cannot overwrite the same card.
-func currentDungeonAutomaticCardIndex(session *gameSession, runtime *runtimeDungeonState) byte {
+func (s *Service) currentDungeonAutomaticCardIndex(session *gameSession, runtime *runtimeDungeonState) byte {
 	if runtime != nil && runtime.settlementCardSideSelectionKnown[dungeonCardSideFree] {
 		return runtime.settlementCardSideMember[dungeonCardSideFree]
 	}
 	if runtime == nil || runtime.partyInstance == nil || !dungeonPartyCardFlipProjectionModeFromEnv().projects() {
 		return 0
 	}
-	return currentDungeonCardFlipRowStateValue(session)
+	return s.dungeonCardPartySlot(session, runtime)
 }
 
 func reserveCurrentDungeonPartyCard(instance *dungeonPartyInstance, side dungeonCardSide, preferred byte, characterID uint16) (byte, bool) {

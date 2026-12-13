@@ -21,9 +21,10 @@ func (s *Service) freezePartyBlackDiamondCards(session *gameSession, runtime *ru
 	if instance == nil {
 		return nil
 	}
-	session.party.mu.Lock()
-	members := append([]uint16(nil), currentPartyBlackDiamondMemberIDs(session)...)
-	session.party.mu.Unlock()
+	members := s.dungeonCardMembers(session, runtime)
+	if len(members) == 0 {
+		return nil // A stale projection must not freeze an empty shared ledger.
+	}
 	instance.mu.Lock()
 	defer instance.mu.Unlock()
 	if instance.blackDiamondCards != nil {
@@ -33,9 +34,10 @@ func (s *Service) freezePartyBlackDiamondCards(session *gameSession, runtime *ru
 	var owners [dungeonCardSlotsPerSide]uint16
 	ordinary := 0
 	frozen := make([]string, 0, len(members))
-	for slot, owner := range members {
-		if slot >= len(owners) {
-			break
+	for _, member := range members {
+		slot, owner := member.Slot, member.UserID
+		if int(slot) >= len(owners) {
+			continue
 		}
 		if _, present := instance.members[owner]; !present {
 			continue
@@ -68,15 +70,6 @@ func (s *Service) freezePartyBlackDiamondCards(session *gameSession, runtime *ru
 			"body_source", "freezePartyBlackDiamondCards_owner_gold_itemcount")
 	}
 	return nil
-}
-
-// Caller holds party.mu; capture stable slot identities before instance.mu.
-func currentPartyBlackDiamondMemberIDs(session *gameSession) []uint16 {
-	ids := make([]uint16, 0, len(session.party.state.Members))
-	for _, member := range session.party.state.Members {
-		ids = append(ids, member.UserID)
-	}
-	return ids
 }
 
 func (s *Service) partyMemberBlackDiamondActive(ctx context.Context, owner uint16) bool {

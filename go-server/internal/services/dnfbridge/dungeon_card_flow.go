@@ -199,7 +199,7 @@ func (s *Service) handleDungeonSelectCard(session *gameSession, body []byte) err
 //
 // 线语义（厂商 `CardRewardCoordinator.cs:1073-1142` 已证）：**下标 = 牌位**（本仓就是
 // `request.ValueB`，见 `handleDungeonSelectCard`），**值 = 翻牌人的队伍槽位**，
-// `0xff` = 没人翻。`flipPartySlot` 因此是本会话在队伍名册里的下标（修复档），
+// `0xff` = 没人翻。`flipPartySlot` 因此是本会话在副本队伍中的固定槽位（修复档），
 // 回退档恒 0（= 改动前那个恒 0 值）。见 dungeon_party_card_flip_row_model.go。
 func currentDungeonSelectedCardSlots(
 	runtime *runtimeDungeonState,
@@ -551,7 +551,7 @@ func (s *Service) handleDungeonEplpCommand(session *gameSession, body []byte) er
 			session,
 			runtime,
 			dungeonCardSideFree,
-			currentDungeonAutomaticCardIndex(session, runtime),
+			s.currentDungeonAutomaticCardIndex(session, runtime),
 			"current_exe_op72_auto_flip_free_row_before_action",
 		); err != nil {
 			s.logGameEvent(session, "game-dungeon-card-exit-auto-flip-blocked",
@@ -726,7 +726,7 @@ func (s *Service) armCurrentDungeonCardAutoFlipLocked(
 					session,
 					runtime,
 					dungeonCardSideFree,
-					currentDungeonAutomaticCardIndex(session, runtime),
+					s.currentDungeonAutomaticCardIndex(session, runtime),
 					"timequeue_auto_flip_free_row",
 				)
 				session.dungeon.mu.Unlock()

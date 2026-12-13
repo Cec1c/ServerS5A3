@@ -507,7 +507,7 @@ func (s *Service) selectCurrentDungeonCardLocked(
 	// 行状态字节 = **翻牌人的队伍槽位**（修复档；回退档恒 0 = 改动前）。
 	// 客户端/厂商的 op71 语义是 `slots[牌位] = 队伍槽位`，写 0 会把队友翻的牌
 	// 算到收包者自己头上（现场 trace 实证），见 dungeon_party_card_flip_row_model.go。
-	flipPartySlot := currentDungeonCardFlipRowStateValue(session)
+	flipPartySlot := s.dungeonCardPartySlot(session, runtime)
 	slots71, rewardTupleCount := currentDungeonSelectedCardSlots(runtime, flipPartySlot)
 	body71, err := buildCurrentDungeonOp71SuccessBody(slots71)
 	if err != nil {

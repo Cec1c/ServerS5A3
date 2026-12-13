@@ -313,7 +313,7 @@ func (s *Service) handleCurrentDungeonTownExitRequest(session *gameSession, body
 				session,
 				runtime,
 				dungeonCardSideFree,
-				currentDungeonAutomaticCardIndex(session, runtime),
+				s.currentDungeonAutomaticCardIndex(session, runtime),
 				"current_exe_completed_op42_auto_flip_free_row_before_exit",
 			); err != nil {
 				s.logGameEvent(session, "game-dungeon-giveup-game-completed-auto-flip-blocked",

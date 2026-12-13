@@ -3,6 +3,8 @@ package dnfbridge
 import (
 	"os"
 	"strings"
+
+	"longheng.io/server/internal/modules/dnf/alignedcmd"
 )
 
 // 本文件是操作者第 7 条报障的**真因**：
@@ -55,11 +57,8 @@ import (
 //
 // # 修法
 //
-// 把值写成**翻牌人的队伍槽位**（与厂商 `partySlot` 同源：本仓既有
-// `currentTournamentLocalPartySlot` 用的就是队伍名册下标，现场 char1=0 / char6=1
-// 与 `game-party-dungeon-loading-ready ... slot=` 逐字对上）。下标不动（本来就是牌位
-// = `request.ValueB`，见 `dungeon_card_flow.go:169-183`）。
-//
+// 普通副本中，行状态值使用翻牌人的固定队伍槽位，数组下标仍是选中的牌位。
+// 成员中退会使名册出现空位，不能再用压缩后的名单下标作为翻牌人。
 // 单人在城镇/无队伍时槽位取 0 ⇒ **与改动前逐字节相同**（回退档同样）。
 //
 // # 开关
@@ -104,7 +103,7 @@ func dungeonPartyCardFlipRowModelFromEnv() dungeonPartyCardFlipRowModel {
 }
 
 // currentDungeonCardFlipRowStateValue 是本会话要写进 op71 行状态字节的值：
-// 修复档 = 本会话在**队伍名册里的下标**（= 客户端认的那种队伍槽位）；
+// 旧档和赛制保留原名册下标。普通组队副本使用下方的实例槽位。
 // 回退档 = 0（= 改动前那个恒 0）。取不到名册时回退 0（单人语义，与改动前一致）。
 func currentDungeonCardFlipRowStateValue(session *gameSession) byte {
 	if !dungeonPartyCardFlipRowModelFromEnv().carriesFlipperPartySlot() {
@@ -118,4 +117,47 @@ func currentDungeonCardFlipRowStateValue(session *gameSession) byte {
 		return 0
 	}
 	return byte(slot)
+}
+
+func (s *Service) usesFixedDungeonCardSlots(runtime *runtimeDungeonState) bool {
+	return runtime != nil && runtime.partyInstance != nil && runtime.Tournament == nil && runtime.raidEntry == nil &&
+		s.options.currentClientVersion == "official-24.9" && dungeonPartyCardFlipRowModelFromEnv().carriesFlipperPartySlot()
+}
+
+// Read the same party as the dungeon, before taking instance.mu. A compact
+// roster after a leave may contain only slot 3, or slots 0 and 2.
+func (s *Service) dungeonCardMembers(session *gameSession, runtime *runtimeDungeonState) []alignedcmd.PartyMemberState {
+	instance := runtime.partyInstance
+	state := runtimePartyStateSnapshot(session)
+	if !s.usesFixedDungeonCardSlots(runtime) {
+		for i := range state.Members {
+			state.Members[i].Slot = byte(i)
+		}
+		return state.Members
+	}
+	if snap, ok := s.runtimePartyManagerForService().SnapshotByUser(session.selectedCharacterID, 0); ok {
+		state = snap.StateFor(session.selectedCharacterID)
+	}
+	if state.PartyID != int(instance.key.PartyID) {
+		return nil
+	}
+	members := runtimePartyMembers(state) // also normalizes all-zero legacy rows
+	if !containsRuntimePartyMember(members, session.selectedCharacterID) {
+		return nil
+	}
+	return members
+}
+
+// A card index is a player's choice. The value stored at that index identifies
+// its owner and must match the free, paid and bonus rows sent in op35.
+func (s *Service) dungeonCardPartySlot(session *gameSession, runtime *runtimeDungeonState) byte {
+	if !s.usesFixedDungeonCardSlots(runtime) {
+		return currentDungeonCardFlipRowStateValue(session)
+	}
+	for _, m := range s.dungeonCardMembers(session, runtime) {
+		if m.UserID == session.selectedCharacterID && m.Slot < dungeonCardSlotsPerSide {
+			return m.Slot
+		}
+	}
+	return 0
 }
