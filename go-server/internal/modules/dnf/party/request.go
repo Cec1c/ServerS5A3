@@ -221,7 +221,10 @@ func DecodeResponsePeerRequest(body []byte) (ResponsePeerRequest, error) {
 	}
 	if len(body) == 9 {
 		request.RejectReason = binary.LittleEndian.Uint16(body[7:])
-		if request.Mode != 1 || request.RejectReason != 133 {
+		// The ordinary decline is exactly zero + u16(133). Trade has its
+		// own value field. No other mode has a verified nine-byte form.
+		ordinaryDecline := request.Mode == 0 && request.Value == 0
+		if request.RejectReason != 133 || (request.Mode != 1 && !ordinaryDecline) {
 			return ResponsePeerRequest{}, errResponsePeerBodyShort
 		}
 	}

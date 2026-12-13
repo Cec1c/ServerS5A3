@@ -176,6 +176,10 @@ func (m *RuntimePartyManager) EnsureLeader(leader RuntimePartyMember, settings a
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.ensureLeaderLocked(leader, settings)
+}
+
+func (m *RuntimePartyManager) ensureLeaderLocked(leader RuntimePartyMember, settings alignedcmd.PartyState) RuntimePartyResult {
 	if existing, member := m.partyMemberLocked(leader.UserID); existing != nil && member != nil {
 		if member.SessionGeneration != leader.SessionGeneration {
 			return runtimePartyFailure("stale_member_session")
@@ -209,6 +213,45 @@ func (m *RuntimePartyManager) Join(partyID uint16, member RuntimePartyMember) Ru
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.joinLocked(partyID, member)
+}
+
+// JoinPeerRequest commits the direction fixed by the prompt. Do not resolve
+// the leader again in a separate transaction: a transfer could otherwise
+// move the joiner to a different party after the prompt was consumed.
+func (m *RuntimePartyManager) JoinPeerRequest(request RuntimePeerRequest, joiner, anchor RuntimePartyMember, settings alignedcmd.PartyState) RuntimePartyResult {
+	if m == nil || !validRuntimePartyMember(joiner) || !validRuntimePartyMember(anchor) ||
+		request.JoinerID != joiner.UserID || request.AnchorID != anchor.UserID || anchor.UserID == joiner.UserID {
+		return runtimePartyFailure("invalid_join")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	target, leader := m.partyMemberLocked(anchor.UserID)
+	if target != nil {
+		if target.id != request.PartyID || target.leader != anchor.UserID || leader == nil || leader.SessionGeneration != anchor.SessionGeneration {
+			return runtimePartyFailure("peer_target_changed")
+		}
+		return m.joinLocked(target.id, joiner)
+	}
+	if request.PartyID != 0 {
+		return runtimePartyFailure("peer_target_changed")
+	}
+	// Check both ways a fresh lobby could reject its first join before
+	// creating it. A failed response must not leave a new singleton behind.
+	if _, old := m.partyMemberLocked(joiner.UserID); old != nil && old.SessionGeneration != joiner.SessionGeneration {
+		return runtimePartyFailure("stale_session")
+	}
+	if settings.MaxMembers == 1 {
+		return runtimePartyFailure("party_full")
+	}
+	created := m.ensureLeaderLocked(anchor, settings)
+	if !created.OK {
+		return created
+	}
+	return m.joinLocked(created.Party.ID, joiner)
+}
+
+func (m *RuntimePartyManager) joinLocked(partyID uint16, member RuntimePartyMember) RuntimePartyResult {
 	party := m.parties[partyID]
 	if party == nil {
 		return runtimePartyFailure("party_not_found")
