@@ -11,7 +11,7 @@ import (
 
 func (o *Owner) equippedUpgradeBonus(ctx context.Context, characterID string, cmd Command) (alignedcmd.UpgradeEquippedBonus, error) {
 	var total alignedcmd.UpgradeEquippedBonus
-	if cmd.Mode != "reinforce" || cmd.UpgradeEquippedBonusResolver == nil {
+	if (cmd.Mode != "reinforce" && cmd.Mode != "amplify") || cmd.UpgradeEquippedBonusResolver == nil {
 		return total, nil
 	}
 	if o.equipment == nil {
@@ -40,11 +40,13 @@ func (o *Owner) equippedUpgradeBonus(ctx context.Context, characterID string, cm
 		if bonus.Slot != slot || (!bonus.ExpiresAt.IsZero() && !now.Before(bonus.ExpiresAt)) {
 			continue
 		}
-		total.CompoundRate += bonus.CompoundRate
-		total.AddWeight += bonus.AddWeight
+		if cmd.Mode == "reinforce" {
+			total.CompoundRate += bonus.CompoundRate
+			total.AddWeight += bonus.AddWeight
+		}
 		total.GoldDiscount += bonus.GoldDiscount
 	}
-	total.CompoundRate = min(100000, max(0, total.CompoundRate))
+	total.CompoundRate = min(10000, max(0, total.CompoundRate))
 	total.AddWeight = min(100000, max(0, total.AddWeight))
 	total.GoldDiscount = min(100, max(0, total.GoldDiscount))
 	return total, nil

@@ -494,6 +494,19 @@ func (s *Service) onlineGameSessionCharacterSnapshot(characterID uint16) (boundG
 	}, true
 }
 
+// Snapshot the currently selected game connection of each online character.
+func (s *Service) onlineGameSessionCharacterSnapshots() []boundGameSessionCharacter {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	recipients := make([]boundGameSessionCharacter, 0, len(s.gameSessions))
+	for id, session := range s.gameSessions {
+		if session != nil && session.selectedCharacterID == id {
+			recipients = append(recipients, boundGameSessionCharacter{session: session, character: id, generation: session.characterGeneration})
+		}
+	}
+	return recipients
+}
+
 func (s *Service) boundGameSessionCharacterCurrent(identity boundGameSessionCharacter) bool {
 	if s == nil || identity.session == nil || identity.character == 0 {
 		return false

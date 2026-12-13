@@ -397,6 +397,7 @@ func (s *Service) commitPendingDungeonReturnBeforeTownAction(session *gameSessio
 	session.townMu.Lock()
 	clearCurrentTownSelectorOriginLocked(session)
 	resetCurrentTownEnterSelectSceneLocked(session)
+	session.fiendWarPendingMove = nil
 	session.townSceneReadyCharacterID = characterID
 	session.townPositionSnapshot = snapshot
 	session.townMu.Unlock()

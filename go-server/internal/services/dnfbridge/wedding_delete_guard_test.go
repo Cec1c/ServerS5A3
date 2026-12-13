@@ -20,7 +20,7 @@ func weddingDeleteFixture(t *testing.T) (*Service, *gameSession, *bufferConn, we
 	for i, id := range []string{"1", "2"} {
 		account, job := "dnf:10001", "0"
 		if i == 1 {
-			account, job = "dnf:10002", "11"
+			account, job = "dnf:20002", "11"
 		}
 		if err := g.Account.Save(ctx, r.AccountRecord{AccountID: account}); err != nil {
 			t.Fatal(err)
@@ -72,7 +72,7 @@ func TestWeddingDeleteFreshTransactionSerializesWithEngageInBothOrders(t *testin
 			s, _, _, owner := weddingDeleteFixture(t)
 			ctx := context.Background()
 			stale, _, _ := owner.Repositories.Character.Load(ctx, "1")
-			req := wedding.PairRequest{Actor: wedding.Actor{AccountID: "dnf:10001", CharacterID: "1"}, Partner: wedding.Actor{AccountID: "dnf:10002", CharacterID: "2"}, Now: time.Date(2026, 11, 3, 18, 0, 0, 0, time.UTC)}
+			req := wedding.PairRequest{Actor: wedding.Actor{AccountID: "dnf:10001", CharacterID: "1"}, Partner: wedding.Actor{AccountID: "dnf:20002", CharacterID: "2"}, Now: time.Date(2026, 11, 3, 18, 0, 0, 0, time.UTC)}
 			if engagementFirst {
 				if _, err := owner.Engage(ctx, req); err != nil {
 					t.Fatal(err)

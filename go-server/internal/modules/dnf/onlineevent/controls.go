@@ -52,6 +52,8 @@ type ControlDefinition struct {
 	DefaultEnabled   bool   `json:"defaultEnabled"`
 	Group            string `json:"group,omitempty"`
 	AvailabilityOnly bool   `json:"availabilityOnly,omitempty"`
+	// Preserve saved settings for an unavailable activity without exposing it at runtime.
+	Unavailable bool `json:"-"`
 }
 
 type ControlRow struct {
@@ -89,7 +91,7 @@ func NewControls(ctx context.Context, store repository.SettingsRepository, defin
 	if store == nil {
 		return nil, fmt.Errorf("activity settings repository unavailable")
 	}
-	c := &Controls{store: store, definitions: append([]ControlDefinition(nil), definitions...), configured: make(map[uint16]bool), active: make(map[uint16]bool), activeOverrides: make(map[uint16]bool), configuredOverrides: make(map[uint16]bool)}
+	c := &Controls{store: store, configured: make(map[uint16]bool), active: make(map[uint16]bool), activeOverrides: make(map[uint16]bool), configuredOverrides: make(map[uint16]bool)}
 	for _, d := range definitions {
 		if d.ID == 0 || d.Name == "" {
 			return nil, fmt.Errorf("invalid activity definition")
@@ -98,6 +100,9 @@ func NewControls(ctx context.Context, store repository.SettingsRepository, defin
 			return nil, fmt.Errorf("duplicate activity %d", d.ID)
 		}
 		c.configured[d.ID] = d.DefaultEnabled
+		if !d.Unavailable {
+			c.definitions = append(c.definitions, d)
+		}
 	}
 	r, found, err := store.Load(ctx, ControlsScope)
 	if err != nil {
@@ -123,12 +128,12 @@ func NewControls(ctx context.Context, store repository.SettingsRepository, defin
 				return nil, fmt.Errorf("invalid availability for activity %d", id)
 			}
 			c.configured[uint16(id)] = v == "true"
-			c.activeOverrides[uint16(id)] = true
 			c.configuredOverrides[uint16(id)] = true
 		}
 	}
-	for id, enabled := range c.configured {
-		c.active[id] = enabled
+	for _, d := range c.definitions {
+		c.active[d.ID] = c.configured[d.ID]
+		c.activeOverrides[d.ID] = c.configuredOverrides[d.ID]
 	}
 	return c, nil
 }
@@ -186,7 +191,7 @@ func (c *Controls) Save(ctx context.Context, revision uint64, changes []ControlC
 		overrides[id] = owned
 	}
 	for _, change := range changes {
-		if _, supported := next[change.ID]; !supported {
+		if _, supported := c.active[change.ID]; !supported {
 			return ControlSnapshot{}, &controlError{kind: ErrControlUnsupported, text: fmt.Sprintf("不支持开启活动 %d", change.ID)}
 		}
 		if seen[change.ID] {

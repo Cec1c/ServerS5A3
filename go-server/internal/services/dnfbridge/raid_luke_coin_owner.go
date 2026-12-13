@@ -37,6 +37,10 @@ func (s *Service) consumeCurrentDungeonReviveCoinWithLukeCaps(ctx context.Contex
 	}
 	// Preserve ordinary and Anton behavior. A frozen Luke entry still requires
 	// its owner even if the current session's channel was subsequently changed.
+	isFiendWar := session.channel.Type == 42 || r != nil && r.raidEntry != nil && r.raidEntry.ChannelType == 42
+	if isFiendWar {
+		return s.consumeCurrentFiendWarReviveCoinLocked(ctx, session, r, char)
+	}
 	isLuke := session.channel.Type == 32 || r != nil && r.raidEntry != nil && r.raidEntry.ChannelType == 32
 	if !isLuke {
 		return s.consumeCurrentDungeonReviveCoin(ctx, char)

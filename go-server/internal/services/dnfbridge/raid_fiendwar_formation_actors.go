@@ -44,6 +44,7 @@ func (s *Service) prepareCurrentFiendWarFormationActors(
 		identities = append(identities, identity)
 		actors = append(actors, actor)
 	}
+	batch := make(townRemoteActorFullBatch, len(actors))
 	for i, receiver := range identities {
 		for j, actor := range actors {
 			if i == j {
@@ -53,7 +54,7 @@ func (s *Service) prepareCurrentFiendWarFormationActors(
 				return fmt.Errorf("fiendwar formation actor selection changed")
 			}
 			const source = "fiendwar_before_first_party_endpoints"
-			if err := s.sendTownRemoteActorStateWithPartyFrame(receiver.session, actor, source, false); err != nil {
+			if err := s.sendTownRemoteActorStateWithPartyFrameBatched(receiver.session, actor, source, false, batch); err != nil {
 				return fmt.Errorf("prepare fiendwar remote actor: %w", err)
 			}
 			if !s.boundGameSessionCharacterCurrent(receiver) || !s.boundGameSessionCharacterCurrent(identities[j]) {

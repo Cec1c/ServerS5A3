@@ -73,6 +73,11 @@ func (s *Service) currentNPCShopSceneProof(g *gameSession, shop *currentNPCShopC
 // server's current town placement, never by treating an arbitrary actor as a
 // wildcard. Existing actor=0 and matching-actor requests retain their behavior.
 func (s *Service) resolveCurrentNPCShopBuyContext(g *gameSession, shop *currentNPCShopCatalog, q currentNPCShopBuyRequest) (currentNPCShopBuyRequest, error) {
+	// The native client may send actor=0. Use the NPC bound to the PVF shelf.
+	if shop != nil && int64(shop.shopNPCs[q.ShopContext]) == currentBastetOrdealShopNPCID &&
+		s.options.currentClientVersion == "official-24.9" && !s.currentBastetOrdealActivityAvailable() {
+		return q, errCurrentNPCShopContextUnavailable
+	}
 	if err := validateCurrentNPCShopBuyShelf(shop, q); err == nil {
 		return q, nil
 	}

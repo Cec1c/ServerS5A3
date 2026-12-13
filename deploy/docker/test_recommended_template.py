@@ -39,10 +39,13 @@ class RecommendedInstanceTemplateTests(unittest.TestCase):
             "DNFBRIDGE_DUNGEON_TOURNAMENT=vendor\n",
             "DNFBRIDGE_JOUST_EVENT_ENABLED=false\n",
             "DNFBRIDGE_MILEAGE_SHOP_ENABLED=on\n",
+            "DNFBRIDGE_RAID_CLEAR_ANNOUNCEMENT=off\n",
+            "DNFBRIDGE_BASTET_ORDEAL_ENABLED=off\n",
             "DNFBRIDGE_BUFF_GROUP_SYNC=on\n",
             "DNFBRIDGE_BUFF_SWAP_REAPPLY=on\n",
             "DNFBRIDGE_DISJOINT_EPIC_DISPLAY=paired-v1\n",
             "DNFBRIDGE_TOWN_DISPLAY_ONLY=on\n",
+            "DNFBRIDGE_CHANNEL_ADVERTISE_SERVER_INDEX=1\n",
             "DNFBRIDGE_EXPERIMENTAL_PEAK=on\n",
             "DNFBRIDGE_HELL_BLOCKED_SLOTS=on\n",
             "DNFBRIDGE_DUNGEON_ENTRY_SELECTION_MODE=allow\n",
@@ -54,6 +57,18 @@ class RecommendedInstanceTemplateTests(unittest.TestCase):
             "DNFBRIDGE_EQUIPMENT_SAVE_SCOPE=entry\n",
         ):
             self.assertIn(expected, env)
+
+    def test_recommendation_preserves_explicit_raid_and_bastet_switches(self):
+        preset = json.loads((manage.ROOT / "deploy/templates/docker-instance.recommended.json").read_text())
+        for audience, bastet in (("raid", "off"), ("off", "on"), ("all", "on")):
+            selected = {
+                "DNFBRIDGE_RAID_CLEAR_ANNOUNCEMENT": audience,
+                "DNFBRIDGE_BASTET_ORDEAL_ENABLED": bastet,
+            }
+            merged = manage.recommended_instance({"runtime_compatibility": selected}, preset)
+            env = manage.runtime_compatibility_env(merged)
+            for key, value in selected.items():
+                self.assertEqual(env[key], value)
 
     def test_recommendation_respects_nested_explicit_buff_mode(self):
         preset = json.loads((manage.ROOT / "deploy/templates/docker-instance.recommended.json").read_text())

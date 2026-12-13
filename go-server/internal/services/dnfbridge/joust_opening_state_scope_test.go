@@ -9,7 +9,7 @@ import (
 )
 
 // Live evidence (packet_log 2026-09-24, conns game-000003 account dnf:10001 and
-// game-000006 account dnf:10005): the class-0/op1240 body was byte-identical for
+// game-000006 account dnf:20005): the class-0/op1240 body was byte-identical for
 // both accounts in the same round. The current client raises its "betting has
 // started" notification from this state, so the state push is a global timeline
 // fact and must stay account-independent: the builder takes no session,

@@ -67,6 +67,37 @@ func TestControlsWriteFailureDoesNotPublishSuccessOrMutateState(t *testing.T) {
 	}
 }
 
+func TestControlsUnavailableActivityKeepsItsSavedSelection(t *testing.T) {
+	ctx := context.Background()
+	store := memory.NewMemoryGroup().Settings
+	defs := []ControlDefinition{{ID: 1, Name: "optional", Unavailable: true}, {ID: 2, Name: "other"}}
+	if err := store.Save(ctx, repository.SettingsRecord{Scope: ControlsScope, Values: map[string]string{"1": "true"}}); err != nil {
+		t.Fatal(err)
+	}
+	controls, err := NewControls(ctx, store, defs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := controls.Snapshot()
+	if active, overridden := controls.Override(1); active || overridden || controls.Enabled(1) || len(snapshot.Activities) != 1 || snapshot.Activities[0].ID != 2 || snapshot.RestartRequired {
+		t.Fatalf("unavailable activity exposed: %+v", snapshot)
+	}
+	if _, err := controls.Save(ctx, 0, []ControlChange{{ID: 1, Enabled: true}}); !errors.Is(err, ErrControlUnsupported) {
+		t.Fatalf("save unavailable: %v", err)
+	}
+	if _, err := controls.Save(ctx, 0, []ControlChange{{ID: 2, Enabled: true}}); err != nil {
+		t.Fatal(err)
+	}
+	defs[0].Unavailable = false
+	reloaded, err := NewControls(ctx, store, defs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reloaded.Enabled(1) || !reloaded.Enabled(2) {
+		t.Fatal("saved selections were lost")
+	}
+}
+
 func TestControlsRejectCorruptPersistentPolicy(t *testing.T) {
 	ctx := context.Background()
 	for _, values := range []map[string]string{{"2347": "unknown"}, {"9999": "true"}, {"revision": "-1"}} {

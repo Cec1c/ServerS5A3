@@ -17,7 +17,7 @@ func TestActivateContractGrantStacksFromLaterExpiry(t *testing.T) {
 
 	t.Run("已有契约未到期 → 从原到期时间继续叠加", func(t *testing.T) {
 		account := dnfrepo.AccountRecord{
-			AccountID: "dnf:10005",
+			AccountID: "dnf:20005",
 			Metadata:  map[string]string{MetadataKey(TypeOverEquip): "1700005000"},
 		}
 		activation, err := ActivateContractGrant(&account, contract, 1, now)
@@ -35,7 +35,7 @@ func TestActivateContractGrantStacksFromLaterExpiry(t *testing.T) {
 
 	t.Run("无契约/已过期 → 从 now 起算", func(t *testing.T) {
 		account := dnfrepo.AccountRecord{
-			AccountID: "dnf:10005",
+			AccountID: "dnf:20005",
 			Metadata:  map[string]string{MetadataKey(TypeOverEquip): "1600000000"},
 		}
 		activation, err := ActivateContractGrant(&account, contract, 1, now)
@@ -48,7 +48,7 @@ func TestActivateContractGrantStacksFromLaterExpiry(t *testing.T) {
 	})
 
 	t.Run("多份同型契约按份数叠加", func(t *testing.T) {
-		account := dnfrepo.AccountRecord{AccountID: "dnf:10005"}
+		account := dnfrepo.AccountRecord{AccountID: "dnf:20005"}
 		activation, err := ActivateContractGrant(&account, contract, 3, now)
 		if err != nil {
 			t.Fatalf("ActivateContractGrant: %v", err)
@@ -60,7 +60,7 @@ func TestActivateContractGrantStacksFromLaterExpiry(t *testing.T) {
 	})
 
 	t.Run("非法输入全部拒绝且不写账号", func(t *testing.T) {
-		account := dnfrepo.AccountRecord{AccountID: "dnf:10005"}
+		account := dnfrepo.AccountRecord{AccountID: "dnf:20005"}
 		if _, err := ActivateContractGrant(nil, contract, 1, now); !errors.Is(err, ErrInventoryActivationAccountRequired) {
 			t.Fatalf("nil account error = %v", err)
 		}

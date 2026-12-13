@@ -107,18 +107,32 @@ func loginMode1LastBeforeCommitSwitch() string {
 // 行数**从已发出的包体里读回**（`loginActorGenerationMode1WireRowAudit`，与第 3/4 轮
 // 同一个读取器），因此事件里的 `rows` 是"这一包真正带出去的装备 create 行数"，
 // 不是任何中间标志位。
+const maxLoginMode1TraceEntries = 64
+
 func (s *Service) noteLoginMode1Send(session *gameSession, body []byte, source string) {
 	if s == nil || session == nil || len(body) == 0 {
 		return
 	}
 	rows, _, _, _, _, auditOK := loginActorGenerationMode1WireRowAudit(body)
+	equipmentBearing := auditOK && rows > 0
+	var retainedBody []byte
+	if equipmentBearing {
+		retainedBody = append([]byte(nil), body...)
+		// 只需保留最后一帧带装备的 mode1 包体用于补发，提前释放历史包体防止长在线泄漏。
+		for i := range session.loginMode1Trace {
+			session.loginMode1Trace[i].Body = nil
+		}
+	}
 	record := loginMode1SendRecord{
 		Source:           source,
-		Body:             append([]byte(nil), body...),
+		Body:             retainedBody,
 		RowCount:         rows,
-		EquipmentBearing: auditOK && rows > 0,
+		EquipmentBearing: equipmentBearing,
 	}
 	session.loginMode1Trace = append(session.loginMode1Trace, record)
+	if len(session.loginMode1Trace) > maxLoginMode1TraceEntries {
+		compactLoginMode1Trace(session)
+	}
 	s.logPacketEvent(loginMode1LastBeforeCommitSendEvent,
 		"conn_id", session.connID,
 		"channel_id", session.channel.ID,
@@ -133,6 +147,32 @@ func (s *Service) noteLoginMode1Send(session *gameSession, body []byte, source s
 		"row_audit_ok", boolDigit(auditOK),
 		"switch", loginMode1LastBeforeCommitSwitch(),
 		"switch_env", loginMode1LastBeforeCommitEnv)
+}
+
+func compactLoginMode1Trace(session *gameSession) {
+	trace := session.loginMode1Trace
+	if len(trace) <= maxLoginMode1TraceEntries {
+		return
+	}
+	lastEquipIdx := -1
+	for i := len(trace) - 1; i >= 0; i-- {
+		if trace[i].EquipmentBearing && len(trace[i].Body) > 0 {
+			lastEquipIdx = i
+			break
+		}
+	}
+	keepTail := maxLoginMode1TraceEntries / 2
+	tailStart := len(trace) - keepTail
+	if lastEquipIdx >= 0 && lastEquipIdx < tailStart {
+		compacted := make([]loginMode1SendRecord, 0, keepTail+1)
+		compacted = append(compacted, trace[lastEquipIdx])
+		compacted = append(compacted, trace[tailStart:]...)
+		session.loginMode1Trace = compacted
+		return
+	}
+	compacted := make([]loginMode1SendRecord, keepTail)
+	copy(compacted, trace[tailStart:])
+	session.loginMode1Trace = compacted
 }
 
 // enforceLoginMode1LastBeforeCommit 在 typed op24 **发送之前**跑：保证提交前最后一条

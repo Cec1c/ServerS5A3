@@ -84,6 +84,7 @@ func (s *Service) handleGameCheckName(session *gameSession, body []byte) error {
 }
 
 func (s *Service) sendCreateSuccess(session *gameSession, upper bool, created dnfrepo.CharacterRecord, characters []dnfrepo.CharacterRecord) error {
+	s.seedHotkeyConfigForNewCharacter(session, created)
 	if upper {
 		if err := s.sendUpperCreateSuccess(session, created); err != nil {
 			return err

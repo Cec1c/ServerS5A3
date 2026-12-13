@@ -49,7 +49,7 @@ import (
 //
 //	同一缺陷的第二次独立现场（更早一轮，packet_log.20260924-195607.txt:15768-15779）：
 //	target_item_id=101040510（PVF `[swordman]/[at swordman]` 第 5 项）character_id=2
-//	（香港库 account_id=dnf:10005）、同样 `reason=dnf epic production request is invalid`
+//	（示例库 account_id=dnf:20005）、同样 `reason=dnf epic production request is invalid`
 //	+ 同样的 `00 03` 回包 ⇒ 两把不同的武器、两个不同的角色、同一分支。
 //
 // 三、为什么必须用会话账号：角色表就是用会话账号建的

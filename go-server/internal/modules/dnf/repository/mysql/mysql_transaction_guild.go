@@ -3,6 +3,8 @@ package mysql
 import (
 	"context"
 	"errors"
+	"strings"
+
 	"longheng.io/server/internal/modules/dnf/repository"
 )
 
@@ -103,6 +105,19 @@ func (u *mysqlGuildUnitOfWork) withinGuild(ctx context.Context, owners []reposit
 	if receiptScope != "" {
 		if _, _, err = group.Settings.Load(ctx, receiptScope); err != nil {
 			return err
+		}
+	}
+	if !presenceOnly {
+		accountIDs := make([]string, 0, len(ordered))
+		for _, owner := range ordered {
+			if accID := strings.TrimSpace(owner.AccountID); accID != "" {
+				accountIDs = append(accountIDs, accID)
+			}
+		}
+		for _, accID := range sortedUniqueStrings(accountIDs) {
+			if _, err = router.lockAccountRow(ctx, accID); err != nil {
+				return err
+			}
 		}
 	}
 	for _, owner := range ordered {

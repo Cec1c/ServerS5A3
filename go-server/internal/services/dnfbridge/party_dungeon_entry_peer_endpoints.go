@@ -17,9 +17,9 @@ import (
 //	:5387 EVENT kind=game-party-dungeon-entry-prepared conn_id=game-000061 … local_slot=1 char_id=2
 //	      release=true（同一条 packet_order）
 //	:5361 SEND conn=game-000059 msg_id=11 plain_body_len=23
-//	      body=01 0200 c0a80065 c0a80065 7530 1c000000 01 00020000 64
+//	      body=01 0200 c0a80132 c0a80132 7530 1c000000 01 00020000 64
 //	:5380 SEND conn=game-000061 msg_id=11 plain_body_len=23
-//	      body=01 0100 c0a80065 c0a80065 7531 1b000000 01 00020000 64
+//	      body=01 0100 c0a80132 c0a80132 7531 1b000000 01 00020000 64
 //	（同样两条 body 与 formation 阶段 :3337/:3340 的 op11 **逐字节相同**）
 //
 // 即：厂商在"进入副本"这一条序列里**又发了一次 op11**，位置在 op2 mode1 之后、op3 之前，

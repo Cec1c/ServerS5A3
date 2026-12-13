@@ -92,3 +92,23 @@ func TestPrivateCombatSnapshotCacheReducesRepeatedReadQueriesAndInvalidatesOnWri
 		t.Fatalf("expected invalidateTownMode0Character to bust combat snapshot cache, loads=%d want=5", eqCounter.loads.Load())
 	}
 }
+
+func TestNoteLoginMode1SendReleasesOlderBodiesAndBoundsTrace(t *testing.T) {
+	s := &Service{}
+	session := &gameSession{connID: "c1", selectedCharacterID: 77}
+
+	// 非装备帧不保留 Body。
+	nonEquip := make([]byte, 64)
+	s.noteLoginMode1Send(session, nonEquip, "non-equip")
+	if len(session.loginMode1Trace) != 1 || session.loginMode1Trace[0].Body != nil {
+		t.Fatalf("expected non-equipment frame to drop body, got %+v", session.loginMode1Trace)
+	}
+
+	// 大量发送时总条目受 maxLoginMode1TraceEntries 约束。
+	for i := 0; i < 150; i++ {
+		s.noteLoginMode1Send(session, nonEquip, "loop")
+	}
+	if len(session.loginMode1Trace) > maxLoginMode1TraceEntries {
+		t.Fatalf("trace grew unbounded: %d > %d", len(session.loginMode1Trace), maxLoginMode1TraceEntries)
+	}
+}

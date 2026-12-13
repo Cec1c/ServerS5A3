@@ -24,7 +24,7 @@ func (s *Service) freezeCurrentDungeonCardRewardStateLocked(
 	if s == nil || session == nil || runtime == nil || session.dungeon.runtime != runtime {
 		return errDungeonCardAssetOwnerUnavailable
 	}
-	if currentDungeonUsesDedicatedTowerResult(runtime) || currentSingleAntonUsesRaidRewards(runtime) {
+	if currentDungeonUsesDedicatedTowerResult(runtime) || currentSingleAntonUsesRaidRewards(runtime) || currentDungeonDisablesClearReward(runtime) {
 		return nil
 	}
 	if runtime.settlementCardRewardState != nil {
@@ -443,7 +443,7 @@ func (s *Service) selectCurrentDungeonCardLocked(
 	source string,
 ) error {
 	if session == nil || runtime == nil || session.dungeon.runtime != runtime ||
-		(currentDungeonUsesDedicatedTowerResult(runtime) || currentSingleAntonUsesRaidRewards(runtime)) ||
+		(currentDungeonUsesDedicatedTowerResult(runtime) || currentSingleAntonUsesRaidRewards(runtime) || currentDungeonDisablesClearReward(runtime)) ||
 		!runtime.settlementCardLayoutSent ||
 		runtime.settlementPhase < currentDungeonSettlementPhaseCardsRevealed ||
 		side >= dungeonCardSideCount || memberIndex >= dungeonCardSlotsPerSide {

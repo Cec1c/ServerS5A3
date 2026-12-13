@@ -11,6 +11,8 @@ type currentFiendWarMovePlan struct {
 	character          uint16
 	from, to           int
 	applied, confirmed bool
+	viewer             currentRaidViewer
+	authenticated      bool
 }
 
 func (s *Service) prepareCurrentFiendWarMove(p *gameSession, q currentTownSetUserAreaRequest) (*currentFiendWarMovePlan, error) {
@@ -37,7 +39,8 @@ func (s *Service) prepareCurrentFiendWarMove(p *gameSession, q currentTownSetUse
 	if _, ok := c.Battle.Areas[int(q.AreaID)]; !ok {
 		return nil, fmt.Errorf("超时空目标不在真实PVF区域图中")
 	}
-	if !s.currentRaidAuthenticated(p) {
+	viewer, authed := s.currentRaidViewerIdentity(p)
+	if !authed {
 		return nil, fmt.Errorf("超时空移动角色未认证")
 	}
 	s.raidMu.Lock()
@@ -50,7 +53,7 @@ func (s *Service) prepareCurrentFiendWarMove(p *gameSession, q currentTownSetUse
 		if int(q.AreaID) != c.Battle.WaitingArea {
 			return nil, fmt.Errorf("超时空尚未开战")
 		}
-		return &currentFiendWarMovePlan{}, nil
+		return &currentFiendWarMovePlan{viewer: viewer, authenticated: true}, nil
 	}
 	b := state.Battle
 	if b == nil || b.FiendWar == nil || b.TimedOut || b.PhaseCompleted || b.MemberAccounts[p.selectedCharacterID] != s.accountIDForSession(p) || b.ChannelID != p.channel.ID || time.Now().Before(b.EnterAfter) || !time.Now().Before(b.Deadline) {
@@ -61,11 +64,10 @@ func (s *Service) prepareCurrentFiendWarMove(p *gameSession, q currentTownSetUse
 		return nil, errCurrentFiendWarAdmissionBusy
 	}
 	from := b.FiendWar.MemberArea(p.selectedCharacterID, group)
-	preview := b.FiendWar.Clone()
-	if err := preview.MoveMember(p.selectedCharacterID, group, int(q.AreaID), time.Now()); err != nil {
+	if err := b.FiendWar.ValidateMoveMember(p.selectedCharacterID, group, int(q.AreaID), time.Now()); err != nil {
 		return nil, err
 	}
-	return &currentFiendWarMovePlan{raid: state.RaidKey, instance: b.InstanceID, character: p.selectedCharacterID, from: from, to: int(q.AreaID)}, nil
+	return &currentFiendWarMovePlan{raid: state.RaidKey, instance: b.InstanceID, character: p.selectedCharacterID, from: from, to: int(q.AreaID), viewer: viewer, authenticated: true}, nil
 }
 func (s *Service) applyCurrentFiendWarMove(plan *currentFiendWarMovePlan) error {
 	if plan == nil || plan.instance == "" {

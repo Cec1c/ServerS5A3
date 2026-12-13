@@ -181,12 +181,12 @@ func (s *Service) equipAppearanceSlotGateMode() string {
 
 func normalizeUpgradeRoomReplyMode(value string) string {
 	switch strings.ToLower(strings.TrimSpace(value)) {
-	case upgradeRoomReplyNative, "on", "enabled", "true", "1":
-		return upgradeRoomReplyNative
+	case upgradeRoomReplyReferenceDrop, "off", "disabled", "false", "0", "drop":
+		return upgradeRoomReplyReferenceDrop
 	case upgradeRoomReplyEchoFailure, "ack", "failure_ack", "reply":
 		return upgradeRoomReplyEchoFailure
 	default:
-		return upgradeRoomReplyReferenceDrop
+		return upgradeRoomReplyNative
 	}
 }
 

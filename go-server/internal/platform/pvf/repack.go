@@ -39,6 +39,9 @@ func (a *Archive) RepackStrings(replacements []StringReplacement) ([]byte, error
 	if a.format != FormatProtectedNKPI {
 		return nil, fmt.Errorf("%w: string repack requires %q, got %q", ErrInvalidArchive, FormatProtectedNKPI, a.format)
 	}
+	if err := a.ensureRawMaterialized(); err != nil {
+		return nil, err
+	}
 	layout, err := a.layout()
 	if err != nil {
 		return nil, err
@@ -184,6 +187,9 @@ func (a *Archive) RepackRaw(replacements []RawReplacement) ([]byte, error) {
 	}
 	if !a.CanReadFileData() {
 		return nil, fmt.Errorf("%w: format %q cannot repack", ErrInvalidArchive, a.Format())
+	}
+	if err := a.ensureRawMaterialized(); err != nil {
+		return nil, err
 	}
 	layout, err := a.layout()
 	if err != nil {
