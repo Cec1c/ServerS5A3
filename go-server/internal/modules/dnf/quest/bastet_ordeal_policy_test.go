@@ -3,6 +3,7 @@ package quest
 import (
 	"context"
 	"os"
+	"reflect"
 	"testing"
 	"time"
 
@@ -21,7 +22,7 @@ func TestBastetOrdealQuestIDsRequireMatchingEventResources(t *testing.T) {
 	}
 	ch := CharacterEligibility{Level: 65, Job: 0}
 	got, err := catalog.WithBastetOrdealEvent2471Eligibility(ch, false)
-	if err != nil || got != ch {
+	if err != nil || !reflect.DeepEqual(got, ch) {
 		t.Fatalf("unpatched quest availability changed: eligibility=%+v err=%v", got, err)
 	}
 }

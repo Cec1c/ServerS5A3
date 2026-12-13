@@ -159,6 +159,7 @@ type FinishCommitResult struct {
 	PostCommitInventory        dnfrepo.InventoryRecord
 	PostCommitAccountInventory dnfrepo.AccountInventoryRecord
 	PostCommitQuest            dnfrepo.QuestRecord
+	PostCommitStoryBooks       StoryBooks
 	TerminalChildren           []FinishTerminalChildSettlement
 	Profession                 profession.Transition
 	ProfessionGrants           []profession.Grant
@@ -298,6 +299,9 @@ func (o *Owner) ApplyFinishSettlement(
 		if !definitionKnown {
 			return ErrQuestDefinitionMissing
 		}
+		if catalog.IsStoryBookQuest(input.QuestID) && input.SingleQuestCoupon != nil {
+			return ErrCouponClearUnavailable
+		}
 		if isActiveQuestStatus(state.Status) && normalizeQuestTag(definition.Type) == "question" {
 			answer, ok := questionAnswerFromState(state)
 			if !ok || int(answer) >= definition.QuestionOptionCount {
@@ -399,6 +403,10 @@ func (o *Owner) ApplyFinishSettlement(
 				return err
 			}
 			candidate = replayed
+			if catalog.IsStoryBookQuest(input.QuestID) {
+				candidate.PostCommitStoryBooks, err = LoadStoryBooks(ctx, tx.Account, input.AccountID)
+				return err
+			}
 			return nil
 		}
 		if !isActiveQuestStatus(state.Status) || state.ProgressValue != 0 || strings.TrimSpace(state.Extra["reward_state"]) != clearMapRewardPending {
@@ -748,6 +756,10 @@ func (o *Owner) ApplyFinishSettlement(
 		}
 
 		candidate = finishResultFromCommitted(receipt, false, character, skill, inventory, accountInventory, quests)
+		if catalog.IsStoryBookQuest(input.QuestID) {
+			candidate.PostCommitStoryBooks, err = clearStoryBook(ctx, tx.Account, input.AccountID, input.QuestID, now)
+			return err
+		}
 		return nil
 	})
 	if err != nil {
@@ -1862,5 +1874,6 @@ func cloneFinishCommitResult(result FinishCommitResult) FinishCommitResult {
 	result.PostCommitInventory = dnfrepo.CloneInventory(result.PostCommitInventory)
 	result.PostCommitAccountInventory = dnfrepo.CloneAccountInventory(result.PostCommitAccountInventory)
 	result.PostCommitQuest = dnfrepo.CloneQuest(result.PostCommitQuest)
+	result.PostCommitStoryBooks = append(StoryBooks(nil), result.PostCommitStoryBooks...)
 	return result
 }
