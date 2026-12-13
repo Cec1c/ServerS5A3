@@ -147,6 +147,9 @@ func (m *RuntimePartyManager) Create(leader RuntimePartyMember, settings aligned
 		return runtimePartyFailure("party_id_exhausted")
 	}
 	prior := m.leaveLocked(leader.UserID, leader.SessionGeneration, true)
+	if prior.Reason != "" {
+		return prior
+	}
 	party := &runtimeParty{id: partyID, leader: leader.UserID, settings: normalizeRuntimePartySettings(settings)}
 	party.settings.PartyID = int(party.id)
 	party.settings.UserID = leader.UserID
@@ -225,6 +228,9 @@ func (m *RuntimePartyManager) Join(partyID uint16, member RuntimePartyMember) Ru
 		return runtimePartyFailure("party_full")
 	}
 	prior := m.leaveLocked(member.UserID, member.SessionGeneration, true)
+	if prior.Reason != "" {
+		return prior
+	}
 	if !party.add(member) {
 		return runtimePartyFailure("add_member_failed")
 	}
@@ -289,7 +295,7 @@ func (m *RuntimePartyManager) leaveLocked(userID uint16, generation uint64, allo
 	wasLeader := party.leader == userID
 	party.remove(userID)
 	delete(m.byUser, userID)
-	m.clearInvitesForLocked(userID, generation)
+	m.clearInvitesForLocked(userID, member.SessionGeneration)
 	if party.count() == 0 {
 		delete(m.parties, party.id)
 		return RuntimePartyResult{OK: true, Previous: &previousCopy, TargetUser: userID, Disbanded: true}
@@ -397,15 +403,14 @@ func (m *RuntimePartyManager) RecordOnlinePeerRequest(recipient uint16, recipien
 			delete(m.invites, id)
 		}
 	}
-	if invite, ok := m.invites[recipient]; ok && invite.mode == 1 {
+	if invite, ok := m.invites[recipient]; ok && invite.inviteeGeneration == recipientGeneration && (invite.mode == 1 || mode == 1) {
 		return RuntimePeerRequest{}, false
 	}
 	if mode == 1 {
 		// An outstanding trade invitation belongs to both participants; a
 		// second prompt must not silently replace either participant's consent.
 		for _, invite := range m.invites {
-			if invite.invitee == recipient || (invite.mode == 1 &&
-				(invite.inviter == recipient || invite.invitee == requester || invite.inviter == requester)) {
+			if invite.mode == 1 && (invite.involves(recipient, recipientGeneration) || invite.involves(requester, requesterGeneration)) {
 				return RuntimePeerRequest{}, false
 			}
 		}
@@ -575,10 +580,25 @@ func (m *RuntimePartyManager) partyMemberLocked(userID uint16) (*runtimeParty, *
 	return party, party.member(userID)
 }
 
+// ClearSessionInvites also covers partyless sockets. A late close must never
+// retire a prompt registered against a replacement binding.
+func (m *RuntimePartyManager) ClearSessionInvites(userID uint16, generation uint64) {
+	if m == nil || userID == 0 || generation == 0 {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.clearInvitesForLocked(userID, generation)
+}
+
+func (invite runtimePartyInvite) involves(userID uint16, generation uint64) bool {
+	return (invite.invitee == userID && invite.inviteeGeneration == generation) ||
+		(invite.inviter == userID && invite.inviterGeneration == generation)
+}
+
 func (m *RuntimePartyManager) clearInvitesForLocked(userID uint16, generation uint64) {
 	for invitee, invite := range m.invites {
-		if (invitee == userID && (generation == 0 || invite.inviteeGeneration == generation)) ||
-			(invite.inviter == userID && (generation == 0 || invite.inviterGeneration == generation)) {
+		if invite.involves(userID, generation) {
 			delete(m.invites, invitee)
 		}
 	}
