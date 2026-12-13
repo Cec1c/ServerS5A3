@@ -128,8 +128,17 @@ func (s *Service) handleCurrentAcceptQuest(session *gameSession, body []byte) er
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
 	defer cancel()
+	catalog, err := s.loadQuestCatalog(ctx)
+	if err != nil {
+		s.logGameEvent(session, "game-upper-accept-quest-blocked",
+			"quest_id", request.QuestID,
+			"reason", "quest_catalog_unavailable",
+			"error", err)
+		return nil
+	}
+	bastetQuest := catalog.IsBastetOrdealQuest(int64(request.QuestID)) && s.currentBastetOrdealResourcesAvailable()
 	var epicReservation *currentCharacterAssetReservation
-	if request.QuestID == 5578 || request.QuestID == 5579 {
+	if request.QuestID == 5578 || request.QuestID == 5579 || bastetQuest {
 		identity, bound := s.boundGameSessionCharacterSnapshot(session)
 		if !bound {
 			return nil
@@ -140,14 +149,6 @@ func (s *Service) handleCurrentAcceptQuest(session *gameSession, body []byte) er
 			return nil
 		}
 		defer s.releaseCurrentCharacterAssets(epicReservation)
-	}
-	catalog, err := s.loadQuestCatalog(ctx)
-	if err != nil {
-		s.logGameEvent(session, "game-upper-accept-quest-blocked",
-			"quest_id", request.QuestID,
-			"reason", "quest_catalog_unavailable",
-			"error", err)
-		return nil
 	}
 	repositories, ok := s.repositoryGroup()
 	if !ok || repositories.Character == nil || repositories.Quest == nil {
@@ -183,6 +184,12 @@ func (s *Service) handleCurrentAcceptQuest(session *gameSession, body []byte) er
 	}, s.currentEpicRoadActivityAvailable())
 	if err != nil {
 		return fmt.Errorf("epic350 quest policy: %w", err)
+	}
+	if bastetQuest {
+		eligibility, err = catalog.WithBastetOrdealEvent2471Eligibility(eligibility, s.currentBastetOrdealActivityAvailable())
+		if err != nil {
+			return fmt.Errorf("bastet2471 quest policy: %w", err)
+		}
 	}
 	result, err := owner.ApplyAccept(ctx, catalog, eligibility, dnfquest.NewQuestIDCommand(alignedcmd.Request{
 		AccountID:           s.accountIDForSession(session),

@@ -130,20 +130,21 @@ func (s *Service) commitCurrentNPCShopBuy(ctx context.Context, session *gameSess
 				}
 				if productList == currentGuildMedalInventoryListType {
 					medalUpdates = append(medalUpdates, entry)
-				} else {
+				} else if productList != currentPetInventoryListType {
 					updates = append(updates, entry)
 				}
 			}
 			sortCurrentItemListEntries(updates)
 			result = currentNPCShopBuyResult{
-				GoldAfter:         goldAfter,
-				SPAfter:           character.Stats["sp"],
-				Item:              currentNPCShopBuyAckEntry(itemEntry, pricing.Definition, request.Count),
-				Updates:           updates,
-				GuildMedalUpdates: medalUpdates,
-				Slot:              grantSlots[0],
-				ItemID:            request.ItemID,
-				Count:             request.Count,
+				GoldAfter:           goldAfter,
+				SPAfter:             character.Stats["sp"],
+				Item:                currentNPCShopBuyAckEntry(itemEntry, pricing.Definition, request.Count),
+				Updates:             updates,
+				GuildMedalUpdates:   medalUpdates,
+				PetInventoryChanged: productList == currentPetInventoryListType,
+				Slot:                grantSlots[0],
+				ItemID:              request.ItemID,
+				Count:               request.Count,
 			}
 			return dnfnpcshop.Changes{Character: true, Inventory: inventoryDirty, AccountInventory: accountDirty}, nil
 		},
@@ -337,7 +338,7 @@ func (s *Service) commitCurrentNPCShopMaterialExchange(ctx context.Context, sess
 				}
 				if productList == currentGuildMedalInventoryListType {
 					result.GuildMedalUpdates = append(result.GuildMedalUpdates, entry)
-				} else {
+				} else if productList != currentPetInventoryListType {
 					updates = append(updates, entry)
 				}
 			}
@@ -345,6 +346,7 @@ func (s *Service) commitCurrentNPCShopMaterialExchange(ctx context.Context, sess
 			sortCurrentItemListEntries(updates)
 			result.GoldAfter = gold
 			result.SPAfter = character.Stats["sp"]
+			result.PetInventoryChanged = productList == currentPetInventoryListType
 			result.Item = currentNPCShopBuyAckEntry(itemEntry, pricing.Definition, request.Count)
 			result.Updates = updates
 			result.Slot = grantSlots[0]
@@ -502,18 +504,25 @@ func currentNPCShopMutationError(err error) error {
 	}
 }
 
-// NPC purchases use the same PVF medal/gem pages as other grants. Keep the
+// NPC purchases use the same PVF pet equipment and medal/gem pages as other grants. Keep the
 // existing main-bag path for all other products and account-shared materials.
 func currentNPCShopProductList(definition dungeonDropItemDefinition) byte {
 	container := currentPVFItemTargetContainer(definition)
 	if container.GuildMedal || container.GuardianGem {
 		return currentGuildMedalInventoryListType
 	}
+	if container.PetArtifact {
+		return currentPetInventoryListType
+	}
 	return dnfrepo.MainInventoryListType
 }
 
 func (s *Service) grantCurrentNPCShopProduct(inventory *dnfrepo.InventoryRecord, definition dungeonDropItemDefinition, count uint32) ([]uint16, error) {
 	container := currentPVFItemTargetContainer(definition)
+	if container.PetArtifact {
+		slots, _, err := grantCurrentShopInventoryProduct(inventory, definition, count, s.gameplayNow())
+		return slots, err
+	}
 	if !container.GuildMedal && !container.GuardianGem {
 		return grantCurrentCeraShopProductAt(inventory, definition, count, s.gameplayNow())
 	}

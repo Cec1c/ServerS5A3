@@ -130,24 +130,26 @@ func TestRealPVFRewriteExistingScriptPreservesOtherFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tokens := []ScriptToken{}
+	tokens, err := a.ReadScriptTokens(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	changed := 0
-	for pos := 0; pos < len(original); pos += 5 {
-		kind := original[pos]
-		value := int32(binary.LittleEndian.Uint32(original[pos+1:]))
-		token := ScriptToken{Type: kind, Value: value}
-		if kind == 3 || kind == 5 || kind == 6 || kind == 7 {
-			token.Text = a.resolveString(int(value))
-			token.Value = 0
-			if token.Text == "[cera package]" {
-				token.Text = "[usable cera package]"
-				changed++
-			}
+	for i := range tokens {
+		// V220 already carries the newer spelling. Exercise an actual
+		// replacement in either direction, strictly within this in-memory copy.
+		switch tokens[i].Text {
+		case "[cera package]":
+			tokens[i].Text = "[usable cera package]"
+		case "[usable cera package]":
+			tokens[i].Text = "[cera package]"
+		default:
+			continue
 		}
-		tokens = append(tokens, token)
+		changed++
 	}
 	if changed != 1 {
-		t.Fatalf("expected one actual legacy package type, found %d", changed)
+		t.Fatalf("expected one known package type, found %d", changed)
 	}
 	out, err := a.RepackScriptAdditions([]ScriptAddition{{Path: path, AppendToExisting: true, ReplaceExistingTokens: true, AppendTokens: tokens}})
 	if err != nil {

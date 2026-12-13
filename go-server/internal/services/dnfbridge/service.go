@@ -37,6 +37,7 @@ import (
 	"longheng.io/server/internal/modules/dnf/progression"
 	dnfpvp "longheng.io/server/internal/modules/dnf/pvp"
 	dnfquest "longheng.io/server/internal/modules/dnf/quest"
+	"longheng.io/server/internal/modules/dnf/raid"
 	"longheng.io/server/internal/modules/dnf/raid/fiendwar"
 	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 	"longheng.io/server/internal/modules/dnf/signupbenefits"
@@ -102,12 +103,18 @@ type Service struct {
 	guildMerchantPurchaseCatalog *dnfguild.MerchantPurchaseCatalog // guarded by guildDungeonCatalogMu
 	// Serializes warehouse ACKs and snapshots; never acquire while holding an
 	// actor reservation. A snapshot must not overtake its transfer's ACK.
-	guildCargoMu     sync.Mutex
-	fiendWarConfig   *fiendwar.FiendWarConfig // 由 initialEquipmentMu 保护，与固定PVF归档同寿命。
-	levelUpRewards   levelUpRewardRuntime
-	activityControls *onlineevent.Controls
-	logger           *slog.Logger
-	options          options
+	guildCargoMu                 sync.Mutex
+	fiendWarMerchantMu           sync.Mutex               // 仅串行化超时空动态商人购买，避免事务 I/O 持全局 raidMu。
+	fiendWarConfig               *fiendwar.FiendWarConfig // 由 initialEquipmentMu 保护，与固定PVF归档同寿命。
+	fiendWarRewardsArchive       *platformpvf.Archive
+	fiendWarRewards              *raid.AntonRewardConfiguration
+	fiendWarDepsValidatedArchive *platformpvf.Archive
+	fiendWarLandingArchive       *platformpvf.Archive
+	fiendWarLandingCoords        map[[2]int][2]int64
+	levelUpRewards               levelUpRewardRuntime
+	activityControls             *onlineevent.Controls
+	logger                       *slog.Logger
+	options                      options
 
 	mu                         sync.Mutex
 	broadcastNoticeMu          sync.Mutex
@@ -225,14 +232,16 @@ type Service struct {
 	initialEquipmentArchive *platformpvf.Archive
 	// PVF archives are immutable for this Service. Activity visibility still
 	// checks its live switch on every request; resource validation runs once.
-	epicRoadValidationOnce  sync.Once
-	epicRoadValidationOK    bool
-	lukeVisibilityOnce      sync.Once
-	lukeVisibilityErr       error
-	fiendWarVisibilityOnce  sync.Once
-	fiendWarVisibilityErr   error
-	initialEquipmentByJob   map[byte][]initialEquipmentEntry
-	initialEquipmentLoadErr error
+	epicRoadValidationOnce     sync.Once
+	epicRoadValidationOK       bool
+	bastetOrdealValidationOnce sync.Once
+	bastetOrdealValidationOK   bool
+	lukeVisibilityOnce         sync.Once
+	lukeVisibilityErr          error
+	fiendWarVisibilityOnce     sync.Once
+	fiendWarVisibilityErr      error
+	initialEquipmentByJob      map[byte][]initialEquipmentEntry
+	initialEquipmentLoadErr    error
 	// dungeonRuleSource lets focused tests provide the exact approved PVF texts
 	// they exercise. Production leaves it nil and uses initialEquipmentArchive.
 	dungeonRuleSource         initialEquipmentTextSource
@@ -294,6 +303,7 @@ type Service struct {
 	adventureGroupLoadErr     error
 	// lastOnlineCharacter 是账号级写序列点，见 account_last_online_character.go。
 	lastOnlineCharacter    lastOnlineCharacterState
+	hotkeyAccountLocks     [64]sync.Mutex
 	honorMu                sync.Mutex
 	honorTable             *dnfhonor.Tables
 	honorLoadErr           error

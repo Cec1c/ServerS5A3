@@ -53,19 +53,27 @@ func (s *Service) handleOnlinePartyCommand(session *gameSession, typ uint16, bod
 		// These modes need their native failure envelope even when sent from
 		// a duel channel. The retired-session guard above still runs first.
 		if typ == 10 {
-			if req, err := party.DecodeRequestPeerRequest(body); err == nil && req.Mode == 1 && s.options.currentClientVersion == "official-24.9" {
-				return true, s.handleCurrentItemTradeInvitation(session, req)
-			}
-			if req, err := party.DecodeRequestPeerRequest(body); err == nil && s.currentTownPVPMode(req.Mode) {
-				return true, s.rejectCurrentTownPVPRequest(session, typ, req)
+			if req, err := party.DecodeRequestPeerRequest(body); err == nil {
+				switch {
+				case req.Mode == 1 && s.options.currentClientVersion == "official-24.9":
+					return true, s.handleCurrentItemTradeInvitation(session, req)
+				case s.currentTownPVPMode(req.Mode):
+					return true, s.rejectCurrentTownPVPRequest(session, typ, req)
+				case s.currentOrdinaryPeerMode(req.Mode):
+					return true, s.sendOrdinaryPeerFailure(session, typ, 19, req.Mode)
+				}
 			}
 		}
 		if typ == 11 {
-			if req, err := party.DecodeResponsePeerRequest(body); err == nil && req.Mode == 1 && s.options.currentClientVersion == "official-24.9" {
-				return true, s.handleCurrentItemTradeInvitationResponse(session, req)
-			}
-			if req, err := party.DecodeResponsePeerRequest(body); err == nil && s.currentTownPVPMode(req.Mode) {
-				return true, s.rejectCurrentTownPVPResponse(session, typ, req)
+			if req, err := party.DecodeResponsePeerRequest(body); err == nil {
+				switch {
+				case req.Mode == 1 && s.options.currentClientVersion == "official-24.9":
+					return true, s.handleCurrentItemTradeInvitationResponse(session, req)
+				case s.currentTownPVPMode(req.Mode):
+					return true, s.rejectCurrentTownPVPResponse(session, typ, req)
+				case s.currentOrdinaryPeerMode(req.Mode):
+					return true, s.sendOrdinaryPeerFailure(session, typ, 19, req.Mode)
+				}
 			}
 		}
 		return true, s.sendPartyCommandFailure(session, typ, 19)
@@ -148,25 +156,17 @@ func (s *Service) handleOnlineRequestPeer(session *gameSession, typ uint16, body
 	}
 	// 频道隔离（彻底隔离口径）：目标在别的频道时**必须明确失败**——不回包会让客户端
 	// "点了没反应"，静默丢弃更是无法复测；这里回通用失败包并记明 reason。
-	// 只对"目标在线且频道不同"生效；目标离线/异区域仍走下面的既有静默路径。
+	ordinary := s.currentOrdinaryPeerMode(parsed.Mode)
 	targetOnlineSession, targetOnline := s.onlineGameSession(parsed.TargetID)
-	if targetOnline {
-		if s.partyChannelMismatch(session, targetOnlineSession) {
-			return s.answerPartyCommandRejection(session, typ, "request_peer", partyCommandFailureGeneric,
-				"source_char_id", sourceID,
-				"target_id", parsed.TargetID,
-				"mode", parsed.Mode,
-				"source_channel", currentTownPresenceChannelID(session),
-				"target_channel", currentTownPresenceChannelID(targetOnlineSession),
-				"reason", partyMemberChannelMismatchReason)
-		}
+	if targetOnline && s.partyChannelMismatch(session, targetOnlineSession) {
+		return s.rejectPeerAcrossChannels(session, targetOnlineSession, typ, "request_peer", parsed.Mode)
 	}
 	sameArea := s.onlinePlayers != nil && s.onlinePlayers.PeerInSameArea(sourceID, parsed.TargetID)
 	crossAreaPartyAllowed := !sameArea && targetOnline &&
 		s.canCurrentCrossAreaPartyPeerRequest(session, targetOnlineSession, sourceID, parsed.TargetID, parsed.Mode)
 	if sourceID == 0 || parsed.TargetID == 0 || parsed.TargetID == sourceID ||
 		s.onlinePlayers == nil || (!sameArea && !crossAreaPartyAllowed) {
-		// 这条**静默丢弃**是"邀请没反应"的另一半：被邀请方的客户端场景里没有邀请者的
+		// 被邀请方的客户端场景里没有邀请者的
 		// actor（不同频道 / 不同城镇区域 / 被邀请方还在"每角色一份"的私有落点房里），
 		// 原生 op7 处理器拿不到目标就画不出框。判据与代发路径
 		// （party_force_invite.go 的 `invitee_outside_inviter_area`）同一条闸门，
@@ -184,22 +184,21 @@ func (s *Service) handleOnlineRequestPeer(session *gameSession, typ uint16, body
 			"target_area", targetAreaText,
 			"target_registered", targetRegistered,
 			"reason", "peer_in_same_area_gate_is_the_shared_prerequisite_of_the_client_invite_path_and_the_force_trigger")
+		if ordinary && !s.sessionHasActiveDungeonRuntime(session) && !s.sessionHasActiveDungeonRuntime(targetOnlineSession) {
+			return s.sendOrdinaryPeerFailure(session, typ, partyCommandFailureGeneric, parsed.Mode)
+		}
 		return nil
 	}
-	s.logGameEvent(session, "game-peer-request-accepted",
-		"type", typ,
-		"source_char_id", sourceID,
-		"target_id", parsed.TargetID,
-		"mode", parsed.Mode,
-		"body_source", "current_exe_sub_325F9D0_request_sub_2261E30_ack_and_sub_1D82CF0_mode15_selection_notice")
-	if err := s.sendGameUpperRawClassCodec(
-		session,
-		typ,
-		party.BuildRequestPeerAck(),
-		dnfproto.DefaultChannelClassification,
-		true,
-	); err != nil {
-		return err
+	acknowledge := func() error {
+		s.logGameEvent(session, "game-peer-request-accepted",
+			"type", typ, "source_char_id", sourceID, "target_id", parsed.TargetID, "mode", parsed.Mode)
+		return s.sendGameUpperRawClassCodec(session, typ, party.BuildRequestPeerAck(), dnfproto.DefaultChannelClassification, true)
+	}
+	// Menu selection and legacy modes do not share ordinary invitation admission.
+	if !ordinary {
+		if err := acknowledge(); err != nil {
+			return err
+		}
 	}
 	if parsed.Mode == 15 {
 		// The town interaction menu reads the target actor's current party link,
@@ -262,11 +261,14 @@ func (s *Service) handleOnlineRequestPeer(session *gameSession, typ uint16, body
 	sourceIdentity, sourceBound := s.boundGameSessionCharacterSnapshot(session)
 	targetIdentity, targetBound := s.onlineGameSessionCharacterSnapshot(parsed.TargetID)
 	if !sourceBound || !targetBound || targetIdentity.session == nil {
+		if ordinary && sourceBound {
+			return s.sendOrdinaryPeerFailure(session, typ, partyCommandFailureGeneric, parsed.Mode)
+		}
 		return nil
 	}
 	// The native Join menu may address any visible member. Consent belongs
 	// to the current leader, not necessarily the clicked actor.
-	if s.options.currentClientVersion == "official-24.9" && (parsed.Mode == 0 || parsed.Mode == 12) {
+	if ordinary {
 		manager := s.runtimePartyManagerForService()
 		sourceParty, sourceInParty := manager.SnapshotByUser(sourceIdentity.character, sourceIdentity.generation)
 		targetParty, targetInParty := manager.SnapshotByUser(targetIdentity.character, targetIdentity.generation)
@@ -275,7 +277,7 @@ func (s *Service) handleOnlineRequestPeer(session *gameSession, typ uint16, body
 			if !online || leader.session == nil || s.partyChannelMismatch(session, leader.session) ||
 				(!s.onlinePlayers.PeerInSameArea(sourceID, leader.character) &&
 					!s.canCurrentCrossAreaPartyPeerRequest(session, leader.session, sourceID, leader.character, parsed.Mode)) {
-				return s.sendCurrentTownPVPFailure(session, typ, partyCommandFailureGeneric, parsed.Mode)
+				return s.sendOrdinaryPeerFailure(session, typ, partyCommandFailureGeneric, parsed.Mode)
 			}
 			s.logGameEvent(session, "game-party-join-request-routed-to-leader",
 				"char_id", sourceID, "clicked_char_id", parsed.TargetID, "leader_char_id", leader.character, "party_id", targetParty.ID)
@@ -307,7 +309,17 @@ func (s *Service) handleOnlineRequestPeer(session *gameSession, typ uint16, body
 			"target_id", parsed.TargetID,
 			"mode", parsed.Mode,
 			"reason", "request_conflicts_with_current_party_or_pending_consent")
+		if ordinary {
+			return s.sendOrdinaryPeerFailure(session, typ, partyCommandFailureGeneric, parsed.Mode)
+		}
 		return s.sendCurrentTownPVPFailure(session, typ, partyCommandFailureGeneric, parsed.Mode)
+	}
+	if ordinary {
+		if err := acknowledge(); err != nil {
+			s.runtimePartyManagerForService().ConsumePeerRequest(targetIdentity.character, targetIdentity.generation,
+				sourceIdentity.character, sourceIdentity.generation, parsed.Mode)
+			return err
+		}
 	}
 	s.logGameEvent(session, "game-party-peer-request-direction-registered",
 		"char_id", sourceID, "target_char_id", parsed.TargetID, "mode", parsed.Mode,
@@ -1066,6 +1078,9 @@ func (s *Service) handleOnlineResponsePeer(session *gameSession, typ uint16, bod
 		return s.handleCurrentItemTradeInvitationResponse(session, parsed)
 	}
 	if parsed.RejectReason != 0 {
+		if parsed.Mode == 0 && s.currentOrdinaryPeerMode(parsed.Mode) {
+			return s.rejectOrdinaryPeerInvite(session, parsed)
+		}
 		return nil
 	}
 	s.logGameEvent(session, "game-party-response-peer-received",
@@ -1082,20 +1097,14 @@ func (s *Service) handleOnlineResponsePeer(session *gameSession, typ uint16, bod
 		if handled, err := s.acknowledgeCurrentFiendWarPartyAccept(session, target, typ, parsed, false); handled || err != nil {
 			return err
 		}
-		return s.sendPartyCommandFailure(session, typ, partyCommandFailureGeneric)
+		return s.sendOrdinaryPeerFailure(session, typ, partyCommandFailureGeneric, parsed.Mode)
 	}
 	acceptorIdentity, acceptorBound := s.boundGameSessionCharacterSnapshot(session)
 	targetIdentity, targetBound := s.onlineGameSessionCharacterSnapshot(parsed.TargetID)
 	// 频道隔离（彻底隔离口径）：接受跨频道邀请同样必须明确失败，并且**不消费**邀请记录
 	// （消费掉会让邀请方看到"对方已处理"的假象）。
 	if targetBound && targetIdentity.session != nil && s.partyChannelMismatch(session, targetIdentity.session) {
-		return s.answerPartyCommandRejection(session, typ, "response_peer", partyCommandFailureGeneric,
-			"source_char_id", selectedCharacterID(session),
-			"target_id", parsed.TargetID,
-			"mode", parsed.Mode,
-			"source_channel", currentTownPresenceChannelID(session),
-			"target_channel", currentTownPresenceChannelID(targetIdentity.session),
-			"reason", partyMemberChannelMismatchReason)
+		return s.rejectPeerAcrossChannels(session, targetIdentity.session, typ, "response_peer", parsed.Mode)
 	}
 	var recordedRequest party.RuntimePeerRequest
 	inviteConsumed := false
@@ -1120,6 +1129,10 @@ func (s *Service) handleOnlineResponsePeer(session *gameSession, typ uint16, bod
 			"target_id", parsed.TargetID,
 			"mode", parsed.Mode)
 		return nil
+	}
+
+	if s.currentOrdinaryPeerMode(parsed.Mode) {
+		return s.acceptOrdinaryPeerInvite(acceptorIdentity, targetIdentity, parsed, recordedRequest)
 	}
 
 	// Direction was fixed before the recipient opened its local op12 window.
@@ -1217,6 +1230,10 @@ func (s *Service) handleOnlineResponsePeer(session *gameSession, typ uint16, bod
 			"reason", result.Reason)
 		return nil
 	}
+	return s.projectAcceptedParty(session, joiner, anchor, typ, state, result)
+}
+
+func (s *Service) projectAcceptedParty(session, joiner, anchor *gameSession, typ uint16, state alignedcmd.PartyState, result party.RuntimePartyResult) error {
 	if result.AlreadyMember {
 		if err := s.sendRuntimePartyRosterRefresh(joiner, result.Party.StateFor(selectedCharacterID(joiner)), "party_invite_existing_member_confirmation"); err != nil {
 			if joiner == session {

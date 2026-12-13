@@ -30,6 +30,9 @@ func (s *Service) tryCurrentExperienceCapsule(ctx context.Context, p *gameSessio
 	}
 	d, recognized, err := experienceitem.ParseCapsule(itemID, doc)
 	if !recognized {
+		d, recognized, err = experienceitem.ParseExperienceBook(itemID, doc)
+	}
+	if !recognized {
 		return false, nil
 	}
 	reject := func(cause error) (bool, error) {

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -36,6 +37,7 @@ var (
 
 type ArchiveSnapshot struct {
 	ReadCacheBudget *BoundedReadCacheSnapshot `json:"read_cache_budget,omitempty"`
+	ImageBacked     bool                      `json:"image_backed,omitempty"`
 	Format          ArchiveFormat             `json:"format"`
 	Path            string                    `json:"path"`
 	Size            int64                     `json:"size"`
@@ -78,6 +80,12 @@ type Archive struct {
 	strA    []byte
 	strW    []byte
 
+	// img 是可选的离线预编译零拷贝只读 mmap 镜像（PVFIMG01）。
+	// 启用后，文件目录、路径哈希表、字符串表和全部解码脚本文本直接从只读 mmap 零拷贝读取，
+	// 不再占用 Go 堆与 GC 扫描开销。
+	img           *mappedImage
+	materializeMu sync.Mutex
+
 	// chunks 缓存已解密解压的 body chunk，texts 缓存已解码的脚本文本。
 	chunks     sync.Map
 	texts      sync.Map
@@ -105,6 +113,11 @@ func OpenBytes(data []byte) (*Archive, error) {
 }
 
 func LoadArchive(options Options) (*Archive, error) {
+	if archive, ok, err := tryLoadArchiveFromMappedImage(options); err != nil {
+		return nil, err
+	} else if ok {
+		return archive, nil
+	}
 	bundle, err := Load(options)
 	if err != nil {
 		return nil, err
@@ -150,15 +163,22 @@ func (a *Archive) Snapshot() ArchiveSnapshot {
 		cachedTexts += budget.Texts
 		cachedChunks += budget.Chunks
 	}
+	fileCount := len(a.files)
+	groupCount := len(a.groups)
+	if a.img != nil {
+		fileCount = a.img.fileCount
+		groupCount = a.img.groupCount
+	}
 	return ArchiveSnapshot{
 		ReadCacheBudget: budget,
+		ImageBacked:     a.img != nil,
 		Format:          a.format,
 		Path:            a.snapshot.Path,
 		Size:            a.snapshot.Size,
 		Checksum:        a.snapshot.Checksum,
 		LoadedAt:        a.snapshot.LoadedAt.Format(rfc3339Nano),
-		FileCount:       len(a.files),
-		GroupCount:      len(a.groups),
+		FileCount:       fileCount,
+		GroupCount:      groupCount,
 		CachedChunks:    cachedChunks,
 		CachedTexts:     cachedTexts,
 	}
@@ -173,7 +193,20 @@ func (a *Archive) Format() ArchiveFormat {
 }
 
 func (a *Archive) Files() []File {
-	if a == nil || len(a.files) == 0 {
+	if a == nil {
+		return nil
+	}
+	if a.img != nil {
+		if a.img.fileCount == 0 {
+			return nil
+		}
+		out := make([]File, a.img.fileCount)
+		for i := 0; i < a.img.fileCount; i++ {
+			out[i], _ = a.img.fileAt(i)
+		}
+		return out
+	}
+	if len(a.files) == 0 {
 		return nil
 	}
 	out := make([]File, len(a.files))
@@ -184,6 +217,9 @@ func (a *Archive) Files() []File {
 func (a *Archive) FileCount() int {
 	if a == nil {
 		return 0
+	}
+	if a.img != nil {
+		return a.img.fileCount
 	}
 	return len(a.files)
 }
@@ -199,6 +235,13 @@ func (a *Archive) FindFile(relativePath string) (File, bool) {
 	if a == nil {
 		return File{}, false
 	}
+	if a.img != nil {
+		idx := a.img.lookupPath(relativePath)
+		if idx < 0 {
+			return File{}, false
+		}
+		return a.img.fileAt(idx)
+	}
 	idx, ok := a.pathIdx[pathKey(relativePath)]
 	if !ok {
 		return File{}, false
@@ -210,6 +253,9 @@ func (a *Archive) FindFileIndex(relativePath string) int {
 	if a == nil {
 		return -1
 	}
+	if a.img != nil {
+		return a.img.lookupPath(relativePath)
+	}
 	idx, ok := a.pathIdx[pathKey(relativePath)]
 	if !ok {
 		return -1
@@ -220,6 +266,13 @@ func (a *Archive) FindFileIndex(relativePath string) int {
 func (a *Archive) ReadText(relativePath string) (string, error) {
 	if a == nil {
 		return "", fmt.Errorf("%w: archive is nil", ErrInvalidArchive)
+	}
+	if a.img != nil {
+		idx := a.img.lookupPath(relativePath)
+		if idx < 0 {
+			return "", fmt.Errorf("%w: %s", ErrFileNotFound, relativePath)
+		}
+		return a.img.fileText(idx)
 	}
 	idx, ok := a.pathIdx[pathKey(relativePath)]
 	if !ok {
@@ -233,6 +286,18 @@ func (a *Archive) ReadText(relativePath string) (string, error) {
 // Missing and unreadable paths are reported individually without changing the
 // archive's read-cache policy.
 func (a *Archive) VisitTextsGrouped(paths []string, visit func(int, string, error)) {
+	if a != nil && a.img != nil {
+		for i, p := range paths {
+			idx := a.img.lookupPath(p)
+			if idx < 0 {
+				visit(i, "", fmt.Errorf("%w: %s", ErrFileNotFound, p))
+				continue
+			}
+			txt, err := a.img.fileText(idx)
+			visit(i, txt, err)
+		}
+		return
+	}
 	type target struct{ request, index, chunk int }
 	targets := make([]target, 0, len(paths))
 	for i, p := range paths {
@@ -270,6 +335,13 @@ func (a *Archive) ReadRaw(relativePath string) ([]byte, error) {
 	if a == nil {
 		return nil, fmt.Errorf("%w: archive is nil", ErrInvalidArchive)
 	}
+	if a.img != nil {
+		idx := a.img.lookupPath(relativePath)
+		if idx < 0 {
+			return nil, fmt.Errorf("%w: %s", ErrFileNotFound, relativePath)
+		}
+		return a.readRawIndex(idx)
+	}
 	idx, ok := a.pathIdx[pathKey(relativePath)]
 	if !ok {
 		return nil, fmt.Errorf("%w: %s", ErrFileNotFound, relativePath)
@@ -306,6 +378,9 @@ func (a *Archive) PreloadAll() (PreloadResult, error) {
 	if a == nil {
 		return PreloadResult{}, fmt.Errorf("%w: archive is nil", ErrInvalidArchive)
 	}
+	if a.img != nil {
+		return PreloadResult{Groups: a.img.groupCount, Cached: a.img.groupCount}, nil
+	}
 	result := PreloadResult{Groups: len(a.groups)}
 	for idx := range a.groups {
 		if _, err := a.chunk(idx); err != nil {
@@ -335,6 +410,9 @@ func (a *Archive) ScanTextPrefix(prefix string, visit func(archivePath string, t
 	}
 	if visit == nil {
 		return fmt.Errorf("%w: scan visitor is nil", ErrInvalidArchive)
+	}
+	if a.img != nil {
+		return a.img.scanTextPrefix(prefix, visit)
 	}
 	key := pathKey(prefix)
 	type scanTarget struct {
@@ -399,6 +477,11 @@ func (a *Archive) Bytes() []byte {
 	if a == nil {
 		return nil
 	}
+	if len(a.data) == 0 && a.img != nil && a.snapshot.Path != "" {
+		if raw, err := os.ReadFile(a.snapshot.Path); err == nil {
+			return raw
+		}
+	}
 	out := make([]byte, len(a.data))
 	copy(out, a.data)
 	return out
@@ -407,6 +490,11 @@ func (a *Archive) Bytes() []byte {
 func (a *Archive) Reader() *bytes.Reader {
 	if a == nil {
 		return bytes.NewReader(nil)
+	}
+	if len(a.data) == 0 && a.img != nil && a.snapshot.Path != "" {
+		if raw, err := os.ReadFile(a.snapshot.Path); err == nil {
+			return bytes.NewReader(raw)
+		}
 	}
 	return bytes.NewReader(a.data)
 }

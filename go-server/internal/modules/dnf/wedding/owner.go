@@ -149,8 +149,11 @@ func (o Owner) Engage(ctx context.Context, req PairRequest) (PairResult, error) 
 			if e != nil {
 				return e
 			}
-			if x.Phase != Single || y.Phase != Single || x.CooldownUntil > req.Now.Unix() || y.CooldownUntil > req.Now.Unix() {
+			if x.Phase != Single || y.Phase != Single {
 				return ErrState
+			}
+			if x.CooldownUntil > req.Now.Unix() || y.CooldownUntil > req.Now.Unix() {
+				return ErrCooldown
 			}
 			x.PartnerID, _ = NumericID(b.CharacterID)
 			y.PartnerID, _ = NumericID(a.CharacterID)

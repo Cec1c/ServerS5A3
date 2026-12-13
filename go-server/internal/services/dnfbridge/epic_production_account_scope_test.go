@@ -118,7 +118,7 @@ func TestEpicProductionSessionOwnsCharacterRejectsForeignAndUnresolvedAccounts(t
 	if ok, reason := service.epicProductionSessionOwnsCharacter(character, epicProductionSessionAccount); !ok || reason != "" {
 		t.Fatalf("owner ok=%t reason=%q", ok, reason)
 	}
-	if ok, reason := service.epicProductionSessionOwnsCharacter(character, "dnf:10005"); ok || reason != "character_owner_mismatch" {
+	if ok, reason := service.epicProductionSessionOwnsCharacter(character, "dnf:20005"); ok || reason != "character_owner_mismatch" {
 		t.Fatalf("foreign ok=%t reason=%q", ok, reason)
 	}
 	if ok, reason := service.epicProductionSessionOwnsCharacter(character, "  "); ok || reason != "session_account_unresolved" {
@@ -238,7 +238,7 @@ func TestHandleCurrentEpicProductionStartStillBlocksForeignCharacter(t *testing.
 		Stats:       map[string]int64{},
 	}
 	service, session, connection, logger, logPath := newEpicProductionStartTestService(t, character)
-	session.accountID = "dnf:10005"
+	session.accountID = "dnf:20005"
 
 	if err := service.handleCurrentEpicProductionStart(session, epicProductionStartRequestBody(t, epicProductionLiveTargetItemID)); err != nil {
 		t.Fatal(err)
@@ -246,7 +246,7 @@ func TestHandleCurrentEpicProductionStartStillBlocksForeignCharacter(t *testing.
 	logged := readPeerEndpointTestLog(t, logger, logPath)
 	if !strings.Contains(logged, "reason=character_owner_mismatch") ||
 		!strings.Contains(logged, "character_account="+epicProductionSessionAccount) ||
-		!strings.Contains(logged, "session_account=dnf:10005") {
+		!strings.Contains(logged, "session_account=dnf:20005") {
 		t.Fatalf("owner mismatch diagnostics missing:\n%s", logged)
 	}
 	assertEpicProductionReferenceFailurePacket(t, connection)

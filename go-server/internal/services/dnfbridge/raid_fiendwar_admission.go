@@ -79,10 +79,9 @@ func currentFiendWarEncounterSourceAreaWithReason(p *gameSession, target, waitin
 	}
 	source = int(position.AreaID)
 	atTarget = source == target
-	if pending != nil && pending.instance == instance && pending.character == p.selectedCharacterID &&
+	if atTarget && pending != nil && pending.instance == instance && pending.character == p.selectedCharacterID &&
 		pending.to == target && pending.from > 0 {
 		source = pending.from
-		atTarget = int(position.AreaID) == target
 		fromPending = true
 	}
 	if !ready {

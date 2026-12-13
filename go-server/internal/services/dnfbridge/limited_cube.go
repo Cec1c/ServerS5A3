@@ -125,9 +125,8 @@ func resolveCurrentLimitedCubePolicy(catalog *pvfDungeonDropCatalog, ticketItemI
 		return dnflimitedcube.Policy{}, true, fmt.Errorf("parse limited cube item=%d path=%s: %w", ticketItemID, definition.PVFPath, err)
 	}
 	actionType, actionFound := document.Text("action type")
-	usablePlace, placeFound := document.Text("action usable place")
 	if !actionFound || !currentLimitedCubeTagEqual(actionType, "[limited cube]") ||
-		!placeFound || !currentLimitedCubeTagEqual(usablePlace, "[village]") {
+		!currentLimitedCubeUsableInVillage(document) {
 		return dnflimitedcube.Policy{}, false, nil
 	}
 	conditions, err := currentLimitedCubeRequirements(document, "A condition item")
@@ -138,9 +137,12 @@ func resolveCurrentLimitedCubePolicy(catalog *pvfDungeonDropCatalog, ticketItemI
 	if err != nil {
 		return dnflimitedcube.Policy{}, true, fmt.Errorf("limited cube item=%d B condition: %w", ticketItemID, err)
 	}
-	results, err := currentLimitedCubeResults(catalog, document)
+	results, resultKind, err := currentLimitedCubeResults(catalog, document)
 	if err != nil {
 		return dnflimitedcube.Policy{}, true, fmt.Errorf("limited cube item=%d results: %w", ticketItemID, err)
+	}
+	if err := validateCurrentLimitedCubeConditionKind(catalog, conditions, resultKind); err != nil {
+		return dnflimitedcube.Policy{}, true, fmt.Errorf("limited cube item=%d conditions: %w", ticketItemID, err)
 	}
 	return dnflimitedcube.Policy{
 		TicketItemID: ticketItemID,
@@ -148,6 +150,24 @@ func resolveCurrentLimitedCubePolicy(catalog *pvfDungeonDropCatalog, ticketItemI
 		Materials:    materials,
 		Results:      results,
 	}, true, nil
+}
+
+func currentLimitedCubeUsableInVillage(document *dnfpvf.Document) bool {
+	if document == nil {
+		return false
+	}
+	places := document.Texts("action usable place")
+	if len(places) == 0 {
+		// Some native title-change tickets (e.g. 2014 Labor Day ticket) omit
+		// [action usable place]; handleCurrentLimitedCubeUse already rejects dungeons.
+		return true
+	}
+	for _, place := range places {
+		if currentLimitedCubeTagEqual(place, "[village]") || currentLimitedCubeTagEqual(place, "[seria room]") {
+			return true
+		}
+	}
+	return false
 }
 
 func currentLimitedCubeRequirements(document *dnfpvf.Document, section string) ([]dnflimitedcube.Requirement, error) {
@@ -166,48 +186,93 @@ func currentLimitedCubeRequirements(document *dnfpvf.Document, section string) (
 	return requirements, nil
 }
 
-func currentLimitedCubeResults(catalog *pvfDungeonDropCatalog, document *dnfpvf.Document) ([]dnflimitedcube.WeightedResult, error) {
+func currentLimitedCubeResults(catalog *pvfDungeonDropCatalog, document *dnfpvf.Document) ([]dnflimitedcube.WeightedResult, dungeonDropItemKind, error) {
 	values := document.Ints("result item")
 	if len(values) == 0 || len(values)%3 != 0 {
-		return nil, fmt.Errorf("section %q has %d values, want nonempty item/count/weight triples", "result item", len(values))
+		return nil, "", fmt.Errorf("section %q has %d values, want nonempty item/count/weight triples", "result item", len(values))
 	}
 	results := make([]dnflimitedcube.WeightedResult, 0, len(values)/3)
+	var expectedKind dungeonDropItemKind
 	for offset := 0; offset < len(values); offset += 3 {
 		itemID, count, weight := values[offset], values[offset+1], values[offset+2]
 		if itemID <= 0 || itemID > math.MaxUint32 || count <= 0 || weight <= 0 {
-			return nil, fmt.Errorf("item=%d count=%d weight=%d", itemID, count, weight)
+			return nil, "", fmt.Errorf("item=%d count=%d weight=%d", itemID, count, weight)
 		}
 		definition, err := catalog.ResolveItem(uint32(itemID))
 		if err != nil {
-			return nil, fmt.Errorf("resolve item=%d: %w", itemID, err)
+			return nil, "", fmt.Errorf("resolve item=%d: %w", itemID, err)
 		}
 		stack, err := buildCurrentLimitedCubeResultStack(definition, count)
 		if err != nil {
-			return nil, fmt.Errorf("build item=%d: %w", itemID, err)
+			return nil, "", fmt.Errorf("build item=%d: %w", itemID, err)
+		}
+		if expectedKind == "" {
+			expectedKind = definition.Kind
+		} else if definition.Kind != expectedKind {
+			return nil, "", fmt.Errorf("mixed result kinds %q and %q", expectedKind, definition.Kind)
 		}
 		results = append(results, dnflimitedcube.WeightedResult{Stack: stack, Weight: weight})
 	}
-	return results, nil
+	return results, expectedKind, nil
+}
+
+func validateCurrentLimitedCubeConditionKind(catalog *pvfDungeonDropCatalog, conditions []dnflimitedcube.Requirement, resultKind dungeonDropItemKind) error {
+	if resultKind != dungeonDropItemEquipment {
+		return nil
+	}
+	for _, condition := range conditions {
+		if condition.Count != 1 {
+			return fmt.Errorf("title condition item=%d count=%d want 1", condition.ItemID, condition.Count)
+		}
+		definition, err := catalog.ResolveItem(uint32(condition.ItemID))
+		if err != nil {
+			return fmt.Errorf("resolve condition item=%d: %w", condition.ItemID, err)
+		}
+		if definition.Kind != dungeonDropItemEquipment || !currentLimitedCubeTagEqual(definition.EquipmentType, "[title name]") {
+			return fmt.Errorf("condition item=%d kind=%s type=%s is not a title equipment", condition.ItemID, definition.Kind, definition.EquipmentType)
+		}
+	}
+	return nil
 }
 
 func buildCurrentLimitedCubeResultStack(definition dungeonDropItemDefinition, count int64) (dnfrepo.ItemStack, error) {
-	if definition.Kind != dungeonDropItemStackable || definition.ItemID == 0 || count <= 0 {
-		return dnfrepo.ItemStack{}, fmt.Errorf("result must be a positive stackable item")
+	if definition.ItemID == 0 || count <= 0 {
+		return dnfrepo.ItemStack{}, fmt.Errorf("result must have a positive item id and count")
 	}
-	extra := map[string]string{
-		"source":         "limited_cube_result",
-		"item_kind":      string(definition.Kind),
-		"pvf_path":       definition.PVFPath,
-		"stackable_type": definition.StackableType,
+	switch definition.Kind {
+	case dungeonDropItemStackable:
+		extra := map[string]string{
+			"source":         "limited_cube_result",
+			"item_kind":      string(definition.Kind),
+			"pvf_path":       definition.PVFPath,
+			"stackable_type": definition.StackableType,
+		}
+		if definition.StackLimit > 0 {
+			extra["stack_limit"] = strconv.FormatInt(definition.StackLimit, 10)
+		}
+		stack := dnfrepo.ItemStack{ItemID: int64(definition.ItemID), Count: count, Extra: extra}
+		if !definition.ExpirationDate.IsZero() {
+			stack, _ = applyCurrentPVFItemExpiration(stack, definition)
+		}
+		return stack, nil
+	case dungeonDropItemEquipment:
+		if count != 1 || !currentLimitedCubeTagEqual(definition.EquipmentType, "[title name]") {
+			return dnfrepo.ItemStack{}, fmt.Errorf("equipment result must be a single title item")
+		}
+		extra := map[string]string{
+			"source":         "limited_cube_result",
+			"item_kind":      string(definition.Kind),
+			"pvf_path":       definition.PVFPath,
+			"equipment_type": definition.EquipmentType,
+		}
+		stack := dnfrepo.ItemStack{ItemID: int64(definition.ItemID), Count: 1, Extra: extra}
+		if !definition.ExpirationDate.IsZero() {
+			stack, _ = applyCurrentPVFItemExpiration(stack, definition)
+		}
+		return stack, nil
+	default:
+		return dnfrepo.ItemStack{}, fmt.Errorf("result must be a positive stackable or title item")
 	}
-	if definition.StackLimit > 0 {
-		extra["stack_limit"] = strconv.FormatInt(definition.StackLimit, 10)
-	}
-	stack := dnfrepo.ItemStack{ItemID: int64(definition.ItemID), Count: count, Extra: extra}
-	if !definition.ExpirationDate.IsZero() {
-		stack, _ = applyCurrentPVFItemExpiration(stack, definition)
-	}
-	return stack, nil
 }
 
 func currentLimitedCubeTagEqual(value, want string) bool {

@@ -171,6 +171,13 @@ func (s *Service) handleCurrentSetQuestTrigger(session *gameSession, body []byte
 			"error", catalogErr)
 	}
 	if catalog != nil {
+		// For play-only books the client handles event 0x27 locally, then
+		// sends the ordinary decrement (00 00), never a channel or an increment.
+		if catalog.IsStoryBookQuest(int64(request.QuestID)) && (request.TriggerType != 0 || request.IsIncrement) {
+			if def, ok := catalog.Find(int64(request.QuestID)); ok && def.Type == "[play only]" {
+				return s.sendGameUpperFailure(session, uint16(dnfenum.CmdPacketSetQuestTrigger), 22)
+			}
+		}
 		if catalog.IsWorldMapHuntQuest(int64(request.QuestID)) {
 			result, err := owner.Plan(ctx, dnfquest.NewTriggerCommand(alignedcmd.Request{AccountID: s.accountIDForSession(session), SelectedCharacterID: session.selectedCharacterID}, request))
 			if err != nil {

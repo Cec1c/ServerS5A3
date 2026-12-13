@@ -204,7 +204,9 @@ func (s *Service) detachRuntimePartySession(session *gameSession, source string)
 		return
 	}
 	state := runtimePartyStateSnapshot(session)
-	before, managed := s.runtimePartyManagerForService().SnapshotByUser(identity.character, 0)
+	manager := s.runtimePartyManagerForService()
+	manager.ClearSessionInvites(identity.character, identity.generation)
+	before, managed := manager.SnapshotByUser(identity.character, 0)
 	if managed {
 		// The central membership remains authoritative even if the departing
 		// client has cleared its window or its recorded generation drifted.

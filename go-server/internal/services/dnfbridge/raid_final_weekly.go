@@ -13,12 +13,14 @@ import (
 )
 
 type currentRaidWeeklyIntent struct {
-	Command     raid.WeeklyClearCommand
-	Running     bool
-	Committed   bool
-	CommittedAt time.Time
-	Attempts    uint32
-	NextAttempt time.Time
+	Command       raid.WeeklyClearCommand
+	ClearNotice   []byte
+	ClearAudience currentRaidClearAudience
+	Running       bool
+	Committed     bool
+	CommittedAt   time.Time
+	Attempts      uint32
+	NextAttempt   time.Time
 }
 
 // Only the actual completed-run reducer freezes this intent. A lobby start,
@@ -127,7 +129,11 @@ func (s *Service) freezeCurrentRaidFinalWeeklyIntentLocked(state runtimeRaidStat
 		}
 		return nil
 	}
-	s.raidWeeklyIntents[command.InstanceID] = &currentRaidWeeklyIntent{Command: command}
+	intent := &currentRaidWeeklyIntent{Command: command, ClearAudience: currentRaidClearNoticeAudience()}
+	if intent.ClearAudience != currentRaidClearOff {
+		intent.ClearNotice = prepareCurrentRaidClearNotice(state)
+	}
+	s.raidWeeklyIntents[command.InstanceID] = intent
 	return nil
 }
 
@@ -213,6 +219,7 @@ func (s *Service) queueCurrentRaidWeeklyClears() {
 		}
 		for _, command := range completed {
 			s.queueCurrentAntonResultsAfterWeeklyCommit(command)
+			s.publishCurrentRaidClearNotice(command.InstanceID)
 			for _, member := range command.Members {
 				id, err := strconv.ParseUint(member.CharacterID, 10, 16)
 				if err != nil {

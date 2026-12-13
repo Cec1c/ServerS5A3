@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"math"
 	"os"
 	"strings"
 	"testing"
@@ -320,15 +321,23 @@ func TestPrivateRealPVFDropRulesAndSpecialOverrides(t *testing.T) {
 			t.Fatalf("special %d=%d", id, config.special[id])
 		}
 	}
-	request := hellPartyRewardRequest{DungeonMinimumLevel: 87, DungeonBasisLevel: 90, AbyssPartyDifficulty: 1, DungeonDifficulty: 2, RewardRollCount: 8, dropCatalog: drops, rng: newCurrentDungeonDropLCG(1)}
-	result, err := currentNativePVFHellReward(request)
-	if err != nil {
-		t.Fatal(err)
+	for difficulty := int64(0); difficulty <= 4; difficulty++ {
+		request := hellPartyRewardRequest{DungeonMinimumLevel: 87, DungeonBasisLevel: 90, AbyssPartyDifficulty: 1, DungeonDifficulty: difficulty, RewardRollCount: 8, dropCatalog: drops, rng: newCurrentDungeonDropLCG(1)}
+		result, err := currentNativePVFHellReward(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Rate != 27 || result.Rolls != 8 || result.RarityMode != "pvf" || result.EpicWindowActive {
+			t.Fatalf("native real PVF difficulty=%d got=%+v", difficulty, result)
+		}
 	}
-	if result.Rate != 19 || result.Rolls != 8 || result.RarityMode != "pvf" || result.EpicWindowActive {
-		t.Fatalf("native real PVF=%+v", result)
+	// rng.Next(1001) <= 27 gives (27+1)/1001 per roll across 8 rolls (~20.32% per run;
+	// closest integer rate to 20%: rate 26 = 19.66%, rate 27 = 20.32%).
+	perRunAtLeastOne := 1.0 - math.Pow(float64(hellPartyRewardDropChanceDenominator-(27+1))/float64(hellPartyRewardDropChanceDenominator), 8)
+	if math.Abs(perRunAtLeastOne-0.20) > 0.005 {
+		t.Fatalf("per-run epic probability=%.4f outside 20%% fit", perRunAtLeastOne)
 	}
-	t.Logf("native rate=%d rolls=%d selected=%d rarity=%v grade=%d..%d; special PVF config=%v", result.Rate, result.Rolls, len(result.Selected), result.RaritySelected, result.GradeMin, result.GradeMax, config.special)
+	t.Logf("native rate=27 rolls=8 perRunAtLeastOne=%.4f; special PVF config=%v", perRunAtLeastOne, config.special)
 }
 
 func TestPrivatePVFDropConfigRejectsInvalid(t *testing.T) {

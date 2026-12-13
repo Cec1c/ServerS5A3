@@ -63,6 +63,7 @@ func TestRealPVFSharedFileStringsPreserveEveryIndexEntry(t *testing.T) {
 	if source == "" {
 		t.Skip("未指定真实PVF")
 	}
+	t.Setenv(pvfImageModeEnv, "off")
 	a, err := Open(source)
 	if err != nil {
 		t.Fatal(err)

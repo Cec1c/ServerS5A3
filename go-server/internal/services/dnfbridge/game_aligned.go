@@ -118,6 +118,12 @@ func (s *Service) handleAlignedGameCommand(session *gameSession, cmd byte, typ u
 	// 当前 EXE：主线券 169 / 按等级券 179 / 一次觉醒券 118，均走 op515。
 	if typ == uint16(dnfenum.CmdPacketUseStackableAction) {
 		if cmd == byte(dnfenum.GameCmdCommand) {
+			if handled, err := s.handleCurrentStoryBookUse(session, body); handled || err != nil {
+				return handled, err
+			}
+			if handled, err := s.handleCurrentGoldenGrowthCapsuleUse(session, body); handled || err != nil {
+				return handled, err
+			}
 			if handled, err := s.handleGuildAuraTicketAction(session, body); handled || err != nil {
 				return handled, err
 			}
@@ -1045,6 +1051,7 @@ func (s *Service) sendAlignedUpperResponses(session *gameSession, result aligned
 		return err
 	}
 	s.notifyUpgradeRoomUpgradeResult(session, result.EquipmentUpgradeOutcome)
+	s.advanceUpgradeTitleBookAchievements(session, result.EquipmentUpgradeOutcome)
 
 	for listType := range authoritativeLists {
 		if handledLists[listType] {

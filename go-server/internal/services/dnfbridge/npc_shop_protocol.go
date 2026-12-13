@@ -48,19 +48,20 @@ type currentNPCShopSellRequest struct {
 }
 
 type currentNPCShopBuyResult struct {
-	WeddingRoom       *wedding.Room
-	GuildMedalUpdates []currentItemListEntry
-	GoldAfter         int64
-	SPAfter           int64
-	CoinAfter         int64
-	Item              currentItemListEntry
-	Updates           []currentItemListEntry
-	Slot              int16
-	ItemID            uint32
-	Count             uint32
-	CostItemID        uint32
-	CostItemNewCount  int64
-	MaterialBalances  []currentNPCShopMaterialCost
+	WeddingRoom         *wedding.Room
+	GuildMedalUpdates   []currentItemListEntry
+	PetInventoryChanged bool
+	GoldAfter           int64
+	SPAfter             int64
+	CoinAfter           int64
+	Item                currentItemListEntry
+	Updates             []currentItemListEntry
+	Slot                int16
+	ItemID              uint32
+	Count               uint32
+	CostItemID          uint32
+	CostItemNewCount    int64
+	MaterialBalances    []currentNPCShopMaterialCost
 }
 
 type currentNPCShopSellResult struct {

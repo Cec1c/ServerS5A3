@@ -66,8 +66,12 @@ func DecodeLevelUpTicketRequest(body []byte) (int16, byte, error) {
 // ApplyLevelUpTicket 在一次角色结算中保存扣券、等级/经验、SP/TP、冷却和任务。
 // 请求没有操作nonce；未知提交结果不自动重试，成功后的网络刷新不再次提交。
 func ApplyLevelUpTicket(ctx context.Context, g repo.Group, tables *progression.Tables, catalog *quest.Catalog, req LevelUpTicketRequest, now time.Time) (LevelUpTicketResult, error) {
+	return applyLevelUpTicket(ctx, g, tables, catalog, req, now, nil)
+}
+
+func applyLevelUpTicket(ctx context.Context, g repo.Group, tables *progression.Tables, catalog *quest.Catalog, req LevelUpTicketRequest, now time.Time, capsule *GoldenGrowthCapsuleOptions) (LevelUpTicketResult, error) {
 	d := req.Definition
-	if g.CharacterSettlement == nil || tables == nil || catalog == nil || req.Revalidate == nil || req.CharacterID == "" || req.AccountID == "" || req.SlotIndex < 0 || now.IsZero() ||
+	if g.CharacterSettlement == nil || tables == nil || (capsule == nil && catalog == nil) || req.Revalidate == nil || req.CharacterID == "" || req.AccountID == "" || req.SlotIndex < 0 || now.IsZero() ||
 		req.LevelCap < 1 || req.LevelCap > math.MaxUint8 || d.ItemID <= 0 || d.ItemID > math.MaxUint32 || strings.TrimSpace(d.PVFPath) == "" || d.MaximumGain < 1 || d.MaximumGain > req.LevelCap ||
 		d.MinimumLevel < 0 || d.MaximumLevel < d.MinimumLevel || d.MaximumLevel >= req.LevelCap || d.CoolTimeMS < 0 || d.CoolTimeMS > math.MaxUint32 || len(d.Jobs) == 0 {
 		return LevelUpTicketResult{}, ErrLevelUpTicket
@@ -87,7 +91,7 @@ func ApplyLevelUpTicket(ctx context.Context, g repo.Group, tables *progression.T
 	}
 	var result LevelUpTicketResult
 	err := g.CharacterSettlement.WithinCharacterSettlement(ctx, req.CharacterID, func(tx repo.Group) error {
-		if tx.Character == nil || tx.Skill == nil || tx.Inventory == nil || tx.Quest == nil || !req.Revalidate() {
+		if tx.Character == nil || tx.Skill == nil || tx.Inventory == nil || (capsule == nil && tx.Quest == nil) || !req.Revalidate() {
 			return ErrLevelUpTicket
 		}
 		c, found, err := tx.Character.Load(ctx, req.CharacterID)
@@ -128,6 +132,9 @@ func ApplyLevelUpTicket(ctx context.Context, g repo.Group, tables *progression.T
 			return ErrLevelUpTicket
 		}
 		if p := strings.TrimSpace(stack.Extra["pvf_path"]); p != "" && !strings.EqualFold(strings.ReplaceAll(p, "\\", "/"), d.PVFPath) {
+			return ErrLevelUpTicket
+		}
+		if capsule != nil && !capsule.SourceUsable(stack) {
 			return ErrLevelUpTicket
 		}
 		skill, found, err := tx.Skill.Load(ctx, req.CharacterID)
@@ -189,23 +196,32 @@ func ApplyLevelUpTicket(ctx context.Context, g repo.Group, tables *progression.T
 		if plan.Experience.NewLevel != target || plan.Experience.Saturated || plan.SkillPoints.SPGain > math.MaxUint16 || plan.SkillPoints.TPGain > math.MaxUint16 {
 			return ErrLevelUpTicket
 		}
-		quests, found, err := tx.Quest.Load(ctx, req.CharacterID)
-		if err != nil {
-			return err
-		}
-		if !found {
-			quests = repo.QuestRecord{CharacterID: req.CharacterID}
-		}
-		if quests.CharacterID != req.CharacterID {
-			return ErrLevelUpTicket
-		}
 		c, skill, bag = repo.CloneCharacter(c), repo.CloneSkill(skill), repo.CloneInventory(bag)
 		if err := progression.ApplyCharacterExperience(&c, &skill, target, plan.Experience.NewExperience, plan.SkillPoints.New, now); err != nil {
 			return err
 		}
-		qp, err := catalog.AuthorizeLevelUpTicketStory(&c, quests, d.ItemID, now)
-		if err != nil {
+		skillFields := []repo.SkillField{repo.SkillFieldPoints}
+		var qp quest.AutoCompleteMainPlan
+		if capsule == nil {
+			quests, found, err := tx.Quest.Load(ctx, req.CharacterID)
+			if err != nil {
+				return err
+			}
+			if !found {
+				quests = repo.QuestRecord{CharacterID: req.CharacterID}
+			}
+			if quests.CharacterID != req.CharacterID {
+				return ErrLevelUpTicket
+			}
+			qp, err = catalog.AuthorizeLevelUpTicketStory(&c, quests, d.ItemID, now)
+			if err != nil {
+				return err
+			}
+		} else if changed, err := capsule.applyProfession(byte(job), &c, &skill); err != nil {
 			return err
+		} else if changed {
+			skillFields = append(skillFields, repo.SkillFieldSkills, repo.SkillFieldLayouts, repo.SkillFieldCooldowns, repo.SkillFieldTrees)
+			plan.SkillPoints.New = skill.Points
 		}
 		stack = cloneStack(stack)
 		stack.Count--
@@ -225,7 +241,7 @@ func ApplyLevelUpTicket(ctx context.Context, g repo.Group, tables *progression.T
 		if err := repo.SaveCharacterFields(ctx, tx.Character, c, repo.CharacterFieldBase, repo.CharacterFieldStats); err != nil {
 			return err
 		}
-		if err := repo.SaveSkillFields(ctx, tx.Skill, skill, repo.SkillFieldPoints); err != nil {
+		if err := repo.SaveSkillFields(ctx, tx.Skill, skill, skillFields...); err != nil {
 			return err
 		}
 		if len(qp.ChangedFields) > 0 {

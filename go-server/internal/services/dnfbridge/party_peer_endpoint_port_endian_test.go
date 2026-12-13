@@ -15,10 +15,10 @@ import (
 // 决定性样本（厂商 9.16 一键端 `D:\DNF90-test\server\runtime\logs\packet_log.txt`，
 // **同一场组队、同一秒**的"原始 CS op2 字节 ↔ 厂商自己的中继源端口记录"配对）：
 //   - `:2524` body 里 `13 C7`（conn game-000059 / char_id=1）
-//     ↔ `:3368` `kind=party-udp-relay-payload … source=192.168.0.101:5063`
+//     ↔ `:3368` `kind=party-udp-relay-payload … source=192.168.1.50:5063`
 //     ⇒ 大端 5063 ✓ / 小端 50963 ✗；
 //   - `:2908` body 里 `F4 65`（conn game-000061 / char_id=2）
-//     ↔ `:3357` `… source=192.168.0.101:62565`
+//     ↔ `:3357` `… source=192.168.1.50:62565`
 //     ⇒ 大端 62565 ✓ / 小端 26100 ✗。
 //
 // 同一结构里的 MTU（`C0 05 00 00`）仍是小端 1472 ⇒ **混合字节序**（上一轮"同结构不混用
@@ -106,8 +106,8 @@ func TestCaptureCurrentPartyPeerEndpointRegistrationHonoursEndianSwitch(t *testi
 	if big.CharacterAttribute != 5 {
 		t.Fatalf("character attribute = %d want 5", big.CharacterAttribute)
 	}
-	if big.InnerIPv4 != [4]byte{192, 168, 0, 101} || big.OuterIPv4 != [4]byte{192, 168, 0, 101} {
-		t.Fatalf("inner/outer = %v/%v want 192.168.0.101 twice", big.InnerIPv4, big.OuterIPv4)
+	if big.InnerIPv4 != [4]byte{192, 168, 1, 50} || big.OuterIPv4 != [4]byte{192, 168, 1, 50} {
+		t.Fatalf("inner/outer = %v/%v want 192.168.1.50 twice", big.InnerIPv4, big.OuterIPv4)
 	}
 	little, err := parseCurrentPartyPeerEndpointRegistration(body, partyPeerPortEndianLittle)
 	if err != nil {
@@ -152,14 +152,14 @@ func TestCaptureCurrentPartyPeerEndpointRegistrationReportsOnlyPortChanges(t *te
 }
 
 // buildCapturedPeerEndpointRegistrationBody 造一份与真实抓包**逐字段同形**的 31B CS op2：
-// char_attr=5、inner=outer=192.168.0.101、端口**大端**（厂商实测配对；见文件头）、
+// char_attr=5、inner=outer=192.168.1.50、端口**大端**（厂商实测配对；见文件头）、
 // MTU=1472（小端）、token 长度 12 + 机器令牌。
 func buildCapturedPeerEndpointRegistrationBody(t *testing.T, port uint16) []byte {
 	t.Helper()
 	body := make([]byte, currentPartyPeerRegistrationBodySize)
 	body[0] = 5
-	copy(body[1:5], []byte{192, 168, 0, 101})
-	copy(body[5:9], []byte{192, 168, 0, 101})
+	copy(body[1:5], []byte{192, 168, 1, 50})
+	copy(body[5:9], []byte{192, 168, 1, 50})
 	binary.BigEndian.PutUint16(body[9:11], port)
 	binary.LittleEndian.PutUint32(body[11:15], 1472)
 	binary.LittleEndian.PutUint32(body[15:19], 12)

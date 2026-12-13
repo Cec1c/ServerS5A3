@@ -37,15 +37,34 @@ type options struct {
 	expectListen bool
 }
 
+func defaultOptions() options {
+	return options{
+		root:        ".",
+		servicePath: "configs/dnfbridge.toml",
+		logicPath:   "configs/dnf/logic.toml",
+		channelPath: envOrDefault("DNFBRIDGE_CHANNEL_INFO_PATH", "data/dnf/channel_info.etc"),
+		channelAddr: envOrDefault("DNFBRIDGE_CHANNEL_LISTEN", ":7001"),
+		gameHost:    envOrDefault("DNFBRIDGE_GAME_LISTEN_HOST", ""),
+		timeout:     5 * time.Second,
+	}
+}
+
+func envOrDefault(key, fallback string) string {
+	if value := strings.TrimSpace(os.Getenv(key)); value != "" {
+		return value
+	}
+	return fallback
+}
+
 func main() {
-	var opts options
-	flag.StringVar(&opts.root, "root", ".", "runtime working directory")
-	flag.StringVar(&opts.servicePath, "config", "configs/dnfbridge.toml", "service config path, relative to root")
-	flag.StringVar(&opts.logicPath, "logic-config", "configs/dnf/logic.toml", "repository config path, relative to root")
-	flag.StringVar(&opts.channelPath, "channel-info", "data/dnf/channel_info.etc", "channel_info.etc path, relative to root")
-	flag.StringVar(&opts.channelAddr, "channel-listen", ":7001", "channel TCP listen address")
-	flag.StringVar(&opts.gameHost, "game-listen-host", "", "host used by all game TCP listeners")
-	flag.DurationVar(&opts.timeout, "timeout", 5*time.Second, "database and network check timeout")
+	opts := defaultOptions()
+	flag.StringVar(&opts.root, "root", opts.root, "runtime working directory")
+	flag.StringVar(&opts.servicePath, "config", opts.servicePath, "service config path, relative to root")
+	flag.StringVar(&opts.logicPath, "logic-config", opts.logicPath, "repository config path, relative to root")
+	flag.StringVar(&opts.channelPath, "channel-info", opts.channelPath, "channel_info.etc path, relative to root (defaults to DNFBRIDGE_CHANNEL_INFO_PATH)")
+	flag.StringVar(&opts.channelAddr, "channel-listen", opts.channelAddr, "channel TCP listen address (defaults to DNFBRIDGE_CHANNEL_LISTEN)")
+	flag.StringVar(&opts.gameHost, "game-listen-host", opts.gameHost, "host used by all game TCP listeners (defaults to DNFBRIDGE_GAME_LISTEN_HOST)")
+	flag.DurationVar(&opts.timeout, "timeout", opts.timeout, "database and network check timeout")
 	flag.BoolVar(&opts.skipDatabase, "skip-database", false, "skip MySQL connectivity check")
 	flag.BoolVar(&opts.skipPorts, "skip-ports", false, "skip TCP listen-port availability checks")
 	flag.BoolVar(&opts.expectListen, "expect-listening", false, "require server TCP ports to be accepting connections")
@@ -226,14 +245,11 @@ func checkDatabase(dsn, expectedDatabase, tablePrefix string, autoCreate bool, t
 	if err := db.QueryRowContext(ctx, "SELECT DATABASE(), CURRENT_USER()").Scan(&selectedDatabase, &currentUser); err != nil {
 		return false, fmt.Errorf("query mysql identity: %w", err)
 	}
-	if selectedDatabase != expectedDatabase {
-		return false, fmt.Errorf("mysql DSN selects database %q, route requires %q", selectedDatabase, expectedDatabase)
-	}
-	if !strings.HasPrefix(strings.ToLower(currentUser), "root@") {
-		return false, fmt.Errorf("mysql account must be root, server reports %q", currentUser)
+	if err := validateMySQLIdentity(selectedDatabase, expectedDatabase, currentUser); err != nil {
+		return false, err
 	}
 	if _, err := db.ExecContext(ctx, "CREATE TEMPORARY TABLE dnf90_preflight_write (id INT NOT NULL)"); err != nil {
-		return false, fmt.Errorf("mysql root account cannot create a temporary table: %w", err)
+		return false, fmt.Errorf("mysql account %q cannot create a temporary table: %w", currentUser, err)
 	}
 	if _, err := db.ExecContext(ctx, "DROP TEMPORARY TABLE dnf90_preflight_write"); err != nil {
 		return false, fmt.Errorf("drop mysql preflight temporary table: %w", err)
@@ -255,6 +271,16 @@ func checkDatabase(dsn, expectedDatabase, tablePrefix string, autoCreate bool, t
 		return false, fmt.Errorf("mysql schema is missing and repository auto_create_schema is disabled")
 	}
 	return tableCount > 0, nil
+}
+
+func validateMySQLIdentity(selectedDatabase, expectedDatabase, currentUser string) error {
+	if selectedDatabase != expectedDatabase {
+		return fmt.Errorf("mysql DSN selects database %q, route requires %q", selectedDatabase, expectedDatabase)
+	}
+	if strings.TrimSpace(currentUser) == "" {
+		return fmt.Errorf("mysql account identity is empty")
+	}
+	return nil
 }
 
 func checkTCP(address string, timeout time.Duration) error {

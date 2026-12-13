@@ -1730,6 +1730,8 @@ func currentSelectDungeonEntryFailureReason(err error) (byte, string) {
 	switch {
 	case errors.Is(err, errDungeonMapQuestRequired):
 		return currentSelectDungeonMissingPermissionReason, "entry_map_quest_required"
+	case errors.Is(err, dnfdungeon.ErrBastetOrdealEntryLocked):
+		return currentSelectDungeonMissingPermissionReason, "entry_bastet_progression_locked"
 	case errors.Is(err, dnfdungeon.ErrDayDungeonClosed):
 		return currentSelectDungeonUnavailableReason, "entry_day_dungeon_closed"
 	case errors.Is(err, dnfdungeon.ErrDailyEntryLimit):
@@ -1852,6 +1854,9 @@ func (s *Service) refuseDungeonSelectEntry(
 	}
 	if sendErr := s.sendSelectDungeonFailureForError(session, reason, memberSlot, err); sendErr != nil {
 		return sendErr
+	}
+	if notice := formatBastetOrdealEntryBlockedNotice(err); notice != "" {
+		s.sendCurrentBastetSystemNotice(session, notice)
 	}
 	// 通用 0x01 可能没有可见提示。队长和原路由请求者各自只在拒绝包写成功后收到系统文字。
 	if (siteReason == dungeonRuntimeCommitFailedSite || siteReason == dungeonFollowerRuntimeCommitFailedSite) && class == "entry_unavailable" {

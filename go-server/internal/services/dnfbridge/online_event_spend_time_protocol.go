@@ -268,7 +268,8 @@ func buildCurrentActivityEventInfoBodyWithRuntimeActivitiesAndPorted(rewardItemI
 }
 
 func buildCurrentActivityEventInfoBodyWithRuntimeActivitiesPortedAndBattlePass(rewardItemIDs []uint32, totalStageSeconds uint32, includeJoustEvent, includeTownNpcEvent, includeAntonChannelEvent, includeAntonModeSelection, includeSpendTime bool, dayDungeonEvent uint16, includeLuke, includeMonthly, includeWeekly, includeOrdinary, includeEpicRoad bool, townActivities []uint16, includeFiendWar, nativeOnlinePanel, includeSeriaLuck, includeMarble bool, ported currentPortedCatalog, includeBattlePass bool, mileage ...bool) ([]byte, error) {
-	includeMileage := len(mileage) == 1 && mileage[0]
+	includeMileage := len(mileage) >= 1 && mileage[0]
+	includeBastetOrdeal := len(mileage) >= 2 && mileage[1]
 	if err := validateCurrentImageTownActivityIDs(townActivities); err != nil {
 		return nil, err
 	}
@@ -377,6 +378,10 @@ func buildCurrentActivityEventInfoBodyWithRuntimeActivitiesPortedAndBattlePass(r
 	baseCatalogCount += uint16(len(townActivities))
 	activeCount += byte(len(townActivities))
 	if includeMileage {
+		baseCatalogCount++
+		activeCount++
+	}
+	if includeBastetOrdeal {
 		baseCatalogCount++
 		activeCount++
 	}
@@ -538,6 +543,13 @@ func buildCurrentActivityEventInfoBodyWithRuntimeActivitiesPortedAndBattlePass(r
 		writer.writeRawDstr(nil)
 		writer.writeByte(0)
 	}
+	if includeBastetOrdeal {
+		writer.writeUint16(currentBastetOrdealEventID)
+		writer.writeUint32(1)
+		writer.writeRawDstr(nil)
+		writer.writeRawDstr(nil)
+		writer.writeByte(0)
+	}
 	writer.writeByte(activeCount) // active_count
 	if includeSpendTime && nativeOnlinePanel {
 		writer.writeUint16(currentPCRoomTimePointEventID)
@@ -662,6 +674,12 @@ func buildCurrentActivityEventInfoBodyWithRuntimeActivitiesPortedAndBattlePass(r
 
 	if includeMileage {
 		writer.writeUint16(266)
+		for i := 0; i < currentSpendTimeDescriptorParamCount; i++ {
+			writer.writeUint32(0)
+		}
+	}
+	if includeBastetOrdeal {
+		writer.writeUint16(currentBastetOrdealEventID)
 		for i := 0; i < currentSpendTimeDescriptorParamCount; i++ {
 			writer.writeUint32(0)
 		}

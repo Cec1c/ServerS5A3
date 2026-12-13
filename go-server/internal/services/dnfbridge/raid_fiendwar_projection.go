@@ -18,11 +18,26 @@ func (s *Service) sendCurrentFiendWarProjectionLocked(p *gameSession, state runt
 	if err != nil {
 		return err
 	}
-	state = latest
-	b = state.Battle
+	return s.sendCurrentFiendWarProjectionPreparedLocked(p, latest, announce, resubscribe)
+}
+
+// sendCurrentFiendWarProjectionPreparedLocked assumes the caller already holds
+// p.raidProjection.mu, authenticated p, and loaded latest state via
+// latestCurrentRaidProjectionState.
+func (s *Service) sendCurrentFiendWarProjectionPreparedLocked(p *gameSession, state runtimeRaidState, announce, resubscribe bool) error {
+	b := state.Battle
+	if b == nil || b.FiendWar == nil || b.MemberAccounts[p.selectedCharacterID] != s.accountIDForSession(p) || b.ChannelID != p.channel.ID || b.ChannelType != p.channel.Type {
+		return fmt.Errorf("超时空战况投影归属不符")
+	}
+	if p.raidProjection.failed {
+		return fmt.Errorf("超时空投影发送中断，等待重连")
+	}
 	id := currentRaidProjectionIdentity{InstanceID: b.InstanceID, Phase: 0, CharID: p.selectedCharacterID, Generation: p.characterGeneration}
 	first := !p.raidProjection.initialized || p.raidProjection.identity != id
 	fresh := first || resubscribe
+	if !fresh && !p.fiendWarProjection.Dirty && b.ProgressVersion <= p.raidProjection.version {
+		return nil
+	}
 	if fresh {
 		p.fiendWarProjection = currentFiendWarProjection{}
 	}

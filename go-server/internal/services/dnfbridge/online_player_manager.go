@@ -633,12 +633,44 @@ func (s *Service) sendTownRemoteActorStateWithPartyFrame(
 
 var errTownDisplayEligibilityChanged = errors.New("town display eligibility changed before delivery")
 
+type townRemoteActorFullBatchKey struct {
+	characterID uint16
+	remoteOwner byte
+}
+
+type townRemoteActorFullBatchEntry struct {
+	charID         uint16
+	charName       string
+	character      dnfrepo.CharacterRecord
+	hasCharacter   bool
+	mode0Body      []byte
+	mode1Body      []byte
+	weddingBody    []byte
+	hasWeddingBody bool
+}
+
+type townRemoteActorFullBatch map[townRemoteActorFullBatchKey]*townRemoteActorFullBatchEntry
+
+func (s *Service) sendTownRemoteActorStateWithPartyFrameBatched(
+	target *gameSession,
+	actor onlinePlayerInfo,
+	source string,
+	partyFrame bool,
+	batch townRemoteActorFullBatch,
+) error {
+	return s.sendTownRemoteActorStateCheckedBatched(target, actor, source, partyFrame, nil, batch)
+}
+
 func (s *Service) sendTownRemoteActorStateChecked(target *gameSession, actor onlinePlayerInfo, source string, partyFrame bool, current func() bool) error {
+	return s.sendTownRemoteActorStateCheckedBatched(target, actor, source, partyFrame, current, nil)
+}
+
+func (s *Service) sendTownRemoteActorStateCheckedBatched(target *gameSession, actor onlinePlayerInfo, source string, partyFrame bool, current func() bool, batch townRemoteActorFullBatch) error {
 	// A membership change can promote a lightweight actor while its body is
 	// being built. Neither attempt writes a prefix on this error, so rebuild
 	// once from the current membership rather than closing a healthy stream.
 	for attempt := 0; attempt < 2; attempt++ {
-		err := s.sendTownRemoteActorStateAttempt(target, actor, source, partyFrame, current)
+		err := s.sendTownRemoteActorStateAttemptBatched(target, actor, source, partyFrame, current, batch)
 		if !errors.Is(err, errTownDisplayEligibilityChanged) {
 			return err
 		}
@@ -795,6 +827,10 @@ func (s *Service) loadOrBuildTownDisplayMode0(
 }
 
 func (s *Service) sendTownRemoteActorStateAttempt(target *gameSession, actor onlinePlayerInfo, source string, partyFrame bool, current func() bool) error {
+	return s.sendTownRemoteActorStateAttemptBatched(target, actor, source, partyFrame, current, nil)
+}
+
+func (s *Service) sendTownRemoteActorStateAttemptBatched(target *gameSession, actor onlinePlayerInfo, source string, partyFrame bool, current func() bool, batch townRemoteActorFullBatch) error {
 	constructionStarted := time.Now()
 	if target == nil || target.conn == nil || actor.Session == nil || actor.CharacterID == 0 {
 		return nil
@@ -833,7 +869,21 @@ func (s *Service) sendTownRemoteActorStateAttempt(target *gameSession, actor onl
 		cachedWeddingBody    []byte
 		hasCachedWeddingBody bool
 	)
-	if displayOnly && s.onlinePlayers != nil && actorIdentity.session != nil {
+	var batchEntry *townRemoteActorFullBatchEntry
+	batchKey := townRemoteActorFullBatchKey{characterID: actor.CharacterID, remoteOwner: remoteOwner}
+	if !displayOnly && !partyFrame && batch != nil {
+		batchEntry = batch[batchKey]
+	}
+	if batchEntry != nil {
+		charID = batchEntry.charID
+		charName = batchEntry.charName
+		character = batchEntry.character
+		hasCharacter = batchEntry.hasCharacter
+		mode0Body = batchEntry.mode0Body
+		mode1Body = batchEntry.mode1Body
+		cachedWeddingBody = batchEntry.weddingBody
+		hasCachedWeddingBody = batchEntry.hasWeddingBody
+	} else if displayOnly && s.onlinePlayers != nil && actorIdentity.session != nil {
 		cacheKey := townMode0CacheKey{
 			characterID:   actor.CharacterID,
 			generation:    actorIdentity.generation,
@@ -908,6 +958,22 @@ func (s *Service) sendTownRemoteActorStateAttempt(target *gameSession, actor onl
 				remoteOwner,
 				true,
 			)
+			if !partyFrame && batch != nil {
+				weddingBody, weddingErr := s.currentWeddingPeerInfo(ctx, character)
+				entry := &townRemoteActorFullBatchEntry{
+					charID:         charID,
+					charName:       charName,
+					character:      character,
+					hasCharacter:   hasCharacter,
+					mode0Body:      mode0Body,
+					mode1Body:      mode1Body,
+					weddingBody:    weddingBody,
+					hasWeddingBody: weddingErr == nil,
+				}
+				batch[batchKey] = entry
+				cachedWeddingBody = entry.weddingBody
+				hasCachedWeddingBody = entry.hasWeddingBody
+			}
 		}
 	}
 	// Clone appearance uses this independent carrier even for display-only

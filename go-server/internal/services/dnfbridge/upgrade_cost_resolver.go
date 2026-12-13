@@ -95,9 +95,7 @@ func (s *Service) alignedNativeUpgradeCostResolver() alignedcmd.UpgradeCostResol
 			return result, err
 		}
 		result.Resolved, result.GoldCost = true, cost
-		if mode == "reinforce" {
-			result.NativeGoldCost = cost
-		}
+		result.NativeGoldCost = cost
 		// NPC material conversion remains the separately verified reinforce path.
 		if mode == "amplify" || !npcPresent || npcID == math.MaxUint16 {
 			return result, nil

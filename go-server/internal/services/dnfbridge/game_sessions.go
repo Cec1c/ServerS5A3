@@ -98,7 +98,7 @@ func (s *Service) bindGameSessionCharacter(session *gameSession, charID uint16) 
 		}
 	}
 	session.visualCharacter.Store(session.characterGeneration)
-	s.gameSessions[charID] = session
+	priorGeneration, identity := s.replaceGameSessionLocked(charID, session)
 	if previous != nil && previous != session {
 		s.clearCurrentPeerProfileReferencesLocked(previous)
 	}
@@ -109,7 +109,7 @@ func (s *Service) bindGameSessionCharacter(session *gameSession, charID uint16) 
 	if previous != nil && previous != session {
 		s.closeCurrentGuildCreateSession(previous)
 		s.closeCurrentPVPSession(previous)
-		s.rebindManagedRuntimePartySession(previous, session)
+		s.rebindManagedRuntimePartySession(priorGeneration, identity)
 	}
 	s.restoreCurrentRaidPresence(session)
 }
@@ -156,29 +156,39 @@ func (s *Service) promoteResidentGameSession(session *gameSession, charID uint16
 	}
 	s.mu.Unlock()
 	s.lockCurrentCharacterBindingMutation(session, charID)
+	if session.selectedCharacterID != charID {
+		s.mu.Unlock()
+		return
+	}
 	if s.gameSessions == nil {
 		s.gameSessions = make(map[uint16]*gameSession)
 	}
 	previous := s.gameSessions[charID]
-	s.gameSessions[charID] = session
+	priorGeneration, identity := s.replaceGameSessionLocked(charID, session)
 	s.mu.Unlock()
 	if previous != nil && previous != session {
 		s.closeCurrentGuildCreateSession(previous)
 		s.closeCurrentPVPSession(previous)
-		s.rebindManagedRuntimePartySession(previous, session)
+		s.rebindManagedRuntimePartySession(priorGeneration, identity)
 	}
+}
+
+// Capture both generations under s.mu. The old socket may advance its
+// generation as soon as the replacement becomes visible in the directory.
+func (s *Service) replaceGameSessionLocked(charID uint16, session *gameSession) (uint64, boundGameSessionCharacter) {
+	var prior uint64
+	if old := s.gameSessions[charID]; old != nil && old.selectedCharacterID == charID {
+		prior = old.characterGeneration
+	}
+	s.gameSessions[charID] = session
+	return prior, boundGameSessionCharacter{session: session, character: charID, generation: session.characterGeneration}
 }
 
 // rebindManagedRuntimePartySession promotes a channel-reconnect socket without
 // treating it as a leave/join. The old socket's later close is generation
 // stale and therefore cannot remove the replacement from the party.
-func (s *Service) rebindManagedRuntimePartySession(previous *gameSession, replacement *gameSession) {
-	if previous == nil || replacement == nil || previous.selectedCharacterID == 0 || previous.selectedCharacterID != replacement.selectedCharacterID {
-		return
-	}
-	priorGeneration := previous.characterGeneration
-	identity, current := s.boundGameSessionCharacterSnapshot(replacement)
-	if !current || priorGeneration == 0 {
+func (s *Service) rebindManagedRuntimePartySession(priorGeneration uint64, identity boundGameSessionCharacter) {
+	if priorGeneration == 0 || !s.boundGameSessionCharacterCurrent(identity) {
 		return
 	}
 	member, memberOK := s.runtimePartyMemberForIdentity(identity)
@@ -197,7 +207,9 @@ func (s *Service) rebindManagedRuntimePartySession(previous *gameSession, replac
 	// The first reconnect after deploying the central manager can still carry
 	// only the legacy client projection. Import that exact projection under the
 	// new session generation rather than leaving the replacement partyless.
-	s.bootstrapManagedRuntimePartyForSession(replacement)
+	if result.Reason == "not_in_party" && s.boundGameSessionCharacterCurrent(identity) {
+		s.bootstrapManagedRuntimePartyForSession(identity.session)
+	}
 }
 
 func (s *Service) unbindGameSession(session *gameSession) {
@@ -341,30 +353,31 @@ func (s *Service) handoverRuntimePartyToLiveSession(closing *gameSession, source
 		return false
 	}
 	replacement := s.pickHandoverReplacement(characterID, others)
-	if replacement == nil || replacement.selectedCharacterID != characterID ||
-		replacement.characterGeneration == 0 {
+	if replacement == nil {
 		return false
 	}
 	// 先把目录交给替代会话，**再**去解析成员记录：替代会话此刻还不是目录 owner，
 	// `boundGameSessionCharacterSnapshot` / `runtimePartyMemberForIdentity` 都要求
 	// "会话就是角色目录里那一条"，顺序反了就会永远交不出去。
 	s.lockCurrentCharacterBindingMutation(closing, characterID)
-	if s.gameSessions[characterID] != closing {
+	if s.gameSessions[characterID] != closing || replacement.selectedCharacterID != characterID ||
+		replacement.characterGeneration == 0 || s.liveGameSessions[replacement.connID] != replacement {
 		// 目录已经不在关闭会话手上：不抢。
 		s.mu.Unlock()
 		return false
 	}
-	s.gameSessions[characterID] = replacement
+	closingGeneration, identity := s.replaceGameSessionLocked(characterID, replacement)
 	s.mu.Unlock()
-	identity, current := s.boundGameSessionCharacterSnapshot(replacement)
-	if !current || identity.character != characterID {
+	manager := s.runtimePartyManagerForService()
+	manager.ClearSessionInvites(characterID, closingGeneration)
+	if !s.boundGameSessionCharacterCurrent(identity) {
 		return false
 	}
 
 	reboundPartyID := 0
 	reboundMembers := 0
 	rebindResult := "no_managed_party"
-	if manager := s.runtimePartyManagerForService(); manager != nil {
+	if manager != nil {
 		if snapshot, found := manager.SnapshotByUser(characterID, 0); found {
 			recordedGeneration := uint64(0)
 			for _, member := range snapshot.Members {
@@ -408,7 +421,7 @@ func (s *Service) handoverRuntimePartyToLiveSession(closing *gameSession, source
 		"conn_id", replacement.connID,
 		"closing_conn_id", closing.connID,
 		"char_id", characterID,
-		"closing_generation", closing.characterGeneration,
+		"closing_generation", closingGeneration,
 		"replacement_generation", identity.generation,
 		"source", source,
 		"rebind", rebindResult,
@@ -479,6 +492,19 @@ func (s *Service) onlineGameSessionCharacterSnapshot(characterID uint16) (boundG
 		character:  characterID,
 		generation: session.characterGeneration,
 	}, true
+}
+
+// Snapshot the currently selected game connection of each online character.
+func (s *Service) onlineGameSessionCharacterSnapshots() []boundGameSessionCharacter {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	recipients := make([]boundGameSessionCharacter, 0, len(s.gameSessions))
+	for id, session := range s.gameSessions {
+		if session != nil && session.selectedCharacterID == id {
+			recipients = append(recipients, boundGameSessionCharacter{session: session, character: id, generation: session.characterGeneration})
+		}
+	}
+	return recipients
 }
 
 func (s *Service) boundGameSessionCharacterCurrent(identity boundGameSessionCharacter) bool {
