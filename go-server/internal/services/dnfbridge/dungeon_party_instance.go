@@ -144,6 +144,7 @@ type dungeonPartyInstance struct {
 	positions              map[uint16]partyDungeonActorPosition
 	doorArrivals           map[partyDungeonDoorArrivalKey]map[uint16]partyDungeonDoorArrival
 	deadMembers            map[uint16]bool
+	settlementCardOwners   [dungeonCardSlotsPerSide]uint16 // fixed party slot -> UID for this settlement
 	cardFlipSlots          [dungeonCardSlotsPerSide]currentDungeonOp71Slot
 	cardFlipKnown          [dungeonCardSideCount][dungeonCardSlotsPerSide]bool
 	cardFlipOwner          [dungeonCardSideCount][dungeonCardSlotsPerSide]uint16

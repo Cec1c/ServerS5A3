@@ -124,26 +124,66 @@ func (s *Service) usesFixedDungeonCardSlots(runtime *runtimeDungeonState) bool {
 		s.options.currentClientVersion == "official-24.9" && dungeonPartyCardFlipRowModelFromEnv().carriesFlipperPartySlot()
 }
 
-// Read the same party as the dungeon, before taking instance.mu. A compact
-// roster after a leave may contain only slot 3, or slots 0 and 2.
+// The first settlement freezes all owners together. op335 may still move
+// members in the live party after op35, even between an op71 and its replay.
+func (s *Service) fixedDungeonCardOwners(session *gameSession, instance *dungeonPartyInstance) [dungeonCardSlotsPerSide]uint16 {
+	instance.mu.Lock()
+	owners := instance.settlementCardOwners
+	instance.mu.Unlock()
+	if owners != [dungeonCardSlotsPerSide]uint16{} {
+		return owners
+	}
+
+	// Copy the roster outside instance.mu. StateFor preserves the manager's
+	// raw slots. MaxMembers limits headcount, not the highest usable slot.
+	uid := session.selectedCharacterID
+	var state alignedcmd.PartyState
+	if snap, ok := s.runtimePartyManagerForService().SnapshotByUser(uid, 0); ok {
+		state = snap.StateFor(uid)
+	} else {
+		state = runtimePartyStateSnapshot(session)
+		if !runtimePartyMembersHaveFixedSlots(state.Members) {
+			state.Members = runtimePartyMembers(state) // legacy leader-first order
+		}
+	}
+
+	instance.mu.Lock()
+	defer instance.mu.Unlock()
+	// A peer may have published the settlement while we copied the roster.
+	if instance.settlementCardOwners != [dungeonCardSlotsPerSide]uint16{} || state.PartyID <= 0 || state.PartyID != int(instance.key.PartyID) {
+		return instance.settlementCardOwners
+	}
+	includesCaller := false
+	for _, m := range state.Members {
+		if m.UserID == 0 || m.Slot >= dungeonCardSlotsPerSide {
+			continue
+		}
+		if _, ok := instance.members[m.UserID]; !ok {
+			continue
+		}
+		owners[m.Slot] = m.UserID
+		includesCaller = includesCaller || m.UserID == uid
+	}
+	if includesCaller {
+		instance.settlementCardOwners = owners
+	}
+	return instance.settlementCardOwners
+}
+
 func (s *Service) dungeonCardMembers(session *gameSession, runtime *runtimeDungeonState) []alignedcmd.PartyMemberState {
-	instance := runtime.partyInstance
-	state := runtimePartyStateSnapshot(session)
 	if !s.usesFixedDungeonCardSlots(runtime) {
+		state := runtimePartyStateSnapshot(session)
 		for i := range state.Members {
 			state.Members[i].Slot = byte(i)
 		}
 		return state.Members
 	}
-	if snap, ok := s.runtimePartyManagerForService().SnapshotByUser(session.selectedCharacterID, 0); ok {
-		state = snap.StateFor(session.selectedCharacterID)
-	}
-	if state.PartyID != int(instance.key.PartyID) {
-		return nil
-	}
-	members := runtimePartyMembers(state) // also normalizes all-zero legacy rows
-	if !containsRuntimePartyMember(members, session.selectedCharacterID) {
-		return nil
+	owners := s.fixedDungeonCardOwners(session, runtime.partyInstance)
+	members := make([]alignedcmd.PartyMemberState, 0, len(owners))
+	for slot, uid := range owners {
+		if uid != 0 {
+			members = append(members, alignedcmd.PartyMemberState{UserID: uid, Slot: byte(slot)})
+		}
 	}
 	return members
 }
@@ -154,9 +194,9 @@ func (s *Service) dungeonCardPartySlot(session *gameSession, runtime *runtimeDun
 	if !s.usesFixedDungeonCardSlots(runtime) {
 		return currentDungeonCardFlipRowStateValue(session)
 	}
-	for _, m := range s.dungeonCardMembers(session, runtime) {
-		if m.UserID == session.selectedCharacterID && m.Slot < dungeonCardSlotsPerSide {
-			return m.Slot
+	for slot, uid := range s.fixedDungeonCardOwners(session, runtime.partyInstance) {
+		if uid != 0 && uid == session.selectedCharacterID {
+			return byte(slot)
 		}
 	}
 	return 0
