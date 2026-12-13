@@ -372,6 +372,11 @@ func (s *Service) handleCurrentFinishQuestTimed(
 	// reconnect. Mark only after the ACK write succeeds so a failed transport
 	// remains retryable.
 	session.markCurrentFinishQuestAnswered(replayKey)
+	if result.PostCommitStoryBooks != nil {
+		if err := s.sendCurrentStoryBooks(session, result.PostCommitStoryBooks); err != nil {
+			return err
+		}
+	}
 	if result.HasExpertJob {
 		// Current NoPack sub_1D32120 consumes chain type 20 as part of the
 		// finish ACK, but the auxiliary-profession domain state has its own

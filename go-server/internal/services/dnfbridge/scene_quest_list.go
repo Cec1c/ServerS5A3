@@ -67,7 +67,11 @@ func (s *Service) loadQuestCatalog(ctx context.Context) (*dnfquest.Catalog, erro
 		}
 		return nil, err
 	}
-	index, err := dnfpvf.Build(ctx, archive, dnfpvf.BuildOptions{Lists: []string{dnfquest.DefaultList, dnfpvf.CharacterList}})
+	options := dnfpvf.BuildOptions{Lists: []string{dnfquest.DefaultList, dnfpvf.CharacterList}}
+	if _, found := archive.FindFile(dnfquest.StoryBookList); found {
+		options.Paths = []string{dnfquest.StoryBookList}
+	}
+	index, err := dnfpvf.Build(ctx, archive, options)
 	if err == nil {
 		s.questCatalog, err = dnfquest.Load(ctx, index)
 	}
@@ -103,16 +107,16 @@ func buildCurrentAcceptableQuestListBody(level int, questIDs []int32) []byte {
 }
 
 func (s *Service) buildCurrentAcceptableQuestListBodyForSession(ctx context.Context, session *gameSession) ([]byte, bool) {
-	body, _, _, ok := s.buildCurrentAcceptableQuestListBodyAndRecordForSession(ctx, session)
+	body, _, _, _, ok := s.buildCurrentAcceptableQuestListBodyAndRecordForSession(ctx, session)
 	return body, ok
 }
 
 func (s *Service) buildCurrentAcceptableQuestListBodyAndRecordForSession(
 	ctx context.Context,
 	session *gameSession,
-) ([]byte, dnfrepo.QuestRecord, bool, bool) {
+) ([]byte, dnfrepo.QuestRecord, bool, dnfquest.StoryBooks, bool) {
 	if s == nil || session == nil || session.selectedCharacterID == 0 {
-		return nil, dnfrepo.QuestRecord{}, false, false
+		return nil, dnfrepo.QuestRecord{}, false, nil, false
 	}
 	catalog, err := s.loadQuestCatalog(ctx)
 	if err != nil {
@@ -120,21 +124,32 @@ func (s *Service) buildCurrentAcceptableQuestListBodyAndRecordForSession(
 			"char_id", session.selectedCharacterID,
 			"reason", "quest_catalog_unavailable",
 			"error", err)
-		return nil, dnfrepo.QuestRecord{}, false, false
+		return nil, dnfrepo.QuestRecord{}, false, nil, false
 	}
 	repos, ok := s.repositoryGroup()
 	if !ok || repos.Character == nil || repos.Quest == nil {
 		s.logGameEvent(session, "game-upper-current-acceptable-quest-list-skipped",
 			"char_id", session.selectedCharacterID,
 			"reason", "character_or_quest_repository_unavailable")
-		return nil, dnfrepo.QuestRecord{}, false, false
+		return nil, dnfrepo.QuestRecord{}, false, nil, false
+	}
+	// Resolve the account snapshot before the selected character's optional
+	// equipment/skill initialization can consume the login read deadline.
+	// Publish only after checking the selected character and record owners.
+	accountID := s.accountIDForSession(session)
+	var books dnfquest.StoryBooks
+	if catalog.HasStoryBookQuests() {
+		books, err = dnfquest.LoadStoryBooks(ctx, repos.Account, accountID)
+		if err != nil {
+			s.logGameEvent(session, "game-story-book-load-failed", "error", err)
+		}
 	}
 	_, _, character, found := s.selectedCharacterForEnter(ctx, session)
 	if !found {
 		s.logGameEvent(session, "game-upper-current-acceptable-quest-list-skipped",
 			"char_id", session.selectedCharacterID,
 			"reason", "selected_character_not_found")
-		return nil, dnfrepo.QuestRecord{}, false, false
+		return nil, dnfrepo.QuestRecord{}, false, nil, false
 	}
 	job, validJob := characterJobByte(character)
 	if !validJob || character.Level <= 0 {
@@ -143,7 +158,7 @@ func (s *Service) buildCurrentAcceptableQuestListBodyAndRecordForSession(
 			"job", character.Job,
 			"level", character.Level,
 			"reason", "selected_character_job_or_level_invalid")
-		return nil, dnfrepo.QuestRecord{}, false, false
+		return nil, dnfrepo.QuestRecord{}, false, nil, false
 	}
 	characterID := character.CharacterID
 	if characterID == "" {
@@ -155,7 +170,7 @@ func (s *Service) buildCurrentAcceptableQuestListBodyAndRecordForSession(
 			"char_id", session.selectedCharacterID,
 			"reason", "quest_record_load_failed",
 			"error", err)
-		return nil, dnfrepo.QuestRecord{}, false, false
+		return nil, dnfrepo.QuestRecord{}, false, nil, false
 	}
 	if !hasRecord {
 		record = dnfrepo.QuestRecord{CharacterID: characterID}
@@ -166,7 +181,7 @@ func (s *Service) buildCurrentAcceptableQuestListBodyAndRecordForSession(
 			"char_id", session.selectedCharacterID,
 			"reason", "legacy_abandoned_expert_job_quest_repair_failed",
 			"error", repairErr)
-		return nil, dnfrepo.QuestRecord{}, false, false
+		return nil, dnfrepo.QuestRecord{}, false, nil, false
 	}
 	// Repair historical sweeps before op21/op574 as well as op356. Otherwise
 	// the initial town would offer stale prerequisites before receiving the
@@ -177,7 +192,7 @@ func (s *Service) buildCurrentAcceptableQuestListBodyAndRecordForSession(
 			s.logGameEvent(session, "game-upper-current-acceptable-quest-list-skipped",
 				"char_id", session.selectedCharacterID,
 				"reason", "previous_story_sweep_recovery_failed", "error", err)
-			return nil, dnfrepo.QuestRecord{}, false, false
+			return nil, dnfrepo.QuestRecord{}, false, nil, false
 		}
 	}
 	eligibility := dnfquest.CharacterEligibility{
@@ -188,14 +203,15 @@ func (s *Service) buildCurrentAcceptableQuestListBodyAndRecordForSession(
 	var policyErr error
 	eligibility, policyErr = dnfquest.WithWeddingEligibility(ctx, repos.Character, character, eligibility)
 	if policyErr != nil {
-		return nil, dnfrepo.QuestRecord{}, false, false
+		return nil, dnfrepo.QuestRecord{}, false, nil, false
 	}
-	if character.CharacterID == strconv.Itoa(int(session.selectedCharacterID)) && strings.TrimSpace(character.AccountID) == s.accountIDForSession(session) && record.CharacterID == character.CharacterID {
+	if character.CharacterID == strconv.Itoa(int(session.selectedCharacterID)) && strings.TrimSpace(character.AccountID) == accountID && record.CharacterID == character.CharacterID {
+		eligibility.StoryBooks = books
 		eligibility, policyErr = catalog.WithEpicRoadEvent350Eligibility(eligibility, s.currentEpicRoadActivityAvailable())
 	}
 	if policyErr != nil {
 		s.logGameEvent(session, "game-upper-current-acceptable-quest-list-skipped", "reason", "epic350_prerequisite_resource_mismatch", "error", policyErr)
-		return nil, dnfrepo.QuestRecord{}, false, false
+		return nil, dnfrepo.QuestRecord{}, false, nil, false
 	}
 	if character.CharacterID == strconv.Itoa(int(session.selectedCharacterID)) && strings.TrimSpace(character.AccountID) == s.accountIDForSession(session) &&
 		record.CharacterID == character.CharacterID && s.currentBastetOrdealResourcesAvailable() {
@@ -238,7 +254,7 @@ func (s *Service) buildCurrentAcceptableQuestListBodyAndRecordForSession(
 		"protobuf_enum", currentAcceptableQuestListEnum,
 		"body_len", len(body),
 		"body_source", "current_exe_sub_1D6FB50_pb_level_and_pvf_db_quest_ids_including_active_for_all_view")
-	return body, record, hasRecord, true
+	return body, record, hasRecord, eligibility.StoryBooks, true
 }
 
 // questActiveListMembership 把"进行中任务"（= op574 快照的行来源 currentSelectAckQuestRows）
@@ -356,7 +372,7 @@ func (s *Service) reconcileLegacyAbandonedExpertJobQuests(
 
 func (s *Service) sendCurrentAcceptableQuestListForSession(session *gameSession, source string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
-	body, record, hasRecord, ok := s.buildCurrentAcceptableQuestListBodyAndRecordForSession(ctx, session)
+	body, record, hasRecord, _, ok := s.buildCurrentAcceptableQuestListBodyAndRecordForSession(ctx, session)
 	cancel()
 	if !ok {
 		return s.sendCurrentActiveQuestSnapshotForSession(session, source+"_after_acceptable_op21")
@@ -407,7 +423,7 @@ func (s *Service) sendCurrentInitialTownQuestSnapshotsWithSnapshotLocked(
 		ctx, cancel = context.WithTimeout(context.Background(), createWriteTimeout)
 		defer cancel()
 	}
-	body, record, hasRecord, ok := s.buildCurrentAcceptableQuestListBodyAndRecordForSession(ctx, session)
+	body, record, hasRecord, books, ok := s.buildCurrentAcceptableQuestListBodyAndRecordForSession(ctx, session)
 	if !ok {
 		return dnfrepo.QuestRecord{}, false, false, nil
 	}
@@ -430,6 +446,13 @@ func (s *Service) sendCurrentInitialTownQuestSnapshotsWithSnapshotLocked(
 	persistedRecord, err := s.sendCurrentActiveQuestSnapshotWithLoadedRecord(session, record, hasRecord, source+"_after_initial_town_acceptable_op21", false)
 	if err != nil {
 		return dnfrepo.QuestRecord{}, false, false, err
+	}
+	// Use the same account snapshot as op21. A zero count clears the
+	// previous character's collection in the native client.
+	if books != nil {
+		if err := s.sendCurrentStoryBooks(session, books); err != nil {
+			return dnfrepo.QuestRecord{}, false, false, err
+		}
 	}
 	session.initialTownQuestSnapshotsSent = true
 	return persistedRecord, hasRecord, true, nil

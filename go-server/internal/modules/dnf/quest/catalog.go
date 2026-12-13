@@ -17,6 +17,7 @@ import (
 )
 
 const DefaultList = "n_quest/quest.lst"
+const StoryBookList = "n_quest/storybookquest.etc"
 
 var ErrCatalogEmpty = errors.New("dnf quest catalog is empty")
 
@@ -108,8 +109,9 @@ type FinishRewardPlan struct {
 // Definition is the subset of a PVF quest definition required to decide
 // whether the quest belongs in ENUM_NOTIPACKET_ACCEPTABLE_QUEST_LIST.
 type Definition struct {
-	ID   int64
-	Path string
+	AccountQuest bool
+	ID           int64
+	Path         string
 	// Name 是 PVF [name] 的原文。90CN 真档实测：n_quest/quest.lst 的 2996 条里
 	// 2741 条带该段（另 255 条没有），所以调用方必须自己决定缺段时怎么显示，
 	// 不能在这里补默认文案。
@@ -174,6 +176,7 @@ type Definition struct {
 }
 
 type Catalog struct {
+	storyBookIDs         map[int64]struct{}
 	swordGhostEnabled    bool
 	monsterMaterialIndex map[int64][]monsterMaterialScope
 	ordered              []Definition
@@ -187,6 +190,7 @@ type Snapshot struct {
 }
 
 type CharacterEligibility struct {
+	StoryBooks                      StoryBooks
 	weddingPartner                  string
 	Level                           int
 	Job                             int
@@ -281,9 +285,26 @@ func Load(ctx context.Context, index *dnfpvf.Index) (*Catalog, error) {
 	if len(catalog.ordered) == 0 {
 		return nil, ErrCatalogEmpty
 	}
+	if doc, ok := index.Document(StoryBookList); ok {
+		catalog.storyBookIDs = make(map[int64]struct{})
+		for _, sequence := range sectionIntGroups(doc, "sequence") {
+			for _, id := range sequence {
+				if catalog.byID[id].AccountQuest {
+					catalog.storyBookIDs[id] = struct{}{}
+				}
+			}
+		}
+	}
 	catalog.buildMonsterMaterialIndex()
 	return catalog, nil
 }
+
+func (c *Catalog) IsStoryBookQuest(id int64) bool {
+	_, ok := c.storyBookIDs[id]
+	return ok
+}
+
+func (c *Catalog) HasStoryBookQuests() bool { return len(c.storyBookIDs) != 0 }
 
 func (c *Catalog) Snapshot() Snapshot {
 	if c == nil {
@@ -558,6 +579,9 @@ func (c *Catalog) decideAcceptForDefinition(definition Definition, character Cha
 		return AcceptRejected, ErrQuestAcceptEventItemsRequired
 	}
 	if existing, known := questStateFor(record, definition.ID); known && isActiveQuestStatus(existing.Status) {
+		if c.IsStoryBookQuest(definition.ID) && !character.StoryBooks.pending(definition.ID) {
+			return AcceptRejected, ErrQuestNotAcceptable
+		}
 		return AcceptIdempotent, nil
 	}
 	if !c.definitionAcceptable(definition, character, record, completed, active, false) {
@@ -806,6 +830,8 @@ func parseDefinition(entry dnfpvf.ListEntry, doc *dnfpvf.Document) Definition {
 		GrowType:     -1,
 		ExposedByNPC: -1,
 	}
+	accountQuest, _ := doc.Int("account quest")
+	definition.AccountQuest = accountQuest == 1
 	definition.Name, _ = doc.Text("name")
 	definition.DependMessage = questPresentationText(doc, "depend message")
 	definition.ConditionMessage = questPresentationText(doc, "condition message")
@@ -1251,6 +1277,9 @@ func boundedTriggerChannel(value int64) uint32 {
 }
 
 func (c *Catalog) definitionAcceptable(definition Definition, character CharacterEligibility, record dnfrepo.QuestRecord, completed, active map[int64]struct{}, includeActive bool) bool {
+	if c.IsStoryBookQuest(definition.ID) && !character.StoryBooks.pending(definition.ID) {
+		return false
+	}
 	_, alreadyActive := active[definition.ID]
 	allowedEpicRoad := character.epicRoadEvent350Recognized && (character.epicRoadEvent350Enabled || alreadyActive) && (definition.ID == 5578 || definition.ID == 5579)
 	allowedBastetOrdeal := character.bastetOrdealEvent2471Recognized && (character.bastetOrdealEvent2471Enabled || alreadyActive) && (definition.ID == 8914 || definition.ID == 8915 || bastetOrdealTutorialQuest(definition))
