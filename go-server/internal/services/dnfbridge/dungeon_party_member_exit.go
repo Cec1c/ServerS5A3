@@ -6,6 +6,7 @@ import (
 	"longheng.io/server/internal/modules/dnf/alignedcmd"
 	"longheng.io/server/internal/modules/dnf/dnfenum"
 	"longheng.io/server/internal/modules/dnf/party"
+	"longheng.io/server/internal/modules/dnf/worldmap"
 )
 
 // An explicit personal giveup or leave-party request leaves the party after
@@ -52,9 +53,29 @@ func (s *Service) leaveRuntimePartyDungeonMember(session *gameSession, instance 
 		}
 		var result party.RuntimePartyResult
 		var loadingCycle *partyDungeonLoadingCycle
+		// Read the disconnecting run before taking the directory and run-key
+		// locks. Under the retirement guard only compare the runtime identity.
+		var disconnected *runtimeDungeonState
+		if !notifyDeparting {
+			session.dungeon.mu.Lock()
+			if active := session.dungeon.runtime; active != nil && active.partyInstance == instance &&
+				active.Session != nil && active.Session.Snapshot().Run.Status == worldmap.DungeonRunActive {
+				disconnected = active
+			}
+			session.dungeon.mu.Unlock()
+		}
+		var midRunExit bool
 		if !s.withCurrentDungeonPartyRetirement(identity, instance, func() bool {
 			// Capture under the current session/instance retirement guard, before
 			// LeaveDungeonExpected can erase the last party ID from its result.
+			// Distinguish an actual mid-run departure from a completed
+			// personal exit or an automatic loading deadline.
+			if active := session.dungeon.runtime; active != nil {
+				midRunExit = active == disconnected
+			} else {
+				proof := session.dungeon.partyRetirement
+				midRunExit = proof.instance == instance && proof.token == session.dungeon.runToken && proof.abandoned
+			}
 			loadingCycle = s.currentPartyDungeonLoadingCycle(before.ID)
 			result = manager.LeaveDungeonExpected(identity.character, recordedGeneration, before.ID)
 			return result.OK
@@ -63,6 +84,9 @@ func (s *Service) leaveRuntimePartyDungeonMember(session *gameSession, instance 
 		}
 		removed = result.OK
 		if removed {
+			if midRunExit {
+				instance.recordSoloAfterExit(identity.character, result)
+			}
 			if result.Disbanded || result.Party.ID == 0 {
 				s.retireDisbandedPartyLoadingCycle(before.ID, loadingCycle)
 			}
