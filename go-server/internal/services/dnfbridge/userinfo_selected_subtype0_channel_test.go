@@ -47,13 +47,13 @@ func countDifferingChannelTestBytes(left, right []byte) int {
 // per-character record: publishing it there gave the client a second place to
 // read a special channel family for the character, and it is the only
 // per-character downlink value that differed between the blocked session
-// (dnf:10005 on channel 121) and the working sessions (dnf:10001 on channels
+// (dnf:20005 on channel 121) and the working sessions (dnf:10001 on channels
 // 10/11) on 2026-09-24. The record must therefore be kind-independent.
 func TestSelectedCharacterRecordIgnoresServedChannelKind(t *testing.T) {
 	tail := dnfrepo.LegacyUserInfoRow{}
 	character := dnfrepo.CharacterRecord{
 		CharacterID: "5",
-		AccountID:   "dnf:10005",
+		AccountID:   "dnf:20005",
 		Name:        "扫射之王浩成",
 		Level:       90,
 		Stats:       map[string]int64{"channel_id": 2},
@@ -131,7 +131,7 @@ func TestSelectedCharacterRecordPublishesOnlyTheLiveChannelSlots(t *testing.T) {
 func TestSelectedCharacterRecordKeepsPersistedChannelKindWhenSessionExists(t *testing.T) {
 	character := dnfrepo.CharacterRecord{
 		CharacterID: "2",
-		AccountID:   "dnf:10005",
+		AccountID:   "dnf:20005",
 		Level:       40,
 		Stats:       map[string]int64{"channel_id": 2},
 	}

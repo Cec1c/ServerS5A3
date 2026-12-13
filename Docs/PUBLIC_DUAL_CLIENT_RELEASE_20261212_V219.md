@@ -31,9 +31,10 @@
 2. 从 [V219 Release](https://github.com/Cec1c/ServerS5A3/releases/tag/client-v219-public-dual-release-20261212) 下载所选 ZIP 与 `SHA256SUMS.txt`，按下方摘要表校验完整性。
 3. 将所选 ZIP 解压后按原相对路径直接覆盖到完整 `official-24.9` 客户端根目录（**无需先装 V217 或 V218**）。
 4. 将**所选同包**的 `Script.pvf` 与 `DNF.exe` 放到服务端资源目录（如 `/srv/dnf-assets`）；若使用独立 GM，也应同步使用同一份 `Script.pvf` 重新生成索引。
-5. 拉取最新 `master` 构建镜像并执行 `prepare` / `up`（`manage.sh prepare --client-dir` 会自动识别 V219 Pack A/B 与历史 V218 A/B 摘要）：
+5. 拉取最新 `master` 构建镜像并执行 `prepare` / `up`（`manage.sh prepare --client-dir` 会识别 V219 Pack A/B 及历史 V218 A/B 的 `DNF.exe` 摘要，并拦截 V219 A/B EXE 与 PVF 跨包混搭；仍建议按下方摘要表双向核验两件资产）：
 
 ```sh
+HOST_IP=192.168.1.50   # 替换为服务器网卡实际私网 IPv4
 git pull --ff-only
 sh deploy/docker/manage.sh build
 sh deploy/docker/manage.sh prepare \
@@ -44,6 +45,9 @@ sh deploy/docker/manage.sh prepare \
 sh deploy/docker/manage.sh up
 sh deploy/docker/manage.sh status
 ```
+
+> [!NOTE]
+> **V219 客户端配套边界说明**：当前公开 V219 Pack A/B 客户端**尚未内置**凯莉强化直播间 74B RX 放行补丁及超时空 UDP 78B 空指针防护客户端补丁。服务端默认以 `DNFBRIDGE_UPGRADE_ROOM_REPLY=native` 开启强化直播协议；如使用 V219 客户端遇到强化直播异常，可在 `runtime/docker/instance.json` 的 `runtime_compatibility` 中显式设置 `"DNFBRIDGE_UPGRADE_ROOM_REPLY": "reference_drop"` 并重跑 `up`。如需自定义名望规则，可将修改后的 JSON 放到宿主机 `runtime/docker/server/configs/fame_rules.json`（对应容器路径 `/runtime/configs/fame_rules.json`）并在 `runtime_compatibility` 中设置 `"DNFBRIDGE_FAME_RULES_PATH": "/runtime/configs/fame_rules.json"`。
 
 ### 开启全服名望排行榜独立只读端口（推荐）
 
@@ -57,7 +61,7 @@ sh deploy/docker/manage.sh status
 
 - 随后重跑 `sh deploy/docker/manage.sh prepare` 与 `sh deploy/docker/manage.sh up`，并在宿主机防火墙/云安全组放行 TCP `17003`。
 - 该端口由独立 HTTP mux 提供服务，**仅**暴露 `/fame-rank`、`/fame-rank/badge/*` 与 `/api/fame/leaderboard` 三条只读路由；账号、注册、补丁与管理接口继续严格隔离在 `127.0.0.1:17002` / `18111`。
-- 若经由域名反代或 NAT 转发提供服务，可额外配置 `"webview_public_base_url": "https://fame.example.com"`（必须为不含路径和凭据的 HTTP/HTTPS 源地址，且该域名只代理 `17003`）。
+- 若经由域名反代或 NAT 转发提供服务，可额外配置 `"webview_public_base_url": "https://fame.example.com"`（须与非零 `"webview_public_port"` 配合使用，且必须为不含路径和凭据的 HTTP/HTTPS 源地址，该域名只代理排行端口）。
 - 未配置 `webview_public_port` 时，本机单机调试会自动回退至本地 `account_api` 端口；局域网/公网场景下应显式启用 `webview_public_port`。
 
 ## 与 V218 的双向兼容说明

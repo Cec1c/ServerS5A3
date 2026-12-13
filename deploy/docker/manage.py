@@ -9,6 +9,7 @@ import re
 import secrets
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -57,10 +58,16 @@ def checked_channel_catalog(catalog, channel_path):
     return catalog
 
 BUFF_GROUP_SYNC_KEY = "DNFBRIDGE_BUFF_GROUP_SYNC"
-V219_FAME_CLIENTS = frozenset((
-    "1cfb21eb2e26f5ef2d4b684113580b4de05ac7299aba2b4c5e320ef9e7909493",  # V219 Pack A
-    "ae61fffd92fae795f29f28c2869c66b293592fe9f59eb7698321737dbda7f304",  # V219 Pack B
-))
+V220_CLIENT_PACK_PVF = {
+    "26026e2baf73523c328deb65b117324892d322ee3ae0d5dd35486fe7c9fd9897": "7ae3ce7cdd178152322d3c40e3518a907c82b33b17d413d302b0e40ec875dcd5",  # V220 Pack A
+    "b8175d322d32afea8544b10e52dd2fde1a275ffea73494b4b1eaf66b1af7ad00": "ac205ae191ab99f6fd6ad96d3093e948df0cde769197c22521b5fcc4066e8f18",  # V220 Pack B
+}
+V219_FAME_PACK_PVF = {
+    "1cfb21eb2e26f5ef2d4b684113580b4de05ac7299aba2b4c5e320ef9e7909493": "7ae3ce7cdd178152322d3c40e3518a907c82b33b17d413d302b0e40ec875dcd5",  # V219 Pack A
+    "ae61fffd92fae795f29f28c2869c66b293592fe9f59eb7698321737dbda7f304": "ac205ae191ab99f6fd6ad96d3093e948df0cde769197c22521b5fcc4066e8f18",  # V219 Pack B
+}
+DUAL_PACK_CLIENT_PVF = V219_FAME_PACK_PVF | V220_CLIENT_PACK_PVF
+V219_FAME_CLIENTS = frozenset(DUAL_PACK_CLIENT_PVF)
 RAID_SHOP_CLIENTS = frozenset((
     "a853463e2e6b05b6a0f779a8fa27c0787432331b29c517d331574820d3cf43cf",
     "e3e1b2bb2fdf689a82216923d1516505c606cc4ec56cfc81fa1bab527dd52ef8",
@@ -102,7 +109,11 @@ RUNTIME_COMPATIBILITY_VALUES = {
     "DNFBRIDGE_MILEAGE_SHOP_ENABLED": ("off", "on"),
     BLACK_DIAMOND_SECRET_SHOP_KEY: ("off", "on"),
     "DNFBRIDGE_MAP_CACHE": ("true", "false", "on", "off"),
+    "DNFBRIDGE_PVF_IMAGE": ("auto", "on", "off", "true", "false", "1", "0"),
     "DNFBRIDGE_PVF_READ_CACHE_MIB": None,
+    "DNFBRIDGE_EVENT_QUEUE_SIZE": None,
+    "DNFBRIDGE_FAME_RULES_PATH": None,
+    "DNFBRIDGE_UPGRADE_ROOM_REPLY": ("native", "reference_drop", "echo_failure"),
     "DNFBRIDGE_GUILD_PRESENCE_COALESCE_MS": None,
     "DNFBRIDGE_GUILD_PRESENCE_PERSIST_MIN_INTERVAL_SEC": None,
     "DNFBRIDGE_MYSQL_INSERT_BATCH": None,
@@ -121,6 +132,10 @@ RUNTIME_COMPATIBILITY_VALUES = {
     "DNFBRIDGE_PARTY_PEER_ENDPOINT_REBROADCAST": ("on",),
     "DNFBRIDGE_LOGIN_AREA_GATES": ("strict",),
     "DNFBRIDGE_HOTKEY_SEEDED_LAYOUT": ("off",),
+    "DNFBRIDGE_HOTKEY_ACCOUNT_SYNC": ("off", "on"),
+    "DNFBRIDGE_RAID_CLEAR_ANNOUNCEMENT": ("off", "raid", "all"),
+    "DNFBRIDGE_BASTET_ORDEAL_ENABLED": ("off", "on"),
+    "DNFBRIDGE_GUILD_LEVEL_LADDER": None,
     "DNFBRIDGE_SKILL_SWITCH_CANDIDATE_PAIRS": ("off",),
     "DNFBRIDGE_LOGIN_SKILL_SWITCH_LOADOUT_AFTER_COMMIT": ("before_transition_only",),
     "DNFBRIDGE_PEER_SKILL_PAGE_TOWN": ("off",),
@@ -219,7 +234,14 @@ def runtime_compatibility_env(config):
             raise ValueError(f"runtime_compatibility value must be a string: {key}")
         allowed = RUNTIME_COMPATIBILITY_VALUES[key]
         if allowed is None:
-            if key == "DNFBRIDGE_MYSQL_INSERT_BATCH":
+            if key == "DNFBRIDGE_GUILD_LEVEL_LADDER":
+                parts = value.split(",")
+                if not 2 <= len(parts) <= 65535 or not all(re.fullmatch(r"[0-9]{1,10}", p) for p in parts):
+                    raise ValueError("guild level thresholds must be comma-separated uint32 values")
+                bounds = [int(p) for p in parts]
+                if bounds[0] or bounds[-1] > 4294967295 or any(a >= b for a, b in zip(bounds, bounds[1:])):
+                    raise ValueError("guild level thresholds must start at 0 and increase strictly")
+            elif key == "DNFBRIDGE_MYSQL_INSERT_BATCH":
                 if not re.fullmatch(r"[0-9]+", value) or not 1 <= int(value) <= 1000:
                     raise ValueError("DNFBRIDGE_MYSQL_INSERT_BATCH must be an integer from 1 to 1000")
             elif key == "DNFBRIDGE_PVF_READ_CACHE_MIB":
@@ -227,6 +249,14 @@ def runtime_compatibility_env(config):
                     not re.fullmatch(r"[0-9]+", value) or not 0 <= int(value) <= 4096
                 ):
                     raise ValueError("DNFBRIDGE_PVF_READ_CACHE_MIB must be off/none/unbounded or an integer from 0 to 4096")
+            elif key == "DNFBRIDGE_EVENT_QUEUE_SIZE":
+                if not re.fullmatch(r"[0-9]+", value) or not 32 <= int(value) <= 2048:
+                    raise ValueError("DNFBRIDGE_EVENT_QUEUE_SIZE must be an integer from 32 to 2048")
+            elif key == "DNFBRIDGE_FAME_RULES_PATH":
+                if (not value or "\\" in value or any(ord(ch) <= 32 or ord(ch) >= 127 for ch in value)
+                        or ".." in value.split("/") or not value.endswith(".json")
+                        or not value.startswith(("/app/configs/", "/runtime/", "configs/", "data/dnf/"))):
+                    raise ValueError("DNFBRIDGE_FAME_RULES_PATH must be a container .json path under /app/configs/, /runtime/, configs/ or data/dnf/")
             elif key == "DNFBRIDGE_GUILD_PRESENCE_COALESCE_MS":
                 if value not in ("off", "false", "none") and (
                     not re.fullmatch(r"[0-9]+", value) or not 0 <= int(value) <= 5000
@@ -332,6 +362,43 @@ def digest(path):
     return sha.hexdigest()
 
 
+def atomic_copy_file(source, target, mode=0o644):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
+    tmp_path = Path(tmp_name)
+    try:
+        os.close(fd)
+        shutil.copyfile(source, tmp_path)
+        tmp_path.chmod(mode)
+        os.replace(tmp_path, target)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def pvf_image_matches_source(img_path, pvf_path, pvf_sha256):
+    if not img_path.is_file() or not pvf_path.is_file():
+        return False
+    try:
+        with img_path.open("rb") as stream:
+            header = stream.read(64)
+        if len(header) < 64 or header[0:8] != b"PVFIMG01":
+            return False
+        if struct.unpack_from("<I", header, 8)[0] != 1:
+            return False
+        if struct.unpack_from("<Q", header, 24)[0] != pvf_path.stat().st_size:
+            return False
+        return header[32:64] == bytes.fromhex(pvf_sha256)
+    except (OSError, ValueError):
+        return False
+
+
+def check_v219_pack_pairing(client_sha256, pvf_sha256):
+    expected_pvf = DUAL_PACK_CLIENT_PVF.get(client_sha256)
+    if expected_pvf and pvf_sha256 in DUAL_PACK_CLIENT_PVF.values() and pvf_sha256 != expected_pvf:
+        raise ValueError("Pack A/B DNF.exe and Script.pvf cannot be mixed; use both files from the same pack")
+
+
 def private_ipv4(value):
     address = ipaddress.IPv4Address(value)
     if not any(address in ipaddress.ip_network(n) for n in
@@ -377,7 +444,7 @@ def compose(*args):
 def management_token(c):
     # Validate before preparation touches assets, instance.json or Compose.
     if c.get("gm_enabled", False) is not False:
-        raise ValueError("GM moved to https://github.com/Cec1c/DNF90GM; migrate it separately before regenerating this profile")
+        raise ValueError("GM moved to https://github.com/Cec1c/PurpleMagic; migrate it separately before regenerating this profile")
     token = c.get("player_admin_secret", "")
     if not isinstance(token, str) or (token and not re.fullmatch(r"[0-9a-f]{32,128}", token)):
         raise ValueError("player_admin_secret must be a generated hex secret of at least 32 characters")
@@ -487,15 +554,30 @@ def prepare(args):
     assets = RUNTIME / "data"
     assets.mkdir(parents=True, exist_ok=True)
     target = assets / "Script.pvf"
+    target_img = assets / "Script.pvf.img"
+    source_pvf_sha = None
     if args.pvf:
         source = Path(args.pvf).resolve(strict=True)
-        if target.exists() and digest(source) != digest(target):
+        source_pvf_sha = digest(source)
+        check_v219_pack_pairing(client_sha256, source_pvf_sha)
+        if target.exists() and source_pvf_sha != digest(target):
             raise ValueError("Existing PVF differs; back it up and explicitly remove the old copy first")
         if not target.exists():
             shutil.copyfile(source, target)
+        source_img = Path(str(source) + ".img")
+        if source_img.is_file():
+            if not target_img.exists() or digest(source_img) != digest(target_img):
+                atomic_copy_file(source_img, target_img, mode=0o644)
+        elif target_img.is_file() and not pvf_image_matches_source(target_img, target, source_pvf_sha):
+            target_img.unlink()
+            print("Removed stale Script.pvf.img that does not match Script.pvf")
     if not target.is_file():
         raise ValueError("Run prepare --pvf <client/Script.pvf> first")
+    target_pvf_sha = source_pvf_sha if source_pvf_sha is not None else digest(target)
+    check_v219_pack_pairing(client_sha256, target_pvf_sha)
     target.chmod(0o644)
+    if target_img.is_file():
+        target_img.chmod(0o644)
     override = assets / "channel.override.etc"
     if not override.exists():
         shutil.copyfile(channel_source, override)
@@ -512,13 +594,24 @@ def prepare(args):
                  config.get("server_image", IMAGE), "-pvf", "/data/Script.pvf", "-output", "/data/" + channel_file, *channel_args, capture=True)
     catalog = checked_channel_catalog(json.loads(report), override)
     (assets / channel_file).chmod(0o644)
-    catalog["pvf_sha256"] = digest(target)
+    catalog["pvf_sha256"] = target_pvf_sha
+    if target_img.is_file():
+        if pvf_image_matches_source(target_img, target, target_pvf_sha):
+            catalog["pvf_image_sha256"] = digest(target_img)
+        else:
+            print("WARNING: runtime Script.pvf.img does not match Script.pvf; DNF90Server will fall back to raw PVF")
     write(assets / "manifest.json", json.dumps(catalog, indent=2) + "\n")
     if existing and apply_recommended and config != persisted:
         with tempfile.NamedTemporaryFile(dir=RUNTIME, prefix="instance.before-recommended-",
                                          suffix=".json", delete=False) as previous:
             previous.write(previous_instance)
         print(f"Saved previous instance configuration: {previous.name}")
+        if "channel_advertise_server" not in persisted and config.get("channel_advertise_server") == 1:
+            print(
+                "WARNING: channel_advertise_server migrated from implicit 0 to 1 via --apply-recommended; "
+                "ensure your launcher supports directory server 1 (e.g. PurpleMagic ChannelServerId=1) "
+                "or explicitly set \"channel_advertise_server\": 0 before running up."
+            )
     generate(config, catalog)
     write(instance, json.dumps(config, indent=2) + "\n")
     print(f"Prepared {catalog['channels']} real channels; configuration: {instance}")
@@ -602,12 +695,6 @@ def generate(c, catalog):
     advertised_server = c.get("channel_advertise_server", 0)
     if type(advertised_server) is not int or not 0 <= advertised_server < 250:
         raise ValueError("channel_advertise_server must be an integer from 0 to 249")
-    multiplier = c.get("main_quest_exp_multiplier")
-    if "main_quest_exp_multiplier" in c and (type(multiplier) is not int or not 1 <= multiplier <= 100):
-        raise ValueError("main_quest_exp_multiplier must be an integer from 1 to 100")
-    percent = c.get("main_quest_exp_percent")
-    if "main_quest_exp_percent" in c and (type(percent) is not int or not 0 <= percent <= 100):
-        raise ValueError("main_quest_exp_percent must be an integer from 0 to 100")
     gold_diagnostic_character = c.get("gold_diagnostic_character")
     if "gold_diagnostic_character" in c and (
             type(gold_diagnostic_character) is not int

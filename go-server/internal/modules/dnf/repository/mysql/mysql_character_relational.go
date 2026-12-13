@@ -23,7 +23,7 @@ func mergeCharacterExtraStat(
 		return false
 	}
 	if record.Stats == nil {
-		record.Stats = make(map[string]int64)
+		record.Stats = make(map[string]int64, 128)
 	}
 	record.Stats[key] = value
 	return true

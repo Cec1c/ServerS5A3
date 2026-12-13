@@ -5,7 +5,8 @@ RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY go-server/ ./
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 go build -tags timetzdata -buildvcs=false -mod=readonly -trimpath -o /out/DNF90Server ./cmd/server/dnf90 && \
-    CGO_ENABLED=0 go build -buildvcs=false -mod=readonly -trimpath -o /out/DNF90Assets ./cmd/server/assets
+    CGO_ENABLED=0 go build -buildvcs=false -mod=readonly -trimpath -o /out/DNF90Assets ./cmd/server/assets && \
+    CGO_ENABLED=0 go build -buildvcs=false -mod=readonly -trimpath -o /out/DNF90Doctor ./cmd/server/doctor
 
 FROM alpine@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6
 RUN addgroup -g 10001 dnf && adduser -D -u 10001 -G dnf dnf

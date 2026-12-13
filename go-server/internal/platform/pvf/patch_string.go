@@ -28,6 +28,9 @@ func (a *Archive) PatchScriptString(paths []string, oldValue, newValue string) (
 	if a == nil || len(paths) == 0 || oldValue == "" || newValue == "" || oldValue == newValue {
 		return nil, report, fmt.Errorf("%w: invalid script string patch", ErrInvalidArchive)
 	}
+	if err := a.ensureRawMaterialized(); err != nil {
+		return nil, report, err
+	}
 	oldMagic, ok := a.findStringMagic(oldValue)
 	if !ok {
 		return nil, report, fmt.Errorf("old string %q is absent from PVF string pool", oldValue)

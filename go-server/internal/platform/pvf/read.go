@@ -3,6 +3,9 @@ package pvf
 import "fmt"
 
 func (a *Archive) readTextIndex(idx int) (string, error) {
+	if a.img != nil {
+		return a.img.fileText(idx)
+	}
 	if cache := a.readBudget.Load(); cache != nil {
 		if value, ok := cache.texts.get(idx); ok {
 			return value.(string), nil
@@ -43,6 +46,22 @@ func (a *Archive) decodeText(dataType int, raw []byte) string {
 }
 
 func (a *Archive) readRawIndex(idx int) ([]byte, error) {
+	if a.img != nil {
+		chunkIdx, dataOffset, dataSize, _, ok := a.img.fileItemMeta(idx)
+		if !ok {
+			return nil, fmt.Errorf("%w: file index %d", ErrFileNotFound, idx)
+		}
+		chunk, err := a.chunk(chunkIdx)
+		if err != nil {
+			return nil, err
+		}
+		if dataOffset < 0 || dataSize < 0 || dataOffset+dataSize > len(chunk) {
+			return nil, fmt.Errorf("%w: file %d data range is invalid", ErrInvalidArchive, idx)
+		}
+		out := make([]byte, dataSize)
+		copy(out, chunk[dataOffset:dataOffset+dataSize])
+		return out, nil
+	}
 	if idx < 0 || idx >= len(a.items) {
 		return nil, fmt.Errorf("%w: file index %d", ErrFileNotFound, idx)
 	}
@@ -87,6 +106,9 @@ func (a *Archive) chunk(idx int) ([]byte, error) {
 // `chunk`（带缓存）与 `ScanTextPrefix`（有界批量扫描）共用它，因此两条路径
 // 拿到的字节完全一致，差别只在"要不要把结果留到进程结束"。
 func (a *Archive) decodeChunkIndex(idx int) ([]byte, error) {
+	if a.img != nil {
+		return a.img.decodeChunk(idx)
+	}
 	if idx < 0 || idx >= len(a.groups) {
 		return nil, fmt.Errorf("%w: chunk %d is out of range", ErrInvalidArchive, idx)
 	}

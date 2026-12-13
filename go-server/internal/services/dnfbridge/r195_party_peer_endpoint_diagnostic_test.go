@@ -530,7 +530,7 @@ func r195PartyPeerEndpointAssertNoPrivateFields(t *testing.T, logged string, pri
 	t.Helper()
 	for _, secret := range []string{
 		privateError,
-		"192.168.0.101",
+		"192.168.1.50",
 		"00ff211ef879",
 		`"account"`,
 		`"account_id"`,

@@ -51,8 +51,41 @@ func (s *Service) tryCurrentFiendWarEncounter(p *gameSession) error {
 	return s.tryCurrentFiendWarEncounterWithDiagnostic(p, nil)
 }
 
+func (s *Service) fiendWarEncounterFastSkip(p *gameSession) bool {
+	if p == nil || p.selectedCharacterID == 0 {
+		return true
+	}
+	p.dungeon.mu.Lock()
+	busy := p.dungeon.runtime != nil
+	p.dungeon.mu.Unlock()
+	if busy {
+		return true
+	}
+	s.raidMu.Lock()
+	defer s.raidMu.Unlock()
+	state := s.runtimeRaidByMemberLocked(p.selectedCharacterID)
+	if state == nil || !state.Started || state.Battle == nil || state.Battle.FiendWar == nil ||
+		state.Battle.TimedOut || state.Battle.PhaseCompleted || time.Now().Before(state.Battle.EnterAfter) {
+		return true
+	}
+	b := state.Battle
+	f := b.FiendWar
+	area := f.MemberArea(p.selectedCharacterID, b.MemberGroups[p.selectedCharacterID])
+	return !f.AreaOpen(area) || f.Areas[area].Group != 0
+}
+
 func (s *Service) tryCurrentFiendWarEncounterWithDiagnostic(p *gameSession, diagnostic *currentFiendWarAdmissionDiagnostic) error {
-	if !isCurrentFiendWarChannel(p) || !s.currentRaidAuthenticated(p) {
+	if !isCurrentFiendWarChannel(p) {
+		diagnostic.setReason("entry_scope_not_authenticated")
+		return nil
+	}
+	// Silent maintenance/retry ticks (diagnostic == nil) avoid DB auth and
+	// full raid-state cloning whenever the member is already in a dungeon or
+	// standing in a closed/occupied/waiting area.
+	if diagnostic == nil && s.fiendWarEncounterFastSkip(p) {
+		return nil
+	}
+	if !s.currentRaidAuthenticated(p) {
 		diagnostic.setReason("entry_scope_not_authenticated")
 		return nil
 	}
@@ -133,8 +166,12 @@ func (s *Service) tryCurrentFiendWarEncounterWithDiagnostic(p *gameSession, diag
 		if !online || !s.currentRaidAuthenticated(peer) || peer.channel.ID != p.channel.ID || b.MemberAccounts[m.CharID] != s.accountIDForSession(peer) {
 			continue // 断线保留的攻坚席位不占这次进图名单。
 		}
+		memberArea := f.MemberArea(m.CharID, b.MemberGroups[m.CharID])
+		if memberArea != source && memberArea != area {
+			continue // 已在其他区域或正在其他区域副本中战斗的队员，其旧城镇快照不应阻塞当前区域进图。
+		}
 		peerSource, peerReady, _, peerTargetMove, peerOK := currentFiendWarEncounterSourceArea(peer, area, f.Config.WaitingTown, b.InstanceID)
-		if !peerOK || peerSource != source {
+		if !peerOK || peerSource != source || (memberArea != source && !peerTargetMove) {
 			continue
 		}
 		if !peerReady {
@@ -159,15 +196,34 @@ func (s *Service) tryCurrentFiendWarEncounterWithDiagnostic(p *gameSession, diag
 		diagnostic.setReason("roster_invalid")
 		return nil
 	}
+	var entered atomic.Bool
+	transferred := false
+	var boundOriginPeers []*gameSession
+	clearBoundOrigins := func() {
+		if !entered.Load() {
+			for _, peer := range boundOriginPeers {
+				clearCurrentTownSelectorOrigin(peer)
+			}
+		}
+	}
+	defer func() {
+		if !transferred {
+			clearBoundOrigins()
+		}
+	}()
 	for _, m := range roster {
 		peer, found := s.onlineGameSession(m.CharID)
 		if !found {
 			diagnostic.setReason("roster_peer_offline")
 			return nil
 		}
+		wasBound := currentTownSelectorOriginBound(peer)
 		if _, bound := bindCurrentTownSelectorOrigin(peer); !bound {
 			diagnostic.setReason("selector_origin_unbindable")
 			return nil
+		}
+		if !wasBound {
+			boundOriginPeers = append(boundOriginPeers, peer)
 		}
 	}
 	body, err := s.currentFiendWarEncounterSelectBody(uint32(a.Dungeon))
@@ -190,11 +246,15 @@ func (s *Service) tryCurrentFiendWarEncounterWithDiagnostic(p *gameSession, diag
 		diagnostic.setReason("claim_rejected")
 		return err
 	}
-	transferred := false
+	attemptedEnter := false
 	release := func() { s.releaseCurrentFiendWarEncounterClaim(state, claim) }
 	defer func() {
 		if !transferred {
-			release()
+			if attemptedEnter && !entered.Load() {
+				s.releaseCurrentFiendWarEncounterClaimWithBackoff(state, claim, currentFiendWarAdmissionFailureBackoff)
+			} else {
+				release()
+			}
 		}
 	}()
 	previous, err := s.moveCurrentFiendWarEncounterRoster(state, roster, area)
@@ -218,7 +278,6 @@ func (s *Service) tryCurrentFiendWarEncounterWithDiagnostic(p *gameSession, diag
 		diagnostic.setReason("temporary_party_missing")
 		return fmt.Errorf("超时空遭遇战临时队伍已更换")
 	}
-	var entered atomic.Bool
 	retire := func() {
 		if !entered.Load() {
 			s.retireCurrentFiendWarPartySnapshot(p, temporary, "entry_not_committed")
@@ -238,6 +297,7 @@ func (s *Service) tryCurrentFiendWarEncounterWithDiagnostic(p *gameSession, diag
 		return err
 	}
 	enter := func(proof *partyNativeConnectionProof, d *currentFiendWarAdmissionDiagnostic) error {
+		attemptedEnter = true
 		err := s.handleDungeonSelectUpperPlannedWithNativeAdmission(p, body, nil, true, nil, true, proof)
 		p.dungeon.mu.Lock()
 		committed := p.dungeon.runtime != nil && p.dungeon.runtime.raidEntry != nil && p.dungeon.runtime.raidEntry.InstanceID == b.InstanceID && p.dungeon.runtime.Dungeon.ID == int64(a.Dungeon)
@@ -249,11 +309,21 @@ func (s *Service) tryCurrentFiendWarEncounterWithDiagnostic(p *gameSession, diag
 			} else {
 				d.setReason("entry_committed")
 			}
-			p.townMu.Lock()
-			if p.fiendWarPendingMove == pendingMove {
-				p.fiendWarPendingMove = nil
+			for _, member := range roster {
+				peer, online := s.onlineGameSession(member.CharID)
+				if !online {
+					continue
+				}
+				peer.townMu.Lock()
+				if peer == p {
+					if peer.fiendWarPendingMove == pendingMove {
+						peer.fiendWarPendingMove = nil
+					}
+				} else if peer.fiendWarPendingMove != nil && peer.fiendWarPendingMove.instance == b.InstanceID {
+					peer.fiendWarPendingMove = nil
+				}
+				peer.townMu.Unlock()
 			}
-			p.townMu.Unlock()
 		} else if err != nil {
 			d.setReason("dungeon_entry_error")
 		} else {
@@ -300,6 +370,7 @@ func (s *Service) tryCurrentFiendWarEncounterWithDiagnostic(p *gameSession, diag
 	transferred, err = s.startPartyNativeConnectionQuery(proof, nil, true, func() {
 		retire()
 		rollback()
+		clearBoundOrigins()
 		if !entered.Load() {
 			s.releaseCurrentFiendWarEncounterClaimWithBackoff(state, claim, currentFiendWarAdmissionFailureBackoff)
 		} else {

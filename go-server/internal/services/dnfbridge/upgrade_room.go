@@ -45,10 +45,10 @@ import (
 const upgradeRoomReplyModeEnv = "DNFBRIDGE_UPGRADE_ROOM_REPLY"
 
 const (
-	// upgradeRoomReplyReferenceDrop 默认档（关闭）：只记日志，不回包；避免未配套 74B RX 补丁的原版客户端行为异常。
-	upgradeRoomReplyReferenceDrop = "reference_drop"
-	// upgradeRoomReplyNative 可选原生档：完整原生强化直播协议（需显式设 DNFBRIDGE_UPGRADE_ROOM_REPLY=native 并配套客户端 74B RX 放行补丁）。
+	// upgradeRoomReplyNative 默认档：完整原生强化直播协议。
 	upgradeRoomReplyNative = "native"
+	// upgradeRoomReplyReferenceDrop 回退档：只记日志，不回包。
+	upgradeRoomReplyReferenceDrop = "reference_drop"
 	// upgradeRoomReplyEchoFailure 实验回退档：回单字节 0x04 失败 ACK。
 	upgradeRoomReplyEchoFailure = "echo_failure"
 )
@@ -147,10 +147,10 @@ func isUpgradeRoomCommand(typ uint16) bool {
 	return false
 }
 
-// upgradeRoomReplyMode 返回 `DNFBRIDGE_UPGRADE_ROOM_REPLY` 的归一化取值；未配置时默认关闭（reference_drop）。
+// upgradeRoomReplyMode 返回 `DNFBRIDGE_UPGRADE_ROOM_REPLY` 的归一化取值。
 func (s *Service) upgradeRoomReplyMode() string {
 	if s == nil || s.options.upgradeRoomReplyMode == "" {
-		return upgradeRoomReplyReferenceDrop
+		return upgradeRoomReplyNative
 	}
 	return s.options.upgradeRoomReplyMode
 }
@@ -732,7 +732,7 @@ func (s *Service) handleUpgradeRoomMasterMessage(session *gameSession, body []by
 // notifyUpgradeRoomUpgradeResult 在 op22 (CmdPacketUpgradeItem) 提交成功后调用：
 // 若当前角色正在开强化直播，向同区域玩家（含房主及观众）广播 C0/512 直播结果。
 func (s *Service) notifyUpgradeRoomUpgradeResult(session *gameSession, outcome *alignedcmd.EquipmentUpgradeOutcome) {
-	if s == nil || session == nil || outcome == nil || session.selectedCharacterID == 0 {
+	if s == nil || session == nil || outcome == nil || outcome.FromTicket || session.selectedCharacterID == 0 {
 		return
 	}
 	if s.upgradeRoomReplyMode() != upgradeRoomReplyNative {

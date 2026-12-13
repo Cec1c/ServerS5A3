@@ -235,7 +235,7 @@ func currentNativePVFHellReward(request hellPartyRewardRequest) (hellPartyReward
 	if err != nil {
 		return r, err
 	}
-	band := abyssItemLevelBandFromEnv().forDungeon(request.DungeonMinimumLevel, request.DungeonBasisLevel)
+	band := abyssItemLevelBandFromEnv().forDungeonWithGradeRange(request.DungeonMinimumLevel, request.DungeonBasisLevel, low, high)
 	var candidates [6][]dungeonDropWeightedItem
 	for rarity := int64(0); rarity < 6; rarity++ {
 		candidates[rarity] = pool.candidatesWithBand(low, high, rarity, band)

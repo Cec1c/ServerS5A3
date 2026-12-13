@@ -16,15 +16,15 @@
 
 ## 区服与登录入口
 
-匹配客户端的创建认证下拉框枚举公告区服 1～249，公告为 0 时不会显示。Docker 实例源配置可增加：
+匹配客户端的创建认证下拉框枚举公告区服 1～249，公告为 0 时不会显示；此外，配套 V176–V219 客户端 `.prsafe` 组队记录保护/修复补丁（`0x06EC5007` / `0x06EC50E3` / `0x06EC5207` / `0x06EC52A4` / `0x06EC52B8`）同样要求场景对象 `route == 1`。Docker 新实例通过推荐预设 `deploy/templates/docker-instance.recommended.json` 已默认包含：
 
 ```json
 { "channel_advertise_server": 1 }
 ```
 
-由 `deploy/docker/manage.py` 生成 `DNFBRIDGE_CHANNEL_ADVERTISE_SERVER_INDEX`，不要手改生成的 env。省略该项仍为 0，避免未经协调地改变既有登录行为。源频道资源编号和角色存档 `server_group_id` 不随此项迁移。
+由 `deploy/docker/manage.py` 生成 `DNFBRIDGE_CHANNEL_ADVERTISE_SERVER_INDEX`，不要手改生成的 env。既有旧实例若未填写该项，常规 `prepare` 仍回退为 0，避免未经协调地改变既有登录行为；升级时需与登录器协同后再切换为 `1`。源频道资源编号和角色存档 `server_group_id` 不随此项迁移。
 
-**变更公告前，先使登录器支持对应目录编号和本机频道历史。** 有的入口固定检查目录编号 0，并在每次启动时恢复 0 号频道历史；仅改服务端可能阻止这些入口登录。测试应覆盖已有配置、新配置、原生配置校验、目标频道及回退，不能用 TCP 探针通过替代游戏内验证。
+**变更公告前，先使登录器支持对应目录编号和本机频道历史。** 有的入口固定检查目录编号 0（如早期 PurpleMagic 配置默认 `ChannelServerId=0`），并在每次启动时恢复 0 号频道历史；仅改服务端可能阻止这些入口登录。迁移旧实例时先在登录器配置 `ChannelServerId=1`（过渡期可配 `PreviousChannelServerId=0`），再切换服务端并做游戏内实测。测试应覆盖已有配置、新配置、原生配置校验、目标频道及回退，不能用 TCP 探针通过替代游戏内验证。
 
 公会搜索在v105的字段、class分发及分页校正见 [公会搜索](GUILD_SEARCH.md)；下表为较早客户端的基础协议记录。
 

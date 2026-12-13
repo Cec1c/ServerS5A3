@@ -141,6 +141,17 @@ func (s *Service) handleCurrentNPCShopBuy(session *gameSession, body []byte) err
 	if err != nil {
 		return err
 	}
+	// Payment is already committed and acknowledged. A refresh error must
+	// never be translated into a rejected purchase or retried as another debit.
+	if result.PetInventoryChanged {
+		body, _, _, ok := s.buildCurrentItemListBodyForSession(ctx, session, currentPetInventoryListType)
+		if !ok {
+			return errCurrentNPCShopOwnerUnavailable
+		}
+		if err := s.sendCurrentSceneItemList(session, uint16(dnfenum.CmdPacketLeaveParty), body); err != nil {
+			return err
+		}
+	}
 	if len(result.GuildMedalUpdates) > 0 {
 		if err := s.sendGameUpperRawClass(session, uint16(dnfenum.CmdPacketWalkoutPartyMember), buildCurrentItemUpdateBody(currentGuildMedalInventoryListType, result.GuildMedalUpdates), 0); err != nil {
 			return err

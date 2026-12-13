@@ -196,19 +196,29 @@ func loadQuestExtrasInto(ctx context.Context, router mysqlRouter, extraTable, ch
 	var questID int64
 	var key, value string
 	dest := []any{&questID, &key, &value}
+	var curQuestID int64
+	var curExtra map[string]string
+	var hasCur bool
 	for extras.Next() {
 		if err := extras.Scan(dest...); err != nil {
 			return err
 		}
-		state, ok := states[questID]
-		if !ok {
-			continue
+		if !hasCur || questID != curQuestID {
+			state, ok := states[questID]
+			if !ok {
+				hasCur = false
+				curExtra = nil
+				continue
+			}
+			if state.Extra == nil {
+				state.Extra = make(map[string]string, 8)
+				states[questID] = state
+			}
+			curQuestID = questID
+			curExtra = state.Extra
+			hasCur = true
 		}
-		if state.Extra == nil {
-			state.Extra = make(map[string]string)
-		}
-		state.Extra[key] = value
-		states[questID] = state
+		curExtra[key] = value
 	}
 	if err := extras.Err(); err != nil {
 		return err

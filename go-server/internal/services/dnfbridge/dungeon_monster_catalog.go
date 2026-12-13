@@ -65,6 +65,21 @@ func (c *pvfDungeonMonsterCatalog) Count() int {
 	return len(c.paths)
 }
 
+// SetSharedDropCatalog 允许与 Service 级 pvfItemCatalog 共享同一份掉落/物品目录，
+// 避免启动期与运行期各自构建维护两份 ~78MiB+ 的重复目录与 itemCache。
+func (c *pvfDungeonMonsterCatalog) SetSharedDropCatalog(drops *pvfDungeonDropCatalog) {
+	if c == nil || drops == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.dropCatalogLoaded {
+		c.dropCatalog = drops
+		c.dropCatalogErr = nil
+		c.dropCatalogLoaded = true
+	}
+}
+
 func (c *pvfDungeonMonsterCatalog) Find(id int64) (dnfmonster.Monster, bool, error) {
 	if c == nil || c.source == nil {
 		return dnfmonster.Monster{}, false, errDungeonMonsterCatalogUnavailable

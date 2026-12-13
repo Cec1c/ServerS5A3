@@ -190,13 +190,15 @@ type Snapshot struct {
 }
 
 type CharacterEligibility struct {
-	StoryBooks                 StoryBooks
-	weddingPartner             string
-	Level                      int
-	Job                        int
-	GrowType                   int
-	epicRoadEvent350Enabled    bool
-	epicRoadEvent350Recognized bool
+	StoryBooks                      StoryBooks
+	weddingPartner                  string
+	Level                           int
+	Job                             int
+	GrowType                        int
+	epicRoadEvent350Enabled         bool
+	epicRoadEvent350Recognized      bool
+	bastetOrdealEvent2471Enabled    bool
+	bastetOrdealEvent2471Recognized bool
 }
 
 type EligibilityResult struct {
@@ -1280,7 +1282,9 @@ func (c *Catalog) definitionAcceptable(definition Definition, character Characte
 	}
 	_, alreadyActive := active[definition.ID]
 	allowedEpicRoad := character.epicRoadEvent350Recognized && (character.epicRoadEvent350Enabled || alreadyActive) && (definition.ID == 5578 || definition.ID == 5579)
-	if definition.ExposedByNPC == 0 || (definition.IsEvent && !allowedEpicRoad) || definition.HasCreatureRequirement || definition.HasExpertRequirement {
+	allowedBastetOrdeal := character.bastetOrdealEvent2471Recognized && (character.bastetOrdealEvent2471Enabled || alreadyActive) && (definition.ID == 8914 || definition.ID == 8915 || bastetOrdealTutorialQuest(definition))
+	allowedSpecialEvent := allowedEpicRoad || allowedBastetOrdeal
+	if definition.ExposedByNPC == 0 || (definition.IsEvent && !allowedSpecialEvent) || definition.HasCreatureRequirement || definition.HasExpertRequirement {
 		return false
 	}
 	grade := normalizeQuestTag(definition.Grade)
@@ -1288,7 +1292,7 @@ func (c *Catalog) definitionAcceptable(definition Definition, character Characte
 		return false
 	}
 	allowedWedding := weddingPreparationDefinition(definition) && character.weddingPartner != ""
-	if !(selectableGrade(grade) || allowedEpicRoad && grade == "special" || allowedWedding) || grade == "training" {
+	if !(selectableGrade(grade) || allowedSpecialEvent && grade == "special" || allowedWedding) || grade == "training" {
 		return false
 	}
 	if character.Level < definition.LevelMin || character.Level > definition.LevelMax {

@@ -8,6 +8,16 @@ import (
 
 // These are the current native consent-result codes, not CMD1032 codes.
 func currentWeddingConsentFailureCode(operation byte, err error) int32 {
+	if operation == 1 {
+		switch {
+		case errors.Is(err, wedding.ErrCooldown):
+			// Native CMD1033/NOTI998 op1 -6 maps to dstr 72983 (divorce/cancel cooldown).
+			return -6
+		case errors.Is(err, wedding.ErrEligibility):
+			// Native CMD1033/NOTI998 op1 -3 maps to dstr 72781 (engagement prerequisites).
+			return -3
+		}
+	}
 	if operation == 2 {
 		switch {
 		case errors.Is(err, wedding.ErrGold):

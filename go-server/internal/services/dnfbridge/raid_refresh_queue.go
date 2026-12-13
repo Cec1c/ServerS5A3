@@ -266,14 +266,14 @@ func (s *Service) runCurrentRaidRefresh(p *currentRaidRefresh) error {
 			}
 		}
 	}
-	if latest, ok := s.currentRaidRefreshSnapshot(p.peer, roster, true); ok && s.currentRaidAuthenticated(session) {
+	if latest, ok := s.currentRaidRefreshSnapshot(p.peer, roster, true); ok {
 		if err := s.sendCurrentRaidProgressProjection(session, latest, false, false); err != nil {
 			s.logGameEvent(session, "game-raid-roster-progress-send-failed", "raid_key", latest.RaidKey, "error", err)
 			result = errors.Join(result, err)
 		}
 	}
 	latest, ok := s.currentRaidRefreshSnapshot(p.peer, progress, true)
-	if !ok || !s.currentRaidAuthenticated(session) {
+	if !ok {
 		return result
 	}
 	err := s.sendCurrentRaidQueuedProgress(session, latest)

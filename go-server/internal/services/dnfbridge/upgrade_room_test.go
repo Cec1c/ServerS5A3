@@ -290,14 +290,13 @@ func TestUpgradeRoomEchoFailureIsOptInAndBounded(t *testing.T) {
 	}
 }
 
-func TestUpgradeRoomDefaultModeIsReferenceDropAndSendsNothing(t *testing.T) {
+func TestUpgradeRoomDefaultModeIsNativeAndOptOutWorks(t *testing.T) {
 	t.Setenv(upgradeRoomReplyModeEnv, "")
 	defaultOpts := optionsFromConfig(config.ServiceConfig{})
-	if defaultOpts.upgradeRoomReplyMode != upgradeRoomReplyReferenceDrop {
-		t.Fatalf("default optionsFromConfig upgradeRoomReplyMode = %q, want %q", defaultOpts.upgradeRoomReplyMode, upgradeRoomReplyReferenceDrop)
+	if defaultOpts.upgradeRoomReplyMode != upgradeRoomReplyNative {
+		t.Fatalf("default optionsFromConfig upgradeRoomReplyMode = %q, want %q", defaultOpts.upgradeRoomReplyMode, upgradeRoomReplyNative)
 	}
 
-	connection := &bufferConn{}
 	service := &Service{
 		options: options{
 			accountID:          "dnf:1",
@@ -305,34 +304,14 @@ func TestUpgradeRoomDefaultModeIsReferenceDropAndSendsNothing(t *testing.T) {
 			gameUpperBodyCodec: gameUpperBodyCodecPlain,
 		},
 	}
-	if got := service.upgradeRoomReplyMode(); got != upgradeRoomReplyReferenceDrop {
-		t.Fatalf("zero-value service.upgradeRoomReplyMode() = %q, want %q", got, upgradeRoomReplyReferenceDrop)
-	}
-	session := &gameSession{
-		conn:                connection,
-		connID:              "upgrade-room-default-off",
-		channel:             channelcatalog.Channel{ID: 253},
-		selectedCharacterID: 3,
-	}
-	handled, err := service.handleUpgradeRoomCommand(
-		session,
-		uint16(dnfenum.CmdPacketCreateUpgradeRoom),
-		append([]byte(nil), currentUpgradeRoomCreateRoomBody...),
-	)
-	if err != nil {
-		t.Fatalf("handleUpgradeRoomCommand error = %v", err)
-	}
-	if !handled {
-		t.Fatal("type 576 must be handled by the registered upgrade-room owner")
-	}
-	if got := connection.write.Bytes(); len(got) != 0 {
-		t.Fatalf("default reference_drop mode must not write a packet, wrote %x", got)
+	if got := service.upgradeRoomReplyMode(); got != upgradeRoomReplyNative {
+		t.Fatalf("zero-value service.upgradeRoomReplyMode() = %q, want %q", got, upgradeRoomReplyNative)
 	}
 
-	t.Setenv(upgradeRoomReplyModeEnv, "native")
-	nativeOpts := optionsFromConfig(config.ServiceConfig{})
-	if nativeOpts.upgradeRoomReplyMode != upgradeRoomReplyNative {
-		t.Fatalf("explicit native optionsFromConfig upgradeRoomReplyMode = %q, want %q", nativeOpts.upgradeRoomReplyMode, upgradeRoomReplyNative)
+	t.Setenv(upgradeRoomReplyModeEnv, "reference_drop")
+	offOpts := optionsFromConfig(config.ServiceConfig{})
+	if offOpts.upgradeRoomReplyMode != upgradeRoomReplyReferenceDrop {
+		t.Fatalf("explicit reference_drop optionsFromConfig upgradeRoomReplyMode = %q, want %q", offOpts.upgradeRoomReplyMode, upgradeRoomReplyReferenceDrop)
 	}
 }
 
@@ -341,12 +320,12 @@ func TestUpgradeRoomReplyModeNormalization(t *testing.T) {
 		value string
 		want  string
 	}{
-		{value: "", want: upgradeRoomReplyReferenceDrop},
-		{value: "unknown", want: upgradeRoomReplyReferenceDrop},
-		{value: "reference_drop", want: upgradeRoomReplyReferenceDrop},
-		{value: "off", want: upgradeRoomReplyReferenceDrop},
+		{value: "", want: upgradeRoomReplyNative},
+		{value: "unknown", want: upgradeRoomReplyNative},
 		{value: "native", want: upgradeRoomReplyNative},
 		{value: "ON", want: upgradeRoomReplyNative},
+		{value: "reference_drop", want: upgradeRoomReplyReferenceDrop},
+		{value: "off", want: upgradeRoomReplyReferenceDrop},
 		{value: "echo_failure", want: upgradeRoomReplyEchoFailure},
 		{value: "ACK", want: upgradeRoomReplyEchoFailure},
 	} {

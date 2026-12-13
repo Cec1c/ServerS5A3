@@ -1,0 +1,16 @@
+[package]
+name = "pvf-imgc"
+version = "0.1.0"
+edition = "2024"
+description = "Offline compiler that compiles DNF Script.pvf into a zero-copy mmap read-only binary image (PVFIMG01)."
+
+[dependencies]
+encoding_rs = "0.8"
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+sha2 = "0.10"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
