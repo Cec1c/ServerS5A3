@@ -68,6 +68,7 @@ type runtimeRaidMemberState struct {
 // attempted, so callers can keep publishing to the other survivors after one
 // socket write fails.
 type runtimePartyRaidExitProjection struct {
+	identity boundGameSessionCharacter
 	previous alignedcmd.PartyState
 	next     alignedcmd.PartyState
 	retired  bool
@@ -88,6 +89,7 @@ func (s *Service) leaveRuntimePartyForRaidExit(session *gameSession) (runtimePar
 	// reconnect or replacement session.
 	cached := runtimePartyStateSnapshot(session)
 	if cached.PartyID <= 0 || cached.PartyID >= int(^uint16(0)) {
+		s.logGameEvent(session, "game-raid-leave-party-sync-skipped", "char_id", identity.character, "cached_party_id", cached.PartyID, "reason", "no_valid_cached_party")
 		return runtimePartyRaidExitProjection{}, nil
 	}
 	manager := s.runtimePartyManagerForService()
@@ -96,6 +98,7 @@ func (s *Service) leaveRuntimePartyForRaidExit(session *gameSession) (runtimePar
 	}
 	before, found := manager.SnapshotByUser(identity.character, identity.generation)
 	if !found {
+		s.logGameEvent(session, "game-raid-leave-party-sync-skipped", "char_id", identity.character, "session_generation", identity.generation, "cached_party_id", cached.PartyID, "reason", "no_matching_session_membership")
 		return runtimePartyRaidExitProjection{}, nil
 	}
 	if before.ID != uint16(cached.PartyID) {
@@ -110,6 +113,7 @@ func (s *Service) leaveRuntimePartyForRaidExit(session *gameSession) (runtimePar
 	result := manager.LeaveExpected(identity.character, identity.generation, before.ID)
 	if !result.OK {
 		if result.Reason == "stale_session" || result.Reason == "not_in_party" || result.Reason == "stale_party" {
+			s.logGameEvent(session, "game-raid-leave-party-sync-skipped", "char_id", identity.character, "cached_party_id", cached.PartyID, "reason", result.Reason)
 			return runtimePartyRaidExitProjection{}, nil
 		}
 		return runtimePartyRaidExitProjection{}, fmt.Errorf("leave runtime party on raid exit: %s", result.Reason)
@@ -124,7 +128,8 @@ func (s *Service) leaveRuntimePartyForRaidExit(session *gameSession) (runtimePar
 		next = s.publishRuntimePartyMembershipSnapshot(result.Party)
 	}
 	return runtimePartyRaidExitProjection{
-		previous: before.StateFor(identity.character),
+		identity: identity,
+		previous: result.Previous.StateFor(identity.character),
 		next:     next,
 		retired:  result.Retired != nil,
 		changed:  true,
@@ -451,6 +456,18 @@ func (s *Service) finishOnlineRaidDeparture(session *gameSession, typ uint16, st
 			errs = append(errs, partyErr)
 		}
 	}
+	// Use the committed roster, not the snapshot taken before LeaveExpected.
+	// A kick can already have removed the waiting-area presence at this point.
+	localFirst := partyExit.changed && !currentDungeonSceneActive(session) &&
+		(wasAntonWaiting || currentTownSceneReady(session))
+	if localFirst {
+		current := s.currentPartyRetirementGuard(session, nil)
+		if _, err := s.sendLocalPartyDeparture(partyExit.identity, partyExit.previous, func() bool {
+			return s.boundGameSessionCharacterCurrent(partyExit.identity) && current()
+		}); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	// In the current ACK665 reader the flag means forced removal (B6C7),
 	// not an empty directory object. Its ordinary branch still executes
 	// 01A64B80 and clears both the own-raid key and cached object pointer.
@@ -464,7 +481,13 @@ func (s *Service) finishOnlineRaidDeparture(session *gameSession, typ uint16, st
 		}
 	} else {
 		if partyExit.changed {
-			if err := s.sendRuntimePartyMemberRemoved(session, sourceID, alignedcmd.PartyState{}); err != nil {
+			if localFirst {
+				if s.boundGameSessionCharacterCurrent(partyExit.identity) {
+					if err := s.broadcastCurrentPartyActorProjection(session, alignedcmd.PartyState{}, "runtime_party_member_removed"); err != nil {
+						errs = append(errs, err)
+					}
+				}
+			} else if err := s.sendRuntimePartyMemberRemoved(session, sourceID, alignedcmd.PartyState{}); err != nil {
 				errs = append(errs, err)
 			}
 			if err := s.broadcastRuntimePartyRaidExit(partyExit, sourceID, session); err != nil {
