@@ -320,11 +320,11 @@ func (leg *currentPartyUDPRelayLeg) learnedEndpointSnapshot() *net.UDPAddr {
 	if leg == nil {
 		return nil
 	}
-	p := leg.learnedPort.Load()
-	if p == 0 {
+	dst, ok := leg.learnedDestination()
+	if !ok {
 		return nil
 	}
-	return &net.UDPAddr{IP: net.IPv4(leg.binding.address[0], leg.binding.address[1], leg.binding.address[2], leg.binding.address[3]), Port: int(p)}
+	return net.UDPAddrFromAddrPort(dst)
 }
 
 func (r *currentPartyUDPRelay) probeListenerConn(port int) *net.UDPConn {

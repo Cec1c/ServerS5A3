@@ -1,6 +1,7 @@
 package dnfbridge
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"net"
@@ -14,6 +15,14 @@ import (
 const (
 	currentPartyUDPRelayMaxMembers  = 4
 	currentPartyUDPRelayMaxDatagram = 2048
+	// When a client sits behind multi-egress CGNAT or split-tunnel routing,
+	// its UDP egress IPv4 can differ from its game TCP IPv4. Require repeated
+	// non-empty datagrams from the same alternate IPv4 inside the handshake
+	// window before locking the leg to that alternate IPv4, so single stray
+	// packets or scans are still rejected while real CGNAT peers connect
+	// automatically. An authoritative TCP-IPv4 datagram always takes precedence.
+	currentPartyUDPRelayAlternateConfirmPackets = 2
+	currentPartyUDPRelayAlternateConfirmWindow  = 5 * time.Second
 )
 
 // currentPartyUDPRelayBinding is one authenticated half of a party transport.
@@ -66,9 +75,16 @@ type currentPartyUDPRelayLeg struct {
 	writeDeadline atomic.Int64 // nanoseconds since currentPartyRelayClockOrigin
 	deadlineMu    sync.Mutex   // serialize refreshes from concurrent initial datagram drains
 	opposite      atomic.Pointer[currentPartyUDPRelayLeg]
-	retired       atomic.Bool
-	learnedPort   atomic.Uint32 // IP is the immutable authenticated binding address
-	traffic       relayTraffic
+	retired atomic.Bool
+	// learnedAddr packs (uint64(ipv4BE) << 16) | uint64(port) so forwarding
+	// readers observe a consistent IPv4+port atomically without tearing.
+	// learnedFromTCP is set once a packet from binding.address (TCP IPv4) is
+	// observed, locking the leg to TCP IPv4 and rejecting alternate IPv4s.
+	learnedAddr     atomic.Uint64
+	learnedFromTCP  atomic.Bool
+	loggedAlternate atomic.Bool
+	learnedPort     atomic.Uint32 // mirrors learned port; legacy test writes fallback to binding.address
+	traffic         relayTraffic
 	// Owned by the single reportTraffic loop; packet readers only update atomics.
 	lastReportedDiagnostics [6]uint64
 	initial                 [4]relayInitialDatagram
@@ -210,16 +226,70 @@ func (leg *currentPartyUDPRelayLeg) relayLegStatsSnapshot() relayLegStats {
 		MissingOppositeLeg:    leg.missingOppositeLeg + leg.traffic.missing.Load(),
 		UnlearnedPeerEndpoint: leg.unlearnedPeerEndpoint + leg.traffic.unlearned.Load(),
 
-		EndpointKnown: leg.learnedPort.Load() != 0,
+		EndpointKnown: leg.hasLearnedEndpoint(),
 		RateLimited:   leg.traffic.limited.Load(), WriteFailed: leg.traffic.failed.Load(),
 	}
 	if leg.learnedEndpoint != nil {
 		stats.LearnedEndpoint = leg.learnedEndpoint.String()
 	}
-	if port := leg.learnedPort.Load(); port != 0 {
-		stats.LearnedEndpoint = netip.AddrPortFrom(netip.AddrFrom4(leg.binding.address), uint16(port)).String()
+	if dst, ok := leg.learnedDestination(); ok {
+		stats.LearnedEndpoint = dst.String()
 	}
 	return stats
+}
+
+func packCurrentPartyUDPRelayAddrPort(ap netip.AddrPort) ([4]byte, uint32, uint64, bool) {
+	if !ap.IsValid() || ap.Port() == 0 {
+		return [4]byte{}, 0, 0, false
+	}
+	addr := ap.Addr().Unmap()
+	if !addr.Is4() {
+		return [4]byte{}, 0, 0, false
+	}
+	ip4 := addr.As4()
+	ipU32 := binary.BigEndian.Uint32(ip4[:])
+	return ip4, ipU32, (uint64(ipU32) << 16) | uint64(ap.Port()), true
+}
+
+func unpackCurrentPartyUDPRelayAddrPort(packed uint64) (netip.AddrPort, bool) {
+	if packed == 0 {
+		return netip.AddrPort{}, false
+	}
+	var ip4 [4]byte
+	binary.BigEndian.PutUint32(ip4[:], uint32(packed>>16))
+	port := uint16(packed & 0xffff)
+	if port == 0 {
+		return netip.AddrPort{}, false
+	}
+	return netip.AddrPortFrom(netip.AddrFrom4(ip4), port), true
+}
+
+func (leg *currentPartyUDPRelayLeg) learnedDestination() (netip.AddrPort, bool) {
+	if leg == nil {
+		return netip.AddrPort{}, false
+	}
+	if packed := leg.learnedAddr.Load(); packed != 0 {
+		return unpackCurrentPartyUDPRelayAddrPort(packed)
+	}
+	if port := leg.learnedPort.Load(); port != 0 {
+		return netip.AddrPortFrom(netip.AddrFrom4(leg.binding.address), uint16(port)), true
+	}
+	return netip.AddrPort{}, false
+}
+
+func (leg *currentPartyUDPRelayLeg) hasLearnedEndpoint() bool {
+	if leg == nil {
+		return false
+	}
+	return leg.learnedAddr.Load() != 0 || leg.learnedPort.Load() != 0
+}
+
+func (leg *currentPartyUDPRelayLeg) hasAlternateSource() bool {
+	if leg == nil || leg.learnedFromTCP.Load() {
+		return false
+	}
+	dst, ok := leg.learnedDestination()
+	return ok && dst.Addr().Is4() && dst.Addr().As4() != leg.binding.address
 }
 
 // formatCurrentPartyUDPRelayIPv4 把 binding 里的 4 字节地址格式化成日志用的点分十进制。
@@ -662,6 +732,9 @@ func (r *currentPartyUDPRelay) readLoop(leg *currentPartyUDPRelayLeg) {
 	var buffer [currentPartyUDPRelayMaxDatagram]byte
 	window := time.Now()
 	packets, empty := 0, 0
+	var candidateIP [4]byte
+	var candidateSeenAt time.Time
+	candidateCount := 0
 	for {
 		n, source, err := leg.conn.ReadFromUDPAddrPort(buffer[:])
 		if err != nil || leg.retired.Load() {
@@ -684,19 +757,58 @@ func (r *currentPartyUDPRelay) readLoop(leg *currentPartyUDPRelayLeg) {
 			leg.traffic.limited.Add(1)
 			continue
 		}
-		if !source.Addr().Is4() || source.Addr().As4() != leg.binding.address {
+		srcIP, srcIPU32, packed, ok := packCurrentPartyUDPRelayAddrPort(source)
+		if !ok {
 			leg.traffic.rejected.Add(1)
 			continue
 		}
+		if srcIP == leg.binding.address {
+			// Authoritative game TCP IPv4 always wins and locks the leg.
+			if leg.learnedAddr.Load() != packed {
+				leg.learnedAddr.Store(packed)
+				leg.learnedPort.Store(uint32(source.Port()))
+			}
+			if !leg.learnedFromTCP.Load() {
+				leg.learnedFromTCP.Store(true)
+			}
+		} else {
+			if leg.learnedFromTCP.Load() {
+				leg.traffic.rejected.Add(1)
+				continue
+			}
+			if prev := leg.learnedAddr.Load(); prev != 0 {
+				if uint32(prev>>16) != srcIPU32 {
+					leg.traffic.rejected.Add(1)
+					continue
+				}
+				if prev != packed {
+					leg.learnedAddr.Store(packed)
+					leg.learnedPort.Store(uint32(source.Port()))
+				}
+			} else {
+				if srcIP == candidateIP && now.Sub(candidateSeenAt) <= currentPartyUDPRelayAlternateConfirmWindow {
+					candidateCount++
+				} else {
+					candidateIP = srcIP
+					candidateSeenAt = now
+					candidateCount = 1
+				}
+				if candidateCount < currentPartyUDPRelayAlternateConfirmPackets {
+					leg.traffic.rejected.Add(1)
+					continue
+				}
+				leg.learnedAddr.Store(packed)
+				leg.learnedPort.Store(uint32(source.Port()))
+			}
+		}
 		leg.traffic.received.Add(1)
-		leg.learnedPort.Store(uint32(source.Port()))
 		r.flushInitial(leg, now)
 		opposite := leg.opposite.Load()
 		if opposite == nil || opposite.retired.Load() {
 			leg.traffic.missing.Add(1)
 			continue
 		}
-		if opposite.learnedPort.Load() == 0 {
+		if !opposite.hasLearnedEndpoint() {
 			leg.traffic.unlearned.Add(1)
 			for i := range opposite.initial {
 				slot := &opposite.initial[i]
@@ -717,7 +829,7 @@ func (r *currentPartyUDPRelay) readLoop(leg *currentPartyUDPRelayLeg) {
 }
 
 func (r *currentPartyUDPRelay) flushInitial(target *currentPartyUDPRelayLeg, now time.Time) {
-	if target.learnedPort.Load() == 0 {
+	if !target.hasLearnedEndpoint() {
 		return
 	}
 	for i := range target.initial {
@@ -732,8 +844,8 @@ func (r *currentPartyUDPRelay) forwardDatagram(from, to *currentPartyUDPRelayLeg
 	if from.retired.Load() || to.retired.Load() || from.opposite.Load() != to {
 		return
 	}
-	port := to.learnedPort.Load()
-	if port == 0 {
+	dst, ok := to.learnedDestination()
+	if !ok {
 		return
 	}
 	// A stale writer owns only its old socket. Close fails it naturally, and
@@ -744,7 +856,7 @@ func (r *currentPartyUDPRelay) forwardDatagram(from, to *currentPartyUDPRelayLeg
 		}
 		return
 	}
-	if _, err := to.conn.WriteToUDPAddrPort(payload, netip.AddrPortFrom(netip.AddrFrom4(to.binding.address), uint16(port))); err != nil {
+	if _, err := to.conn.WriteToUDPAddrPort(payload, dst); err != nil {
 		to.writeDeadline.Store(0)
 		if !from.retired.Load() && !to.retired.Load() && from.opposite.Load() == to && !errors.Is(err, net.ErrClosed) {
 			from.traffic.failed.Add(1)
@@ -825,6 +937,18 @@ func (r *currentPartyUDPRelay) reportTrafficTick(last map[*currentPartyUDPRelayL
 	active := make(map[*currentPartyUDPRelayLeg]struct{}, len(legs))
 	for _, leg := range legs {
 		active[leg] = struct{}{}
+		if leg.hasAlternateSource() && !leg.loggedAlternate.Swap(true) {
+			if dst, ok := leg.learnedDestination(); ok {
+				r.log("party UDP relay alternate source learned",
+					"party_id", leg.key.partyID,
+					"owner_id", leg.key.ownerID,
+					"peer_id", leg.key.peerID,
+					"leg_listen_port", leg.port,
+					"expected", formatCurrentPartyUDPRelayIPv4(leg.binding.address),
+					"learned_ip", dst.Addr().String(),
+					"learned_port", dst.Port())
+			}
+		}
 		t := &leg.traffic
 		cur := relayTrafficCounts{
 			empty:     t.empty.Load(),
@@ -846,7 +970,7 @@ func (r *currentPartyUDPRelay) reportTrafficTick(last map[*currentPartyUDPRelayL
 			continue
 		}
 		peerLearned := false
-		if opp := leg.opposite.Load(); opp != nil && opp.learnedPort.Load() != 0 {
+		if opp := leg.opposite.Load(); opp != nil && opp.hasLearnedEndpoint() {
 			peerLearned = true
 		}
 		r.log("party UDP relay traffic summary",
@@ -926,6 +1050,7 @@ func (r *currentPartyUDPRelay) logLegClosure(legs []*currentPartyUDPRelayLeg, re
 	}
 	var received, forwarded, bytes, empty, rejected, unlearned, limited, failed, missing uint64
 	idle := 0
+	alternateSourceLegs := 0
 	for _, leg := range legs {
 		st := leg.relayLegStatsSnapshot()
 		received += st.Received
@@ -940,8 +1065,12 @@ func (r *currentPartyUDPRelay) logLegClosure(legs []*currentPartyUDPRelayLeg, re
 		if st.Received == 0 {
 			idle++
 		}
+		if leg.hasAlternateSource() {
+			alternateSourceLegs++
+		}
 	}
 	r.log("party UDP relay legs closed", "party_id", legs[0].key.partyID, "reason", reason, "closed_legs", len(legs), "idle_legs", idle,
+		"alternate_source_legs", alternateSourceLegs,
 		"received_datagrams", received, "leg_forwarded_datagrams", forwarded, "forwarded_bytes", bytes, "empty_payload", empty, "source_mismatch", rejected,
 		"unlearned_peer_endpoint", unlearned, "rate_limited", limited, "write_failed", failed,
 		"rejected_source_datagrams", rejected, "dropped_empty_datagrams", empty,
