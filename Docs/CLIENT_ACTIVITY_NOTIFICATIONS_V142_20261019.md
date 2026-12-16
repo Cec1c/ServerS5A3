@@ -1,5 +1,7 @@
 # v142 活动相关通知接收位候选
 
+> 历史验证记录：本页所述旧探针已退役，命令保留用于追溯；实现见 [verify_client_activity_notifications.py](https://github.com/Cec1c/ServerS5A3/blob/b2e223d344c35099aa6ebfd78b8633b8bf089bb4/scripts/verify_client_activity_notifications.py)、[verify_client_item_use_count_1303.py](https://github.com/Cec1c/ServerS5A3/blob/b2e223d344c35099aa6ebfd78b8633b8bf089bb4/scripts/verify_client_item_use_count_1303.py)。
+
 输入是完整 v141 `26abf551753c2745c2e5b349fb24336422a189187ff847c995e0df9a68871079`，输出 `b86000548b09bf438b666b807429c56120130e35f5c89fed4b001da9f4c392ca`，长度均为 111812608 字节。只改变原接收位图的 1303、1386、1455 三位与 Windows PE checksum；不包含尚未发布的 296/812 候选。
 
 `deploy/client/activity_receive_gate.py` 固定完整输入摘要、门控指令、位图、操作号上限和精确文件改动范围；拒绝重复应用与覆盖输入。门控对所有报文类别共用，不能将新增位描述为仅影响 class0。

@@ -1,5 +1,7 @@
 # v144：超时空战况初始化与快照恢复
 
+> 历史验证记录：本页所述旧探针已退役，命令保留用于追溯；实现见 [verify_raid_board_v144.py](https://github.com/Cec1c/ServerS5A3/blob/b2e223d344c35099aa6ebfd78b8633b8bf089bb4/scripts/verify_raid_board_v144.py)。
+
 输入为已发布v143，SHA256 `1ea94c7db46996cffa940ef50551fd912808f854656487c5664b388098cf7d88`，111812608字节。输出v144，SHA256 `6810d2130fd12849cbcccac1c627ec9eb243961a5b6e179b8de4710115ffbabd`，111816704字节。
 
 ## 修复行为

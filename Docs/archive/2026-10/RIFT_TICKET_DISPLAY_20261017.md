@@ -20,8 +20,8 @@
 命令：
 
 ```text
-python scripts/client/patch_rift_ticket_v121.py --input <v121 DNF.exe> --output <new DNF.exe>
-DNF_RIFT_INPUT_EXE=<v121 path> DNF_RIFT_CANDIDATE_EXE=<new path> python scripts/client/test_patch_rift_ticket_v121.py
+python scripts/client/archive/patch_rift_ticket_v121.py --input <v121 DNF.exe> --output <new DNF.exe>
+DNF_RIFT_INPUT_EXE=<v121 path> DNF_RIFT_CANDIDATE_EXE=<new path> python scripts/client/archive/test_patch_rift_ticket_v121.py
 ```
 
 EXE候选另行作为preview发布；本仓不提交二进制。PVF、其他客户端补丁、接收门和后端运行行为保持。发布、完整检查、线上MR状态和实机验收必须查看外部Round40回执，不从本说明推定已部署或已验收。夏日券只完成物品/类型/分组定位，未修复。梅娅仍待原现场复测。

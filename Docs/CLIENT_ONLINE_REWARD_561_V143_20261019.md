@@ -1,5 +1,7 @@
 # v143：561 在线时长奖励通知接收位
 
+> 历史验证记录：本页所述旧探针已退役，命令保留用于追溯；实现见 [verify_client_online_reward_561.py](https://github.com/Cec1c/ServerS5A3/blob/b2e223d344c35099aa6ebfd78b8633b8bf089bb4/scripts/verify_client_online_reward_561.py)。
+
 基于已发布 v142，开启现有共享门控的 561 位并重算 PE checksum。完整输入 SHA256 为 `b86000548b09bf438b666b807429c56120130e35f5c89fed4b001da9f4c392ca`，输出为 `1ea94c7db46996cffa940ef50551fd912808f854656487c5664b388098cf7d88`，两者均 111812608 字节。位图文件偏移 111747910 从 `01` 变为 `03`，checksum 文件偏移 392 从 111843988 变为 111843990；其余字节相同。v142 的 1303、1386、1455 以及既有 108、1206 保留。
 
 ## 已验证的消费者

@@ -1,5 +1,7 @@
 # QST-005：远程通话装置没有效果
 
+> 历史验证记录：本页所述旧探针已退役，命令保留用于追溯；实现见 [verify_client_image_communication_475.py](https://github.com/Cec1c/ServerS5A3/blob/b2e223d344c35099aa6ebfd78b8633b8bf089bb4/scripts/verify_client_image_communication_475.py)。
+
 ## 结论与范围
 
 “神秘的魔刹石”需要通过米娅的远程通信菜单打开梅尔文对话。匹配资产确认了两个独立缺口：服务端只有 COMMAND475 枚举，没有处理器；V124 虽有对应原生读写函数，接收过滤位图却拒绝475。补服务端回包仍会被该客户端过滤，单独开放客户端也没有扣费和应答来源。

@@ -2,7 +2,7 @@
 
 日期：2026-10-11（香港）。
 
-在线仓库：[16ww/servers5a3](https://gitgud.io/16ww/servers5a3)，完整3,356文件源码已合并`master`，源码提交为[22960444](https://gitgud.io/16ww/servers5a3/-/commit/22960444f648a4f2f5bcc7b8a3fbe7086eebc5cc)。此前已验收项目及对应“已合并”状态详见[在线仓库与验收交接](ACCEPTANCE_HANDOFF.md)。
+在线仓库：[16ww/servers5a3](https://gitgud.io/16ww/servers5a3)，完整3,356文件源码已合并`master`，源码提交为[22960444](https://gitgud.io/16ww/servers5a3/-/commit/22960444f648a4f2f5bcc7b8a3fbe7086eebc5cc)。此前已验收项目及对应“已合并”状态详见[在线仓库与验收交接](https://github.com/Cec1c/ServerS5A3/blob/b2e223d344c35099aa6ebfd78b8633b8bf089bb4/Docs/ACCEPTANCE_HANDOFF.md)。
 
 ## 范围
 

@@ -19,9 +19,9 @@
 | D02–D04 | 设备完整恢复、VB/IB 失败与重试、渲染空对象保护和纹理回退 | `client/party-render/build_blackscreen.py` |
 | D05 | 修改白名单、12 挂点反汇编、恢复计数与原生指令仿真 | `client/party-render/verify_*.py` |
 | D06 | c2→D798→D777→FE6 来源范围、稳定区核验和固定输出包装器 | `client/party-render/lineage/`、`build_formal_release.py` |
-| 追加组队/模型 | 名单前 actor 准备、中继绑定、原生准入重试、加载快照、跨场景资料预算、初始读条回城守卫、团本成员定向外观与预算过期名单交付 | [服务端方案](PARTY_MODEL_LIFECYCLE_20261127.md) |
+| 追加组队/模型 | 名单前 actor 准备、中继绑定、原生准入重试、加载快照、跨场景资料预算、初始读条回城守卫、团本成员定向外观与预算过期名单交付 | [服务端方案](../../PARTY_MODEL_LIFECYCLE_20261127.md) |
 
-表中的服务端文件位于 `go-server/internal/services/dnfbridge/` 或列出的 `go-server/internal/modules/dnf/` 子目录，客户端路径相对 [原生配方](../resource-recipes/20261127-selected-public/client/README.md)。
+表中的服务端文件位于 `go-server/internal/services/dnfbridge/` 或列出的 `go-server/internal/modules/dnf/` 子目录，客户端路径相对 [原生配方](../../../resource-recipes/20261127-selected-public/client/README.md)。
 
 ## 公开交付边界
 
