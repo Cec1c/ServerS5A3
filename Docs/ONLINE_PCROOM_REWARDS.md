@@ -1,5 +1,7 @@
 # 每日在线四档与累计四档奖励
 
+> 历史验证记录：本页所述旧探针已退役，命令保留用于追溯；实现见 [verify_online_panel_v146.py](https://github.com/Cec1c/ServerS5A3/blob/b2e223d344c35099aa6ebfd78b8633b8bf089bb4/scripts/verify_online_panel_v146.py)、[verify_pcroom_632_v143.py](https://github.com/Cec1c/ServerS5A3/blob/b2e223d344c35099aa6ebfd78b8633b8bf089bb4/scripts/verify_pcroom_632_v143.py)。
+
 原有2347方案只初始化小进度条。现用资源的每日四档、累计四档及奖励详情属于PCRoomTimePoint原生面板，使用活动228、class0/561状态和class1/632查询/领取。
 
 ## 配置与发奖

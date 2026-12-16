@@ -1,5 +1,7 @@
 # 史诗制作目标切换应答1416配套客户端
 
+> 历史验证记录：本页所述旧探针已退役，命令保留用于追溯；实现见 [verify_client_epic_target_change_1416.py](https://github.com/Cec1c/ServerS5A3/blob/b2e223d344c35099aa6ebfd78b8633b8bf089bb4/scripts/verify_client_epic_target_change_1416.py)。
+
 当前v113 EXE（b5b4642f…bad9）消息过滤函数6e83610、bitmap6e92300未放行1416。当前COMMAND注册链B21915 push B210D0、B2191A push588、B21926 call251E1C0；helper内2524210为COMMAND单例，进入25242A0存表。1354是另一个NOTI状态包，不混用同号不同分类。
 
 2026-10-16T17:17:09.782776421Z（香港次日01:17:09），角色47实际change-applied，wire_opcode1416，目标101030760；该角色先前1354目标101040510、charge1000，17:18:42重新进入后1354目标已经101030760。只读日志证明服务端已保存切换。01:18:21的target0属于角色1，不是角色47被清零；该精确01:18窗口没有1415..1419请求，不能把此次修复扩大为首次选目标全路径已证。

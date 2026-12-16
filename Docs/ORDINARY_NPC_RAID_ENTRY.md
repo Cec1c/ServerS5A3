@@ -1,5 +1,7 @@
 # 普通假面骑士模型与默认团本页
 
+> 历史验证记录：本页所述旧探针已退役，命令保留用于追溯；实现见 [verify_npc_raid_tab_v147.py](https://github.com/Cec1c/ServerS5A3/blob/b2e223d344c35099aa6ebfd78b8633b8bf089bb4/scripts/verify_npc_raid_tab_v147.py)。
+
 普通入口 NPC 20491 与团本任务 NPC 20315 使用独立定义。普通入口只提供 `[select channel window]`，团本创建、商店和任务目标保持在原定义；活动2449、任务8641及原生频道资格检查继续执行。
 
 普通定义应位于 `npc/` 根目录，使用与原定义相同的 `Animation/GContents/20180619_Fiendwar/Mask_knight.ani` 引用。若把原定义复制到 `npc/custom/`，按文件目录解析的动画路径会变成不存在的 `npc/custom/animation/...`。只查 `npc/animation/...` 存在，不能证明子目录 NPC 的资源闭包。将定义映射回根目录，同时保留模型和地图坐标，可使固定NPC根和相对文件目录两种解析都落到已有动画。原始IMG的16个引用帧可解码；真人画面仍须验收。

@@ -331,7 +331,7 @@ R/M源码完整映射仍3449项；345完整bridge默认core为5635 PASS、0 FAIL
 
 本机组合 56 核心 **8560 PASS / 0 FAIL / 774 环境 SKIP**，指定真实 PVF 专项 **396 PASS / 0 FAIL / 1 独立资产 SKIP**，go list、规定范围 vet 和 Windows/Linux 各三个程序构建通过；完整历史 PVF 失败仍保留。详细源码验证见 [D33_SOURCE_VALIDATION56.json](D33_SOURCE_VALIDATION56.json)。
 
-远端流水线 [164529](https://gitgud.io/16ww/servers5a3/-/pipelines/164529) 和 [164570](https://gitgud.io/16ww/servers5a3/-/pipelines/164570) 均因没有匹配 Runner 而失败，构建脚本没有执行；本机结果不替代远端 CI。最新执行器状态和处理条件见 [CI_STATUS.md](CI_STATUS.md)。
+远端流水线 [164529](https://gitgud.io/16ww/servers5a3/-/pipelines/164529) 和 [164570](https://gitgud.io/16ww/servers5a3/-/pipelines/164570) 均因没有匹配 Runner 而失败，构建脚本没有执行；本机结果不替代远端 CI。最新执行器状态和处理条件见 [CI_STATUS.md](https://github.com/Cec1c/ServerS5A3/blob/b2e223d344c35099aa6ebfd78b8633b8bf089bb4/Docs/CI_STATUS.md)。
 
 子代理并发上限仍为 4，包含后代，固定复用 Hilbert、Turing、Ampere、Hubble；主代理负责实际客户端、整合、测试和在线同步。现场收据、安全投影及玩家数据留在本地调查资料，未随此文档上传。
 

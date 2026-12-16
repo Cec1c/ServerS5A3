@@ -1,5 +1,7 @@
 # D33 技能选项（锁定 / CD 提示）字段取证与保存回放可观测性
 
+> 历史验证记录：本页所述旧探针已退役，命令保留用于追溯；实现见 [verify_client_skill_option_words.py](https://github.com/Cec1c/ServerS5A3/blob/b2e223d344c35099aa6ebfd78b8633b8bf089bb4/scripts/verify_client_skill_option_words.py)。
+
 > 本文环境地址、账号和工具链路径已脱敏；示例地址不表示当前部署目标。
 
 2026-10-14，装备席。覆盖 DOC-060、DOC-114 与 DOC-053 里的三条技能设置症状（技能锁定重选重置、攻击类型物理/魔法重选变普通、CD 提示重选需再激活）。**不关闭任何 DOC 条目**：源码与受控回归不等于实机验收。
