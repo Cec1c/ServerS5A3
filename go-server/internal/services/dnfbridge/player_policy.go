@@ -167,8 +167,30 @@ func (a *accountAPIServer) takeRegistrationSlot(ctx context.Context, tx *sql.Tx,
 	return err
 }
 
+// 记录精简脱敏的认证拒绝分支（绝不输出令牌、口令、原始包体、IP 或底层 provider 错误文本）。
+func (s *Service) logPlayerAuthenticationRejected(session *gameSession, stage string, extra ...any) {
+	if s == nil {
+		return
+	}
+	connID := ""
+	channelID := 0
+	if session != nil {
+		connID = session.connID
+		channelID = session.channel.ID
+	}
+	fields := make([]any, 0, 6+len(extra))
+	fields = append(fields, "conn_id", connID, "channel_id", channelID, "stage", stage)
+	fields = append(fields, extra...)
+	s.logWarn("dnfbridge player authentication rejected", fields...)
+}
+
 func (s *Service) authenticatePlayer(session *gameSession, token string) error {
-	if token == "" || s.accountAPI == nil {
+	if token == "" {
+		s.logPlayerAuthenticationRejected(session, "empty_token")
+		return errPlayerAuthentication
+	}
+	if s.accountAPI == nil {
+		s.logPlayerAuthenticationRejected(session, "account_api_unavailable")
 		return errPlayerAuthentication
 	}
 	a := s.accountAPI
@@ -181,15 +203,26 @@ func (s *Service) authenticatePlayer(session *gameSession, token string) error {
 	var account, device string
 	query := "SELECT t.account_id, p.device FROM " + a.loginTokenTable() + " t JOIN " + a.table + "_player_tokens p ON BINARY p.token=BINARY t.token LEFT JOIN " + a.table + "_player_accounts a ON BINARY a.account_id=BINARY t.account_id WHERE t.token=? AND t.expires_at > ? AND COALESCE(a.disabled,0)=0"
 	if err := a.db.QueryRowContext(ctx, query, token, time.Now()).Scan(&account, &device); err != nil {
+		s.logPlayerAuthenticationRejected(session, "token_query_failed", "sql_no_rows", errors.Is(err, sql.ErrNoRows))
 		return errPlayerAuthentication
 	}
 	if err := a.checkModeration(ctx, account, session.clientIP); err != nil {
+		s.logPlayerAuthenticationRejected(session, "moderation_denied")
 		return errPlayerAuthentication
 	}
 	if err := a.requireQQBinding(ctx, account, false); err != nil {
+		s.logPlayerAuthenticationRejected(session, "qq_binding_denied")
 		return errPlayerAuthentication
 	}
 	if err := s.playerAdmission.attachLocked(account, device, token, session, s.options.playerMaxOnline, time.Now()); err != nil {
+		if errors.Is(err, errPlayerAuthentication) {
+			lease := s.playerAdmission.leases[account]
+			tokenMismatch := lease != nil && lease.token != token
+			deviceMismatch := lease != nil && lease.device != device
+			s.logPlayerAuthenticationRejected(session, "admission_lease_mismatch",
+				"token_mismatch", tokenMismatch,
+				"device_mismatch", deviceMismatch)
+		}
 		return err
 	}
 	// Bind through the existing authoritative token path; strict mode always
