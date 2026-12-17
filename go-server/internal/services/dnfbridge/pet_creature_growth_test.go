@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"testing"
 
+	"longheng.io/server/internal/modules/dnf/creaturestate"
 	dnfpet "longheng.io/server/internal/modules/dnf/pet"
 	repo "longheng.io/server/internal/modules/dnf/repository"
 	"longheng.io/server/internal/modules/dnf/repository/memory"
@@ -26,6 +27,8 @@ func TestCurrentCreatureGrowthUpgradeModel(t *testing.T) {
 		"100330624\t`creature/chn_mechanic/chn_mechanic_3_0_0_100330624.equ`\n" +
 		"100330625\t`creature/chn_mechanic/chn_mechanic_4_0_0_100330625.equ`\n" +
 		"100330626\t`creature/chn_mechanic/chn_mechanic_5_physical_1_100330626.equ`\n"
+	source["equipment/creature/chn_mechanic/chn_mechanic_5_physical_1_100330626.equ"] =
+		"[name] `迷你战争领主`\n[equipment type] `[creature]`\n"
 	source["stackable/stackable.lst"] = "2683441 `cash/growth/ore.stk`\n"
 	source["stackable/cash/growth/ore.stk"] = "[action type]\n\t`[creature growth]`\t0\t1\t1\t2\t3\n"
 
@@ -46,7 +49,15 @@ func TestCurrentCreatureGrowthUpgradeModel(t *testing.T) {
 		r.Character.Save(ctx, repo.CharacterRecord{CharacterID: "19", AccountID: "dnf:1"}),
 		r.Inventory.Save(ctx, repo.InventoryRecord{CharacterID: "19", Slots: map[string]repo.ItemStack{
 			"0:80": {ItemID: oreItem, Count: 100},
-			"7:6":  {ItemID: petStage4, Count: 1},
+			"7:6": {ItemID: petStage4, Count: 1, Extra: map[string]string{
+				"creature_serial_or_handle": "7", "creature_key": "7",
+				"item_kind": "equipment", "equipment_type": "[creature]",
+				"pvf_path": "equipment/creature/chn_mechanic/chn_mechanic_4_0_0_100330625.equ",
+			}},
+		}}),
+		// 宠物记录（dnf_pet_entries）必须与背包同步，否则 ReconcileInventory 会拒绝全部宠物操作。
+		r.Pet.Save(ctx, repo.PetRecord{CharacterID: "19", Entries: map[string]repo.PetEntry{
+			"7": {PetKey: "7", CreatureKey: 7, ItemID: petStage4, SourceListType: 7, SourceSlotIndex: 6},
 		}}),
 	} {
 		if e != nil {
@@ -86,6 +97,20 @@ func TestCurrentCreatureGrowthUpgradeModel(t *testing.T) {
 	}
 	if got := bag.Slots["7:6"].ItemID; got != petCPhysical {
 		t.Fatalf("pet item=%d want %d", got, petCPhysical)
+	}
+	if got := bag.Slots["7:6"].Extra["pvf_path"]; got != "equipment/creature/chn_mechanic/chn_mechanic_5_physical_1_100330626.equ" {
+		t.Fatalf("pet pvf_path=%q", got)
+	}
+	petRecord, petFound, err := r.Pet.Load(ctx, "19")
+	if err != nil || !petFound {
+		t.Fatalf("load pet record: found=%v err=%v", petFound, err)
+	}
+	if got := petRecord.Entries["7"].ItemID; got != petCPhysical {
+		t.Fatalf("pet entry item=%d want %d (pet_entries must sync with inventory)", got, petCPhysical)
+	}
+	// 修复后应能通过 creaturestate 的一致性校验（之前这里就是失败点）。
+	if _, err := creaturestate.ReconcileInventory(ctx, "19", r.Inventory, r.Equipment, r.Pet); err != nil {
+		t.Fatalf("reconcile after growth: %v", err)
 	}
 	if conn.write.Len() == 0 {
 		t.Fatal("no ACK/item refresh packets sent")

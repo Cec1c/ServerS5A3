@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"math/rand"
 	"strconv"
+	"strings"
 	"time"
 
 	"golang.org/x/text/encoding/simplifiedchinese"
@@ -113,7 +114,7 @@ func (s *Service) handleCurrentCreatureGrowth(p *gameSession, body []byte) (bool
 	}
 
 	var result creatureGrowthCommitResult
-	err = s.withCurrentCreatureGrowthSettlement(ctx, p, func(bag *dnfrepo.InventoryRecord) error {
+	err = s.withCurrentCreatureGrowthSettlement(ctx, p, func(tx dnfrepo.Group, characterID string, bag *dnfrepo.InventoryRecord) error {
 		materialKey := inventorySlotKey(listType, sourceSlot)
 		material, found := bag.Slots[materialKey]
 		if !found || material.ItemID <= 0 {
@@ -149,9 +150,26 @@ func (s *Service) handleCurrentCreatureGrowth(p *gameSession, body []byte) (bool
 			return rejectGrowth(fmt.Sprintf("宠物升级失败：矿石不足，需要 %d 个，当前 %d 个。", required, material.Count),
 				fmt.Errorf("insufficient material: have=%d need=%d", material.Count, required))
 		}
+		// 新型号的装备定义（取 pvf_path 用；同时确认 PVF 可解析该型号）。
+		newDefinition, definitionErr := petCatalog.ResolveCreature(next.NextItemID)
+		if definitionErr != nil || strings.TrimSpace(newDefinition.PVFPath) == "" {
+			return rejectGrowth("宠物升级失败：新型号数据不可用。",
+				fmt.Errorf("resolve next creature item=%d: %v", next.NextItemID, definitionErr))
+		}
+		// 同步 dnf_pet_entries 的 ItemID：否则 creaturestate.ReconcileInventory 会以
+		// serial/pet_item/inventory_item 不一致拒绝该角色全部宠物操作（2026-12-17 193）。
+		if syncErr := syncCreatureGrowthPetEntry(ctx, tx, characterID, pet, next.NextItemID); syncErr != nil {
+			return rejectGrowth("宠物升级失败：宠物记录同步失败。", syncErr)
+		}
 		// 先换宠物再扣材料；任一步失败由事务整体回滚。
 		updatedPet := pet
 		updatedPet.ItemID = next.NextItemID
+		updatedExtra := make(map[string]string, len(pet.Extra)+1)
+		for key, value := range pet.Extra {
+			updatedExtra[key] = value
+		}
+		updatedExtra["pvf_path"] = newDefinition.PVFPath
+		updatedPet.Extra = updatedExtra
 		bag.Slots[petKey] = updatedPet
 		material.Count -= int64(required)
 		bag.Slots[materialKey] = material
@@ -213,7 +231,7 @@ type creatureGrowthCommitResult struct {
 }
 
 // withCurrentCreatureGrowthSettlement 在角色资产事务内加载背包并交给 fn 修改。
-func (s *Service) withCurrentCreatureGrowthSettlement(ctx context.Context, p *gameSession, fn func(bag *dnfrepo.InventoryRecord) error) error {
+func (s *Service) withCurrentCreatureGrowthSettlement(ctx context.Context, p *gameSession, fn func(tx dnfrepo.Group, characterID string, bag *dnfrepo.InventoryRecord) error) error {
 	identity, bound := s.boundGameSessionCharacterSnapshot(p)
 	if !bound || identity.generation == 0 {
 		return fmt.Errorf("creature growth character unbound")
@@ -234,11 +252,71 @@ func (s *Service) withCurrentCreatureGrowthSettlement(ctx context.Context, p *ga
 		if !found {
 			return fmt.Errorf("creature growth inventory not found: %s", id)
 		}
-		if err := fn(&bag); err != nil {
+		if err := fn(tx, id, &bag); err != nil {
 			return err
 		}
 		return dnfrepo.SaveInventoryFields(ctx, tx.Inventory, bag, dnfrepo.InventoryFieldSlots)
 	})
+}
+
+// creatureGrowthPetSerial 从背包宠物物品的 Extra 读取 creature serial，
+// 口径与 creaturestate.stackSerial 一致。
+func creatureGrowthPetSerial(extra map[string]string) (uint32, bool) {
+	for _, key := range []string{"creature_serial_or_handle", "creature_serial", "pet_serial", "serial", "handle", "instance_value", "item_uid"} {
+		value, err := strconv.ParseUint(strings.TrimSpace(extra[key]), 0, 32)
+		if err == nil && value != 0 {
+			return uint32(value), true
+		}
+	}
+	return 0, false
+}
+
+// creatureGrowthPetEntryKey 在 pet_entries 里找 serial 对应的 key
+// （与 creaturestate.petEntrySerial 同口径：先按 PetKey，再按 CreatureKey）。
+func creatureGrowthPetEntryKey(entries map[string]dnfrepo.PetEntry, serial uint32) (string, bool) {
+	direct := strconv.FormatUint(uint64(serial), 10)
+	if _, ok := entries[direct]; ok {
+		return direct, true
+	}
+	for key, entry := range entries {
+		if entry.CreatureKey == serial {
+			return key, true
+		}
+	}
+	return "", false
+}
+
+// syncCreatureGrowthPetEntry 把背包宠物栏升级后的 item_id 同步到 dnf_pet_entries。
+// 不做这一步，creaturestate.ReconcileInventory 会以 serial/pet_item/inventory_item
+// 不一致拒绝该角色全部宠物操作（2026-12-17 193 现场）。
+func syncCreatureGrowthPetEntry(ctx context.Context, tx dnfrepo.Group, characterID string, pet dnfrepo.ItemStack, nextItemID int64) error {
+	if tx.Pet == nil {
+		return fmt.Errorf("creature growth pet repository unavailable")
+	}
+	serial, ok := creatureGrowthPetSerial(pet.Extra)
+	if !ok {
+		return nil
+	}
+	record, found, err := tx.Pet.Load(ctx, characterID)
+	if err != nil {
+		return err
+	}
+	if !found || len(record.Entries) == 0 {
+		return nil
+	}
+	key, matched := creatureGrowthPetEntryKey(record.Entries, serial)
+	if !matched {
+		return nil
+	}
+	entry := record.Entries[key]
+	if entry.ItemID == nextItemID {
+		return nil
+	}
+	entry.ItemID = nextItemID
+	record.Entries[key] = entry
+	record.CharacterID = characterID
+	record.UpdatedAt = time.Now()
+	return dnfrepo.SavePetFields(ctx, tx.Pet, record, dnfrepo.PetFieldEntries)
 }
 
 func (s *Service) creatureGrowthRand() *rand.Rand {
