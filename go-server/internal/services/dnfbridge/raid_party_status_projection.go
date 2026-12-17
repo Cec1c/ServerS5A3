@@ -74,14 +74,72 @@ func currentRaidPartyStatusRows(state runtimeRaidState, positions map[uint16]cur
 		if len(b.RunCoins) > 0 {
 			usedCoins = b.RunCoins[key.RunID]
 		}
+		roomStage := int32(-1)
+		var monsterHPs []uint32
+		if st, ok := b.RunMonsterStatus[key.RunID]; ok {
+			roomStage = st.RoomStage
+			monsterHPs = st.MonsterHPs
+		}
 		rows = append(rows, raid.PartyStatusRow{
 			GroupNumber:   uint16(key.GroupIndex),
 			MemberCharIDs: ids,
 			UsedCoinCount: usedCoins,
-			RoomStage:     -1,
+			RoomStage:     roomStage,
+			MonsterHPs:    monsterHPs,
 		})
 	}
 	return rows
+}
+
+// handleCurrentRaidMonsterHp 处理客户端在安徒恩/卢克副本内上报的精英怪/领主血量百分比
+// C2S 695 (0x02b7, ENUM_CMDPACKET_RAID_MONSTER_HP)，按 RunID 归档去重后通过 S2C NOTI 634 (0x027a)
+// 实时广播给全团，驱动攻坚队状况表（含简易战况表）实时刷新精英怪血条。
+func (s *Service) handleCurrentRaidMonsterHp(session *gameSession, typ uint16, body []byte) error {
+	report, err := raid.DecodeMonsterStatusReport(body)
+	if err != nil {
+		s.logGameEvent(session, "game-raid-monster-hp-rejected", "op", typ, "reason", "invalid_body", "error", err)
+		return nil
+	}
+	sourceID := selectedCharacterID(session)
+	if sourceID == 0 || session == nil {
+		return nil
+	}
+
+	s.raidMu.Lock()
+	state := s.runtimeRaidByMemberLocked(sourceID)
+	if state == nil || !state.Started || state.Battle == nil {
+		s.raidMu.Unlock()
+		return nil
+	}
+	b := state.Battle
+	if b.FiendWar != nil || (b.Mode != 1 && b.Mode != 2) || b.TimedOut || b.PhaseCompleted {
+		s.raidMu.Unlock()
+		return nil
+	}
+	if b.ChannelID != session.channel.ID || b.ChannelType != session.channel.Type ||
+		b.MemberAccounts[sourceID] == "" || b.MemberAccounts[sourceID] != s.accountIDForSession(session) {
+		s.raidMu.Unlock()
+		return nil
+	}
+	activeRun, inDungeon := b.Participation[sourceID]
+	if !inDungeon || activeRun.RunID == "" {
+		s.raidMu.Unlock()
+		return nil
+	}
+	if prev, ok := b.RunMonsterStatus[activeRun.RunID]; ok && prev.Equal(report) {
+		s.raidMu.Unlock()
+		return nil
+	}
+	if b.RunMonsterStatus == nil {
+		b.RunMonsterStatus = map[string]raid.MonsterStatusReport{}
+	}
+	b.RunMonsterStatus[activeRun.RunID] = report.Clone()
+	b.ProgressVersion++
+	snapshot := cloneRuntimeRaidState(*state)
+	s.raidMu.Unlock()
+
+	s.queueCurrentRaidDungeonProgress(snapshot)
+	return nil
 }
 
 func currentRaidPartyStatusPacket(state runtimeRaidState, positions map[uint16]currentRaidParticipationPosition) (currentRaidProjectionPacket, [32]byte, bool, error) {

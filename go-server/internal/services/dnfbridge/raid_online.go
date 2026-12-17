@@ -258,6 +258,11 @@ func (s *Service) handleOnlineRaidCommand(session *gameSession, typ uint16, body
 			return true, s.handleCurrentRaidBuffSystem(session, typ, body)
 		}
 		return false, nil
+	case dnfenum.CmdPacketRaidMonsterHp:
+		if s.options.currentClientVersion == "official-24.9" {
+			return true, s.handleCurrentRaidMonsterHp(session, typ, body)
+		}
+		return false, nil
 	case dnfenum.CmdPacketRaidMovieSkip:
 		if s.options.currentClientVersion == "official-24.9" {
 			return true, s.handleCurrentAntonMovieCompletion(session, typ, body)

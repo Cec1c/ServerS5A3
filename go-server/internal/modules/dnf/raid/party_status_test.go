@@ -12,7 +12,7 @@ func TestBuildPartyStatusBodyWireLayout(t *testing.T) {
 			MemberCharIDs: []uint16{19, 20},
 			UsedCoinCount: 3,
 			RoomStage:     -1,
-			BuffTimers:    []uint32{45},
+			MonsterHPs:    []uint32{45},
 		},
 		{
 			GroupNumber:   0,
@@ -90,5 +90,36 @@ func TestBuildPartyStatusBodyWireLayout(t *testing.T) {
 	off++
 	if off != len(body) {
 		t.Fatalf("consumed %d bytes, total len %d", off, len(body))
+	}
+}
+
+func TestDecodeMonsterStatusReportWireLayoutAndBounds(t *testing.T) {
+	body := make([]byte, 5+3*4)
+	binary.LittleEndian.PutUint32(body[0:4], 2)
+	body[4] = 3
+	binary.LittleEndian.PutUint32(body[5:9], 0)
+	binary.LittleEndian.PutUint32(body[9:13], 63)
+	binary.LittleEndian.PutUint32(body[13:17], 150) // clamped to 100
+
+	got, err := DecodeMonsterStatusReport(body)
+	if err != nil {
+		t.Fatalf("DecodeMonsterStatusReport: %v", err)
+	}
+	if got.RoomStage != 2 || len(got.MonsterHPs) != 3 || got.MonsterHPs[0] != 0 || got.MonsterHPs[1] != 63 || got.MonsterHPs[2] != 100 {
+		t.Fatalf("got = %+v, want stage=2 hps=[0 63 100]", got)
+	}
+	if !got.Equal(got.Clone()) {
+		t.Fatal("Clone should equal original")
+	}
+	if _, err := DecodeMonsterStatusReport(body[:4]); err == nil {
+		t.Fatal("expected short body error")
+	}
+	if _, err := DecodeMonsterStatusReport(body[:len(body)-1]); err == nil {
+		t.Fatal("expected length mismatch error")
+	}
+	badCount := make([]byte, 5+(MaxRaidMonsterStatusCount+1)*4)
+	badCount[4] = MaxRaidMonsterStatusCount + 1
+	if _, err := DecodeMonsterStatusReport(badCount); err == nil {
+		t.Fatal("expected max count error")
 	}
 }

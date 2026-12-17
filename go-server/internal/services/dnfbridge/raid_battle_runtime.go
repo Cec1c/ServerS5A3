@@ -59,10 +59,11 @@ type runtimeRaidBattle struct {
 	Participation        map[uint16]currentRaidParticipation
 	MemberClears         map[uint16]uint32
 	MemberLives          map[currentRaidMemberRun]currentRaidMemberLife
-	PhaseDeaths          [2]uint32
-	PhaseCoins           [2]uint32
-	RunCoins             map[string]uint32
-	BuffSpecs            map[byte]raid.RaidBuffSpec
+	PhaseDeaths      [2]uint32
+	PhaseCoins       [2]uint32
+	RunCoins         map[string]uint32
+	RunMonsterStatus map[string]raid.MonsterStatusReport
+	BuffSpecs        map[byte]raid.RaidBuffSpec
 	ActiveBuffs          map[byte]raid.RaidBuffEntry
 	ProgressVersion      uint64
 	fiendWarClockVersion uint64 // last progress revision published by the periodic clock
@@ -130,6 +131,10 @@ func cloneRuntimeRaidBattle(b *runtimeRaidBattle) *runtimeRaidBattle {
 	v.RunCoins = make(map[string]uint32, len(b.RunCoins))
 	for k, n := range b.RunCoins {
 		v.RunCoins[k] = n
+	}
+	v.RunMonsterStatus = make(map[string]raid.MonsterStatusReport, len(b.RunMonsterStatus))
+	for k, st := range b.RunMonsterStatus {
+		v.RunMonsterStatus[k] = st.Clone()
 	}
 	v.BuffSpecs = make(map[byte]raid.RaidBuffSpec, len(b.BuffSpecs))
 	for k, spec := range b.BuffSpecs {

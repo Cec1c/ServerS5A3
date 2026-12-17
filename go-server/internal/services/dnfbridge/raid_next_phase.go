@@ -100,6 +100,7 @@ func (s *Service) beginCurrentAntonNextPhaseLocked(state *runtimeRaidState, now 
 	b.PhaseCompleted, b.PhaseCompletedAt, b.TimedOut, b.ProgressVersion = false, time.Time{}, false, 0
 	b.MemberClears = map[uint16]uint32{}
 	b.RunCoins = map[string]uint32{}
+	b.RunMonsterStatus = map[string]raid.MonsterStatusReport{}
 	b.MemberGroups = groups
 	return true, nil
 }
