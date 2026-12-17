@@ -160,7 +160,7 @@ func TestMailAttachmentSealDisplaySendOpenClaimConsistency(t *testing.T) {
 				t.Fatal(err)
 			}
 			resolver := func(uint32) (alignedcmd.MailboxItemResolution, error) {
-				return alignedcmd.MailboxItemResolution{Kind: "equipment", Price: 100, SlotStart: 9, SlotEnd: 64, StackLimit: 1, DefaultExtra: map[string]string{"seal_flag": "1", "quality_seed": "1", "durability": "57"}}, nil
+				return alignedcmd.MailboxItemResolution{AttachType: "[account]", Kind: "equipment", Price: 100, SlotStart: 9, SlotEnd: 64, StackLimit: 1, DefaultExtra: map[string]string{"seal_flag": "1", "quality_seed": "1", "durability": "57"}}, nil
 			}
 			send, err := NewHandler().Handle(ctx, alignedcmd.Request{Opcode: uint16(dnfenum.CmdPacketMultiMailboxSend), SelectedCharacterID: 77, Repositories: repos, MailboxItemResolver: resolver, Body: currentSendBody("receiver", 0, []SendAttachment{{ListType: 0, SlotIndex: 9, ItemID: 100310806, Count: 1}}, "邮件封装显示回归", 0, false, true)})
 			if err != nil || len(send.UpperResponses) == 0 || send.UpperResponses[0].Body[0] != 1 {

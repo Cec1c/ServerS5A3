@@ -9,7 +9,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"longheng.io/server/internal/modules/dnf/dnfenum"
 	"longheng.io/server/internal/modules/dnf/inventory"
@@ -270,6 +269,11 @@ func (s *Service) removeOnlineItemTradeGold(session *gameSession, request invent
 	return nil
 }
 
+func currentTradeProductRestricted(stack dnfrepo.ItemStack) bool {
+	_, weaponSkinProduct := weaponskin.ProductRecipe(stack.ItemID)
+	return weaponSkinProduct
+}
+
 func (s *Service) addOnlineItemTradeOffer(session *gameSession, request inventory.MoveItemspaceRequest) error {
 	sourceList, supported := onlineItemTradeStorageSourceList(request.SourceListType, request.SourceSlotIndex)
 	if request.MoveCount <= 0 || request.DestinationSlotIndex < 0 || request.SourceSlotIndex < 0 || !supported {
@@ -284,20 +288,16 @@ func (s *Service) addOnlineItemTradeOffer(session *gameSession, request inventor
 	storageRequest := request
 	storageRequest.SourceListType = sourceList
 	stack, found, err := s.loadOnlineItemTradeOfferStack(ctx, repositories, session, storageRequest)
-	_, weaponSkinProduct := weaponskin.ProductRecipe(stack.ItemID)
-	if !found || stack.ItemID <= 0 || stack.Count < int64(request.MoveCount) || stack.Bind || weaponSkinProduct ||
-		err != nil || (!stack.ExpireAt.IsZero() && !stack.ExpireAt.After(time.Now())) {
+	if !found || stack.ItemID <= 0 || stack.ItemID > math.MaxUint32 || stack.Count < int64(request.MoveCount) || err != nil {
 		return s.sendGameUpperFailure(session, currentItemTradeMoveMsg, 1)
 	}
-	if sourceList == currentPetInventoryListType {
-		catalog, lookupErr := s.currentPVFItemCatalog()
-		if lookupErr != nil {
-			return s.sendGameUpperFailure(session, currentItemTradeMoveMsg, 1)
-		}
-		definition, lookupErr := catalog.ResolveItem(uint32(stack.ItemID))
-		if lookupErr != nil || !currentPetArtifactTradeAllowed(definition, stack) {
-			return s.sendGameUpperFailure(session, currentItemTradeMoveMsg, 1)
-		}
+	catalog, lookupErr := s.currentPVFItemCatalog()
+	if lookupErr != nil || catalog == nil {
+		return s.sendGameUpperFailure(session, currentItemTradeMoveMsg, 1)
+	}
+	definition, lookupErr := catalog.ResolveItem(uint32(stack.ItemID))
+	if lookupErr != nil || !currentOnlineItemTradeAllowed(definition, stack, sourceList, request.SourceSlotIndex, int64(request.MoveCount), s.gameplayNow()) {
+		return s.sendGameUpperFailure(session, currentItemTradeMoveMsg, 1)
 	}
 	// The request's source-instance field is an opaque value read from the
 	// current client's live item object.  It is not the PVF item ID and is not
@@ -576,14 +576,14 @@ func (s *Service) commitOnlineItemTrade(trade *onlineItemTrade) error {
 			return dnfplacement.SlotPolicy{}, itemtrade.ErrInvalidOffer
 		}
 		catalog, err := s.currentPVFItemCatalog()
-		if err != nil {
-			return dnfplacement.SlotPolicy{}, err
+		if err != nil || catalog == nil {
+			return dnfplacement.SlotPolicy{}, itemtrade.ErrItemNotTradeable
 		}
 		definition, err := catalog.ResolveItem(uint32(stack.ItemID))
 		if err != nil {
 			return dnfplacement.SlotPolicy{}, err
 		}
-		if offer.SourceList == currentPetInventoryListType && !currentPetArtifactTradeAllowed(definition, stack) {
+		if !currentOnlineItemTradeAllowed(definition, stack, offer.SourceList, offer.SourceSlot, offer.Count, s.gameplayNow()) {
 			return dnfplacement.SlotPolicy{}, itemtrade.ErrItemNotTradeable
 		}
 		return currentPVFItemPlacementPolicy(definition).ForGrant(), nil

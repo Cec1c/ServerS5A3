@@ -17,6 +17,7 @@ func TestPetArtifactTradeRequiresMatchingUnboundTradeableDefinition(t *testing.T
 		bound, sealed, want  bool
 	}{
 		{"free", "[artifact red]", "[free]", false, false, true},
+		{"trade", "[artifact red]", "[trade]", false, false, false},
 		{"sealed", "[artifact blue]", "[sealing]", false, true, true},
 		{"opened", "[artifact green]", "[sealing]", false, false, false},
 		{"bound", "[artifact red]", "[free]", true, false, false},

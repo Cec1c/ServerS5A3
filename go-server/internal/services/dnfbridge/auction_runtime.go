@@ -14,6 +14,7 @@ import (
 	dnfauction "longheng.io/server/internal/modules/dnf/auction"
 	"longheng.io/server/internal/modules/dnf/dnfenum"
 	dnfequip "longheng.io/server/internal/modules/dnf/equip"
+	"longheng.io/server/internal/modules/dnf/itemtransfer"
 
 	"longheng.io/server/internal/modules/dnf/premium"
 	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
@@ -1510,11 +1511,11 @@ func (s *Service) currentAuctionItemEligible(itemID uint32) bool {
 // plays no part. The escrow owner rechecks ExpectedBind transactionally.
 func (s *Service) currentAuctionRegistrationPolicy(itemID uint32, stack dnfrepo.ItemStack) (expectedBind bool, allowSealed bool, eligible bool) {
 	if s == nil || itemID == 0 || stack.ItemID != int64(itemID) || stack.Count <= 0 ||
-		currentDungeonDiscardStackLocked(stack) || currentDungeonDiscardStackExpired(stack, s.gameplayNow().UTC()) {
+		itemtransfer.Restricted(stack, s.gameplayNow().UTC()) {
 		return false, false, false
 	}
 	if s.auctionItemEligibility != nil {
-		return stack.Bind, false, s.auctionItemEligibility(itemID) && !stack.Bind
+		return stack.Bind, false, s.auctionItemEligibility(itemID) && !stack.Bind && itemtransfer.BindingAllowed("free", stack, false, false, false)
 	}
 	catalog, err := s.currentPVFItemCatalog()
 	if err != nil || catalog == nil {
@@ -1528,7 +1529,13 @@ func (s *Service) currentAuctionRegistrationPolicy(itemID uint32, stack dnfrepo.
 }
 
 func currentAuctionRegistrationPolicyForDefinition(definition dungeonDropItemDefinition, stack dnfrepo.ItemStack) (expectedBind bool, allowSealed bool, eligible bool) {
+	// Keep the existing free-equipment Bind interpretation while applying all
+	// template/instance restrictions. Sealing still requires explicit evidence.
+	binding := stack
+	binding.Bind = false
 	if stack.ItemID != int64(definition.ItemID) || stack.Count <= 0 ||
+		strings.TrimSpace(stack.Extra["trade_restriction"]) == "1" || itemtransfer.FirstEquipLocked(stack) ||
+		!itemtransfer.BindingAllowed(definition.AttachType, binding, definition.Kind == dungeonDropItemEquipment, false, false) ||
 		!currentAuctionTradeable(definition) ||
 		(definition.AuctionRuleFound && !definition.AuctionAllowed) {
 		return false, false, false

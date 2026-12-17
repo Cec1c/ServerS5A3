@@ -126,7 +126,9 @@ type QuestReader interface {
 
 // MailboxAssetUnitOfWork atomically moves wallet/inventory assets between one
 // character and one mailbox aggregate. The two owner IDs may differ for send
-// and are equal for attachment extraction.
+// and are equal for attachment extraction. Character reads may also access the
+// mailbox owner to validate its identity; character writes remain asset-owner
+// only. Callers reading both characters must use lexical ID order.
 type MailboxAssetUnitOfWork interface {
 	WithinMailboxAssets(
 		context.Context,

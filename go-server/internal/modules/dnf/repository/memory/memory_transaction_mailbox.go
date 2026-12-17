@@ -79,7 +79,8 @@ func (u *memoryMailboxAssetUnitOfWork) WithinMailboxAssets(
 		activityTx = u.activity.transaction()
 		characterTx.activity = repository.ScopeCharacterActivity(activityTx, character)
 	}
-	if err := apply(characterTx, inventoryTx, mailboxTx); err != nil {
+	characters := &mailboxAssetCharacterRepository{memoryCharacterTransaction: characterTx, recipientID: mailboxCharacterID, reader: u.character}
+	if err := apply(characters, inventoryTx, mailboxTx); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
@@ -140,6 +141,22 @@ func (u *memoryMailboxAssetUnitOfWork) WithinMailboxAssets(
 	committed = true
 
 	return nil
+}
+
+// Only the mailbox recipient gains read access. Embedded write and activity
+// methods remain scoped to the asset owner. Called while sharedMu is held.
+type mailboxAssetCharacterRepository struct {
+	*memoryCharacterTransaction
+	recipientID string
+	reader      repository.CharacterRepository
+}
+
+func (r *mailboxAssetCharacterRepository) Load(ctx context.Context, id string) (repository.CharacterRecord, bool, error) {
+	if strings.TrimSpace(id) == r.recipientID && r.recipientID != r.characterID {
+		record, found, err := r.reader.Load(ctx, r.recipientID)
+		return repository.CloneCharacter(record), found, err
+	}
+	return r.memoryCharacterTransaction.Load(ctx, id)
 }
 
 // A restoration panic must not prevent remaining attempted aggregates from

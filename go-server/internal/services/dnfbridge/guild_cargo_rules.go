@@ -9,17 +9,18 @@ import (
 
 	"longheng.io/server/internal/modules/dnf/inventory"
 	"longheng.io/server/internal/modules/dnf/itemplacement"
+	"longheng.io/server/internal/modules/dnf/itemtransfer"
 	"longheng.io/server/internal/modules/dnf/pvf"
 	r "longheng.io/server/internal/modules/dnf/repository"
 )
 
 // Matched native virtual128 excludes packagable=0/category packagable;
-// equipment also excludes cash, avatars and creatures. Ordinary free/trade
+// equipment also excludes cash, avatars and creatures. Ordinary free
 // items and still-sealed equipment use the authoritative instance state.
 func currentGuildCargoRules(items *pvfDungeonDropCatalog, limit uint32, now time.Time) inventory.GuildCargoRules {
 	normalize := func(stack r.ItemStack) (r.ItemStack, error) {
 		bad := func() (r.ItemStack, error) { return r.ItemStack{}, inventory.ErrGuildCargoRequest }
-		if stack.ItemID <= 0 || stack.ItemID > math.MaxUint32 || stack.Count <= 0 || currentDungeonDiscardStackExpired(stack, now) || stack.Extra["trade_locked_by_first_equip"] == "1" || stack.Extra["trade_restriction"] == "1" {
+		if stack.ItemID <= 0 || stack.ItemID > math.MaxUint32 || stack.Count <= 0 || itemtransfer.Restricted(stack, now) {
 			return bad()
 		}
 		def, err := items.ResolveItem(uint32(stack.ItemID))
@@ -55,19 +56,7 @@ func currentGuildCargoRules(items *pvfDungeonDropCatalog, limit uint32, now time
 		if cash, found := doc.Int("cash"); def.Kind == dungeonDropItemEquipment && found && cash > 0 {
 			return bad()
 		}
-		switch normalizeMagicBoxPVFType(def.AttachType) {
-		case "free", "trade":
-			if stack.Bind {
-				return bad()
-			}
-		case "sealing":
-			if def.Kind != dungeonDropItemEquipment {
-				return bad()
-			}
-			if !currentEquipmentRegenerationSourceSealed(stack) {
-				return bad()
-			}
-		default:
+		if !currentPlayerCrossAccountItemTransferAllowed(def, stack, now) {
 			return bad()
 		}
 		if def.Kind == dungeonDropItemEquipment && stack.Count != 1 {

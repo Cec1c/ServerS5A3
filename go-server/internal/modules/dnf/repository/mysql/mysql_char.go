@@ -729,9 +729,37 @@ func (s *mysqlCharStore) FindIDByName(ctx context.Context, name string) (string,
 }
 
 func (s *mysqlCharStore) FindIdentityByName(ctx context.Context, name string) (string, string, bool, error) {
+	if err := ctxErr(ctx); err != nil {
+		return "", "", false, err
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", "", false, nil
+	}
 	var id, accountID string
-	found, err := s.findCharacterByName(ctx, name, "character_id, account_id", &id, &accountID)
-	return id, accountID, found, err
+	found := false
+	for _, database := range s.router.readDBs {
+		table := mysqlTable(database, s.router.tablePrefix, mysqlCharTable)
+		query := s.router.selectQuery("SELECT character_id, account_id FROM " + table + " WHERE name = ? AND delete_flag = 0 LIMIT 2")
+		rows, err := s.router.db.QueryContext(ctx, query, name)
+		if err != nil {
+			return "", "", false, err
+		}
+		for rows.Next() {
+			var nextID, nextAccount string
+			if err := rows.Scan(&nextID, &nextAccount); err != nil {
+				return "", "", false, errors.Join(err, rows.Close())
+			}
+			if found && (id != nextID || accountID != nextAccount) {
+				return "", "", false, errors.Join(repository.ErrCharacterNameAmbiguous, rows.Close())
+			}
+			id, accountID, found = nextID, nextAccount, true
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return "", "", false, err
+		}
+	}
+	return id, accountID, found, nil
 }
 
 func (s *mysqlCharStore) findCharacterByName(ctx context.Context, name, columns string, dest ...any) (bool, error) {

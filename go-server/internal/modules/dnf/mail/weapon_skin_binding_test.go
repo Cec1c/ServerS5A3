@@ -41,7 +41,7 @@ func TestWeaponSkinProductMailBinding(t *testing.T) {
 				t.Fatal(err)
 			}
 			owner := NewOwner(repos, func(uint32) (alignedcmd.MailboxItemResolution, error) {
-				return alignedcmd.MailboxItemResolution{Price: 100, SlotStart: 65, SlotEnd: 120}, nil
+				return alignedcmd.MailboxItemResolution{AttachType: "[free]", Price: 100, SlotStart: 65, SlotEnd: 120}, nil
 			})
 			result, err := owner.Send(ctx, "77", SendRequest{RecipientName: "receiver",
 				Attachments: []SendAttachment{{ListType: 0, SlotIndex: 65, ItemID: tc.item, Count: 1}},

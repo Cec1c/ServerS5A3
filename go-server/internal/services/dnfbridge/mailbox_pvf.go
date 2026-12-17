@@ -147,15 +147,19 @@ func mailboxItemResolutionFromPVF(definition dungeonDropItemDefinition, needsPri
 		equipmentType = strings.TrimSpace(definition.StackableType)
 	}
 	resolution := alignedcmd.MailboxItemResolution{
-		Price:           definition.Price,
-		PVFPath:         definition.PVFPath,
-		Kind:            string(definition.Kind),
-		EquipmentType:   equipmentType,
-		SlotStart:       definition.SlotStart,
-		SlotEnd:         definition.SlotEnd,
-		StackLimit:      stackLimit,
-		PreferQuickSlot: policy.PreferQuickSlots,
-		AllowQuickSlots: policy.AllowQuickSlots,
+		AttachType:         definition.AttachType,
+		StackableType:      definition.StackableType,
+		ImpossibleContents: append([]string(nil), definition.ImpossibleContents...),
+		PetBody:            currentPVFItemTargetContainer(definition).PetBody,
+		Price:              definition.Price,
+		PVFPath:            definition.PVFPath,
+		Kind:               string(definition.Kind),
+		EquipmentType:      equipmentType,
+		SlotStart:          definition.SlotStart,
+		SlotEnd:            definition.SlotEnd,
+		StackLimit:         stackLimit,
+		PreferQuickSlot:    policy.PreferQuickSlots,
+		AllowQuickSlots:    policy.AllowQuickSlots,
 	}
 	if definition.Kind == dungeonDropItemStackable && !definition.DailyDeleteItem {
 		resolution.UsablePeriodDays = definition.UsablePeriodDays

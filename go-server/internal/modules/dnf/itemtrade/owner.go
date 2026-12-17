@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"longheng.io/server/internal/modules/dnf/itemtransfer"
 	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 	"longheng.io/server/internal/modules/dnf/weaponskin"
 )
@@ -187,9 +188,20 @@ func (o *Owner) Exchange(ctx context.Context, first Participant, second Particip
 
 			staged := make(map[string][]stagedOffer, 2)
 			for _, participant := range participants {
-				rows, err := validateOffersWithCrystals(shared.view(participant.CharacterID, loaded[participant.CharacterID]), participant.Offers, o.clock(), shared != nil)
+				rows, err := validateOffersWithCrystals(shared.view(participant.CharacterID, loaded[participant.CharacterID]), participant.Offers, o.clock(), shared != nil, o.destinationResolver != nil)
 				if err != nil {
 					return fmt.Errorf("character %s: %w", participant.CharacterID, err)
+				}
+				for i := range rows {
+					// Shared crystals also need the authoritative resolver before the
+					// specialized receive path bypasses ordinary slot allocation.
+					if o.destinationResolver == nil && shared != nil && dnfrepo.IsAccountSharedInventorySlot(rows[i].offer.SourceList, rows[i].offer.SourceSlot) {
+						continue
+					}
+					rows[i].policy, err = o.destinationSlotPolicy(rows[i].offer, rows[i].stack)
+					if err != nil {
+						return err
+					}
 				}
 				staged[participant.CharacterID] = rows
 			}
@@ -231,11 +243,7 @@ func (o *Owner) Exchange(ctx context.Context, first Participant, second Particip
 					}
 					stack := cloneStack(row.stack)
 					stack.Count = row.offer.Count
-					policy, err := o.destinationSlotPolicy(row.offer, stack)
-					if err != nil {
-						return err
-					}
-					policy = policy.ForInventory(&record)
+					policy := row.policy.ForInventory(&record)
 					// 堆叠品先并入同身份的既有行（同一页段内优先），只有装不下的
 					// 剩余部分才另开空格。旧代码无条件 allocateDestinationSlot() 开新格，
 					// 于是"交易收下同一件材料"每次都多一行（仓库里 2:22 ×8480 与
@@ -321,16 +329,17 @@ func receivedGoldFee(gross int64) int64 {
 }
 
 type stagedOffer struct {
+	policy    dnfplacement.SlotPolicy
 	offer     Offer
 	sourceKey string
 	stack     dnfrepo.ItemStack
 }
 
 func validateOffers(record dnfrepo.InventoryRecord, offers []Offer, now time.Time) ([]stagedOffer, error) {
-	return validateOffersWithCrystals(record, offers, now, false)
+	return validateOffersWithCrystals(record, offers, now, false, false)
 }
 
-func validateOffersWithCrystals(record dnfrepo.InventoryRecord, offers []Offer, now time.Time, shared bool) ([]stagedOffer, error) {
+func validateOffersWithCrystals(record dnfrepo.InventoryRecord, offers []Offer, now time.Time, shared, authoritativeResolver bool) ([]stagedOffer, error) {
 	rows := make([]stagedOffer, 0, len(offers))
 	tradeSlots := make(map[uint16]struct{}, len(offers))
 	sourceCounts := make(map[string]int64, len(offers))
@@ -354,8 +363,8 @@ func validateOffersWithCrystals(record dnfrepo.InventoryRecord, offers []Offer, 
 				return nil, ErrItemNotTradeable
 			}
 		}
-		if _, product := weaponskin.ProductRecipe(stack.ItemID); product || stack.Bind ||
-			(!stack.ExpireAt.IsZero() && !stack.ExpireAt.After(now)) {
+		if _, product := weaponskin.ProductRecipe(stack.ItemID); product || itemtransfer.Restricted(stack, now) ||
+			stack.Bind && (!authoritativeResolver || !itemtransfer.Sealed(stack)) {
 			return nil, ErrItemNotTradeable
 		}
 		if offer.Count > stack.Count-sourceCounts[key] {

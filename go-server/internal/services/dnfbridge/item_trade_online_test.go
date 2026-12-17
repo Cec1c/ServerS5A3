@@ -32,7 +32,7 @@ func TestOnlineItemTradeProjectsOfferAndAtomicallyCommitsOnBothReady(t *testing.
 		"monster/monster.lst":            "",
 		"stackable/stackable.lst":        "10008073 `trade_consumable.stk`\n",
 		"equipment/equipment.lst":        "",
-		"stackable/trade_consumable.stk": "[stackable type] `[waste]`\n[stack limit] 99\n",
+		"stackable/trade_consumable.stk": "[stackable type] `[waste]`\n[stack limit] 99\n[attach type] `[free]`\n",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -199,7 +199,7 @@ func TestOnlineItemTradeCommitNotifiesEveryRecipientWhenIndividualStageFails(t *
 					"monster/monster.lst":            "",
 					"stackable/stackable.lst":        "10008073 `trade_consumable.stk`\n",
 					"equipment/equipment.lst":        "",
-					"stackable/trade_consumable.stk": "[stackable type] `[waste]`\n[stack limit] 99\n",
+					"stackable/trade_consumable.stk": "[stackable type] `[waste]`\n[stack limit] 99\n[attach type] `[free]`\n",
 				})
 				if err != nil {
 					t.Fatal(err)
@@ -391,7 +391,7 @@ func TestOnlineItemTradeCancelReturnsAssignedItemRowAndClearsState(t *testing.T)
 		"monster/monster.lst":            "",
 		"stackable/stackable.lst":        "10008073 `trade_consumable.stk`\n",
 		"equipment/equipment.lst":        "",
-		"stackable/trade_consumable.stk": "[stackable type] `[waste]`\n[stack limit] 99\n",
+		"stackable/trade_consumable.stk": "[stackable type] `[waste]`\n[stack limit] 99\n[attach type] `[free]`\n",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -450,7 +450,7 @@ func TestOnlineItemTradeProjectsAndAtomicallyCommitsGold(t *testing.T) {
 		"monster/monster.lst":            "",
 		"stackable/stackable.lst":        "10008073 `trade_consumable.stk`\n",
 		"equipment/equipment.lst":        "",
-		"stackable/trade_consumable.stk": "[stackable type] `[waste]`\n[stack limit] 99\n",
+		"stackable/trade_consumable.stk": "[stackable type] `[waste]`\n[stack limit] 99\n[attach type] `[free]`\n",
 	})
 	if err != nil {
 		t.Fatal(err)

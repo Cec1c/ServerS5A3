@@ -321,3 +321,49 @@ func stackableTradeRow(itemID int64, count int64, limit int64) dnfrepo.ItemStack
 	}
 	return dnfrepo.ItemStack{ItemID: itemID, Count: count, Extra: extra}
 }
+
+func TestOwnerExchangeKeepsFreeItemsSeparateFromRestrictedStacks(t *testing.T) {
+	for _, tc := range []struct{ key, value string }{
+		{"attach_type", "account"},
+		{"trade_restriction", "1"},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			ctx := context.Background()
+			repos := dnfrepomemory.NewMemoryGroup()
+			existing := stackableTradeRow(3244, 4, 0)
+			existing.Extra[tc.key] = tc.value
+			if err := repos.Inventory.Save(ctx, dnfrepo.InventoryRecord{
+				CharacterID: "1", Slots: map[string]dnfrepo.ItemStack{"0:123": existing},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := repos.Inventory.Save(ctx, dnfrepo.InventoryRecord{
+				CharacterID: "5", Slots: map[string]dnfrepo.ItemStack{"0:124": stackableTradeRow(3244, 3, 0)},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			owner, err := NewOwner(repos)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := owner.Exchange(ctx, Participant{CharacterID: "1"},
+				Participant{CharacterID: "5", Offers: []Offer{{TradeSlot: 0, SourceList: 0, SourceSlot: 124, Count: 3, ExpectedItem: 3244}}},
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			bag, found, err := repos.Inventory.Load(ctx, "1")
+			if err != nil || !found {
+				t.Fatalf("recipient inventory found=%t err=%v", found, err)
+			}
+			old, added := bag.Slots["0:123"], bag.Slots["0:121"]
+			if len(bag.Slots) != 2 || old.ItemID != 3244 || old.Count != 4 || old.Extra[tc.key] != tc.value ||
+				added.ItemID != 3244 || added.Count != 3 || added.Extra[tc.key] != "" {
+				t.Fatalf("unexpected stacks after exchange: %+v", bag.Slots)
+			}
+			if rows := result.Received["1"]; len(rows) != 1 || rows[0].DestinationSlot != 121 || rows[0].Stack.Count != 3 {
+				t.Fatalf("transfer receipt=%+v", rows)
+			}
+		})
+	}
+}

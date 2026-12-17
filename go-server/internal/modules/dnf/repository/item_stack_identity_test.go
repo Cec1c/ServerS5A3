@@ -104,3 +104,48 @@ func TestCanMergeItemStackRejectsIdentityAndExpirationConflicts(t *testing.T) {
 		t.Fatal("whitespace-only identity key must count as missing")
 	}
 }
+
+func TestItemStackRestrictionIdentityCompatible(t *testing.T) {
+	attach := func(value string) map[string]string { return map[string]string{"attach_type": value} }
+	lock := func(state, until string) map[string]string {
+		return map[string]string{"equipment_lock_state": state, "equipment_unlock_at": until}
+	}
+	for _, tc := range []struct {
+		name        string
+		left, right map[string]string
+		want        bool
+	}{
+		{"inherit", nil, attach("  "), true},
+		{"account", nil, attach("account"), false},
+		{"account_alias", attach("account"), attach(" [ AcCoUnT ] "), true},
+		{"different_attach", attach("account"), attach("trade"), false},
+		{"explicit_free", nil, attach("free"), false},
+		{"trade", nil, attach("[trade]"), false},
+		{"sealing", nil, attach("sealing"), false},
+		{"unknown", nil, attach("invalid"), false},
+		{"restricted", nil, map[string]string{"trade_restriction": " 1 "}, false},
+		{"restriction_zero", nil, map[string]string{"trade_restriction": "0"}, true},
+		{"first_equip", nil, map[string]string{"trade_locked_by_first_equip": "1"}, false},
+		{"seal_removed", nil, map[string]string{"seal_removed_by_first_equip": "yes"}, false},
+		{"first_equip_alias", map[string]string{"trade_locked_by_first_equip": "1"}, map[string]string{"seal_removed_by_first_equip": "TRUE"}, true},
+		{"first_equip_false", nil, map[string]string{"trade_locked_by_first_equip": " FALSE ", "seal_removed_by_first_equip": "0"}, true},
+		{"active", lock("active", ""), nil, false},
+		{"pending", lock("2", "1"), nil, false},
+		{"lock_states", lock("1", ""), lock("2", ""), false},
+		{"active_alias", lock("1", "ignored"), lock(" LOCKED ", ""), true},
+		{"pending_alias", lock("unlocking", " 123 "), lock("pending_unlock", "123"), true},
+		{"different_deadline", lock("2", "123"), lock("pending_unlock", "124"), false},
+		{"missing_deadline", lock("2", ""), lock("2", "124"), false},
+		{"no_lock", lock("0", "123"), nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, b := ItemStack{ItemID: 24, Count: 2, Extra: tc.left}, ItemStack{ItemID: 24, Count: 1, Extra: tc.right}
+			for range 2 {
+				if ItemStackRestrictionIdentityCompatible(a, b) != tc.want || CanMergeItemStack(a, b) != tc.want {
+					t.Fatalf("left=%v right=%v want compatible=%t", a.Extra, b.Extra, tc.want)
+				}
+				a, b = b, a
+			}
+		})
+	}
+}

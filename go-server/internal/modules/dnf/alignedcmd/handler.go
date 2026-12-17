@@ -753,13 +753,17 @@ type RepairCostResolver func(itemID int64) (RepairCostEvidence, error)
 // they put the item in its real main-inventory tab rather than treating the
 // op13 main-list expansion marker as a physical slot count.
 type MailboxItemResolution struct {
-	Price         int64
-	PVFPath       string
-	Kind          string
-	EquipmentType string
-	SlotStart     int16
-	SlotEnd       int16
-	StackLimit    int64
+	AttachType         string
+	StackableType      string
+	ImpossibleContents []string
+	PetBody            bool
+	Price              int64
+	PVFPath            string
+	Kind               string
+	EquipmentType      string
+	SlotStart          int16
+	SlotEnd            int16
+	StackLimit         int64
 	// PreferQuickSlot 由 PVF 解析器与购买、拾取共用规则给出；可堆叠本身不代表
 	// 优先在快捷栏新开格；普通装备/材料的满页回落资格通过 AllowQuickSlots 给出。
 	PreferQuickSlot bool

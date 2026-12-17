@@ -10,6 +10,9 @@ import (
 	"strings"
 	"sync"
 
+	"golang.org/x/text/collate"
+	"golang.org/x/text/language"
+
 	"longheng.io/server/internal/platform/db"
 )
 
@@ -218,11 +221,15 @@ func (s *memoryCharStore) swapCharacterSlots(ctx context.Context, accountID stri
 // FindIDByName 从内存快照中按角色名查找角色 ID。
 // 这里只提供测试后端的查询能力，生产路径由 MySQL 索引和 Redis 名字缓存承担。
 func (s *memoryCharStore) FindIDByName(ctx context.Context, name string) (string, bool, error) {
-	id, _, found, err := s.FindIdentityByName(ctx, name)
+	id, _, found, err := s.findIdentityByName(ctx, name, false)
 	return id, found, err
 }
 
 func (s *memoryCharStore) FindIdentityByName(ctx context.Context, name string) (string, string, bool, error) {
+	return s.findIdentityByName(ctx, name, true)
+}
+
+func (s *memoryCharStore) findIdentityByName(ctx context.Context, name string, unique bool) (string, string, bool, error) {
 	if err := ctxErr(ctx); err != nil {
 		return "", "", false, err
 	}
@@ -230,12 +237,28 @@ func (s *memoryCharStore) FindIdentityByName(ctx context.Context, name string) (
 	if name == "" {
 		return "", "", false, nil
 	}
+	match := func(candidate string) bool { return candidate == name }
+	if unique {
+		// Approximate the name column's case, accent and width folding
+		// without changing the ordinary exact-name lookup.
+		c := collate.New(language.Und, collate.IgnoreCase, collate.IgnoreDiacritics, collate.IgnoreWidth)
+		match = func(candidate string) bool { return c.CompareString(candidate, name) == 0 }
+	}
+	var id, account string
+	found := false
 	for _, record := range s.Snapshot(nil) {
-		if record.Name == name && characterDeleteFlag(record) == 0 {
+		if characterDeleteFlag(record) != 0 || !match(record.Name) {
+			continue
+		}
+		if !unique {
 			return record.CharacterID, record.AccountID, true, nil
 		}
+		if found && (id != record.CharacterID || account != record.AccountID) {
+			return "", "", false, repository.ErrCharacterNameAmbiguous
+		}
+		id, account, found = record.CharacterID, record.AccountID, true
 	}
-	return "", "", false, nil
+	return id, account, found, nil
 }
 
 func characterDeleteFlag(record repository.CharacterRecord) int64 {

@@ -366,7 +366,7 @@ func TestMySQLCharacterFindIDByNameIgnoresSoftDeletedRows(t *testing.T) {
 }
 
 func TestMySQLCharacterFindIdentityByNameUsesOneQuery(t *testing.T) {
-	sqlDB := &fakeSQLDB{rows: []fakeSQLRow{{values: []any{"88", "account-1"}}}}
+	sqlDB := &fakeSQLDB{rowsets: []fakeSQLRows{{rows: []fakeSQLRow{{values: []any{"88", "account-1"}}}}}}
 	repos := newTestMySQLGroup(t, sqlDB)
 	directory := repos.Character.(repository.CharacterIdentityByNameReader)
 	before := len(sqlDB.execs)
@@ -380,6 +380,7 @@ func TestMySQLCharacterFindIdentityByNameUsesOneQuery(t *testing.T) {
 	}
 	assertContains(t, calls[0].Query, "SELECT character_id, account_id FROM ")
 	assertContains(t, calls[0].Query, "WHERE name = ? AND delete_flag = 0")
+	assertContains(t, calls[0].Query, "LIMIT 2")
 }
 
 func TestMySQLCharacterSaveFieldsOnlyUpdatesDirtyColumns(t *testing.T) {
