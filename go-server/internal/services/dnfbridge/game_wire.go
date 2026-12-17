@@ -384,6 +384,11 @@ func (s *Service) sendCurrentSceneItemList(session *gameSession, msgID uint16, b
 	if msgID == uint16(dnfenum.CmdPacketLeaveParty) && len(body) >= 5 && body[0] == 0 {
 		session.selectedMainInventoryCharacterID = session.selectedCharacterID
 	}
+	if msgID == uint16(dnfenum.CmdPacketLeaveParty) && len(body) >= 1 && isItemLockSupportedListType(body[0]) && !session.suppressAutoItemLockSnapshot {
+		if err := s.sendCurrentSelectedItemLockSnapshotIfAny(session, "scene_item_list_op13_refresh"); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

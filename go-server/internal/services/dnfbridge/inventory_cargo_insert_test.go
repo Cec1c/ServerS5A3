@@ -32,6 +32,8 @@ func TestCurrentCargoInsertRulesFollowPVFAndInstanceRestrictions(t *testing.T) {
 		{name: "个人正常装备", list: 2},
 		{name: "账号正常装备", list: 12},
 		{name: "封装可存账号且不误判Bind", list: 12, attach: "[sealing]", extra: map[string]string{"seal_flag": "1"}},
+		{name: "封装穿戴解封后拒绝账号金库", list: 12, attach: "[sealing]", extra: map[string]string{"seal_removed_by_first_equip": "1", "trade_locked_by_first_equip": "1"}, wantError: true},
+		{name: "封装缺封装标记拒绝账号金库", list: 12, attach: "[sealing]", wantError: true},
 		{name: "账号绑定属性", list: 12, attach: "[account]"},
 		{name: "个人PVF禁止", list: 2, forbidden: "[charac cargo]", wantError: true},
 		{name: "账号PVF禁止", list: 12, forbidden: "account cargo", wantError: true},

@@ -170,3 +170,50 @@ func TestNameReservationEquivalenceAndBoundedStorageKey(t *testing.T) {
 		t.Fatal("settings key overflow")
 	}
 }
+
+func TestRenameCorrectionRechecksStoredNameAndPreservesPaidPolicy(t *testing.T) {
+	stores, request := renameFixture(t)
+	ctx := context.Background()
+	row, _, err := stores.Character.Load(ctx, request.CharacterID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.Stats[RenameEntitlementStat] = 0
+	deadline := request.Now.Add(time.Hour).Unix()
+	row.Stats[RenameNextAllowedUnixStat] = deadline
+	if err := stores.Character.Save(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	request.OldName = "鬼泣未二觉测试"
+	if err := Rename(ctx, stores, request); !errors.Is(err, ErrRenameUnavailable) {
+		t.Fatal("forged old name", err)
+	}
+	row.Name = request.OldName
+	if err := stores.Character.Save(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	request.ReplayOnly = true
+	if err := Rename(ctx, stores, request); !errors.Is(err, ErrRenameUnavailable) {
+		t.Fatal("replay without receipt", err)
+	}
+	request.ReplayOnly = false
+	for _, invalid := range []string{"剑魔增幅31测试", "abcdefghijklM", "😀", "a\x00b", "a b", "\xff"} {
+		bad := request
+		bad.NewName = invalid
+		if err := Rename(ctx, stores, bad); !errors.Is(err, ErrRenameUnavailable) {
+			t.Fatalf("accepted %q: %v", invalid, err)
+		}
+	}
+	if err := Rename(ctx, stores, request); err != nil {
+		t.Fatal(err)
+	}
+	saved, _, err := stores.Character.Load(ctx, request.CharacterID)
+	if err != nil || saved.Name != request.NewName || saved.Stats[RenameNextAllowedUnixStat] != deadline || saved.Stats[RenameLastUnixStat] != 0 {
+		t.Fatal(saved, err)
+	}
+	request.Now = request.Now.Add(2 * time.Hour)
+	request.OldName, request.NewName = saved.Name, "second"
+	if err := Rename(ctx, stores, request); !errors.Is(err, ErrRenameUnavailable) {
+		t.Fatal("second free rename", err)
+	}
+}

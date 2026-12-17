@@ -1192,7 +1192,7 @@ func (s *Service) commitCurrentExpertJobStoreDisjointBatch(ctx context.Context, 
 				}
 				targetKey := currentCeraShopInventorySlotKey(request.TargetList, request.TargetSlot)
 				target, found := requesterInventory.Slots[targetKey]
-				if !found || target.ItemID <= 0 || target.ItemID > math.MaxUint32 || target.Count != 1 || currentNPCShopItemLocked(target) {
+				if !found || target.ItemID <= 0 || target.ItemID > math.MaxUint32 || target.Count != 1 || currentNPCShopItemLocked(target) || dnfrepo.IsSortLocked(target) {
 					return dnfexpertjob.ErrExtractionInvalid
 				}
 				if currentAikenSupportTitleDisjointForbidden(target.ItemID) {

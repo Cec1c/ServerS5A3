@@ -42,7 +42,7 @@ func (s *Service) sendUpperRoster(session *gameSession, characters []dnfrepo.Cha
 	if err := s.sendCurrentLevelChallengeSelector(session); err != nil {
 		s.logGameEvent(session, "升级大挑战选角状态暂缓", "error", err)
 	}
-	if err := s.sendGameUpperCharacterRosterRaw(session, s.buildCurrentRosterBody(characters)); err != nil {
+	if err := s.sendGameUpperCharacterRosterRaw(session, s.buildCurrentRosterBodyForSession(session, characters)); err != nil {
 		return err
 	}
 	s.rememberCurrentRenameRoster(session, characters)
@@ -73,7 +73,7 @@ func (s *Service) sendCurrentCharacterSelectRoster(session *gameSession, charact
 	if err := s.sendCurrentLevelChallengeSelector(session); err != nil {
 		s.logGameEvent(session, "升级大挑战选角状态暂缓", "error", err)
 	}
-	body := s.buildCurrentRosterBody(characters)
+	body := s.buildCurrentRosterBodyForSession(session, characters)
 	if len(body) < 15 {
 		return fmt.Errorf("current character roster is shorter than its 15-byte prefix: %d", len(body))
 	}

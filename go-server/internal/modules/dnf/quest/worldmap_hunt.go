@@ -8,6 +8,7 @@ const (
 	WorldMapHuntMonsterUnknown WorldMapHuntMonsterKind = iota
 	WorldMapHuntMonsterOrdinary
 	WorldMapHuntMonsterBoss
+	WorldMapHuntMonsterChampion
 )
 
 const worldMapHuntProgressKey = "worldmap_hunt_authoritative_v1"

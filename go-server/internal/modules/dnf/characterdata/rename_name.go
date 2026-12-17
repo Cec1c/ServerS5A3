@@ -8,14 +8,14 @@ import (
 	"golang.org/x/text/encoding/simplifiedchinese"
 )
 
-// Current native DSTR storage accepts at most 30 encoded bytes. Reject names
-// that cannot survive a GB18030 round trip or contain invisible separators.
+const RenameMaxNameBytes = 12
+
 func ValidateRenameName(name string) error {
 	if !utf8.ValidString(name) {
 		return fmt.Errorf("%w: invalid UTF-8", ErrRenameUnavailable)
 	}
-	encoded, err := simplifiedchinese.GB18030.NewEncoder().Bytes([]byte(name))
-	if err != nil || len(encoded) < 2 || len(encoded) > 30 {
+	encoded, err := simplifiedchinese.GBK.NewEncoder().Bytes([]byte(name))
+	if err != nil || len(encoded) < 2 || len(encoded) > RenameMaxNameBytes {
 		return fmt.Errorf("%w: name length", ErrRenameUnavailable)
 	}
 	for _, value := range name {

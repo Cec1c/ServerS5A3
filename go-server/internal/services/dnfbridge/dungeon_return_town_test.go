@@ -812,10 +812,11 @@ func bindDungeonSelectorOriginForTestAt(
 
 func TestCurrentDungeonTownTransitionRowUsesPersistedSignedPosition(t *testing.T) {
 	row, x, y, direction, state, err := currentDungeonTownTransitionRow(99, map[string]int64{
-		"pos_x":      -2,
-		"pos_y":      -32768,
-		"direction":  6,
-		"area_state": 0x81,
+		"pos_x":           -2,
+		"pos_y":           -32768,
+		"direction":       6,
+		"area_state":      0x81,
+		"user_state_bits": 0x01,
 	})
 	if err != nil {
 		t.Fatal(err)

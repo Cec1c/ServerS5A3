@@ -156,6 +156,8 @@ func (s *Service) persistCurrentDungeonHuntMonsterKillPhaseA(
 		switch actorType {
 		case 0:
 			kind = dnfquest.WorldMapHuntMonsterOrdinary
+		case 1, 2:
+			kind = dnfquest.WorldMapHuntMonsterChampion
 		case 3:
 			kind = dnfquest.WorldMapHuntMonsterBoss
 		}

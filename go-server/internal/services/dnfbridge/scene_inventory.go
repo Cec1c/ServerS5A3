@@ -175,6 +175,7 @@ func (s *Service) buildCurrentInsertOverseerBodyForSession(ctx context.Context, 
 		}
 	}
 	entries := make([]currentInsertOverseerRow, 0)
+	s.reconcileTitleHoldings(ctx, session, repos, nil)
 	seen := make(map[uint32]struct{})
 	if repos.Quest != nil {
 		record, found, err := repos.Quest.Load(ctx, characterID)

@@ -282,7 +282,7 @@ func huntEnemyMatchedChannel(values []int64, input HuntEnemyKillInput) (int, boo
 		if difficulty >= 0 && input.Difficulty < difficulty {
 			continue
 		}
-		if enemyCode != input.EnemyCode {
+		if enemyCode != input.EnemyCode && !(enemyCode == -1 && enemyType == 2 && input.EnemyCode > 0) {
 			continue
 		}
 		if enemyType != input.EnemyType {

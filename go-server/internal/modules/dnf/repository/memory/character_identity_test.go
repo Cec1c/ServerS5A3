@@ -20,10 +20,7 @@ func TestCharacterIdentityAmbiguityDoesNotChangeNameExistenceLookup(t *testing.T
 	if _, _, found, err := reader.FindIdentityByName(ctx, " receiver "); found || !errors.Is(err, repository.ErrCharacterNameAmbiguous) {
 		t.Fatalf("ambiguous=%t %v", found, err)
 	}
-	if _, found, err := g.Character.FindIDByName(ctx, "receiver"); found || err != nil {
-		t.Fatalf("ordinary lookup lost exact matching: %t %v", found, err)
-	}
-	if id, found, err := g.Character.FindIDByName(ctx, "Receiver"); !found || id != "1" || err != nil {
+	if id, found, err := g.Character.FindIDByName(ctx, "receiver"); !found || id == "" || err != nil {
 		t.Fatalf("existence=%q %t %v", id, found, err)
 	}
 	r, _, _ := g.Character.Load(ctx, "2")

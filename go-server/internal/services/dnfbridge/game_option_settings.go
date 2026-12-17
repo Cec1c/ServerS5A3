@@ -217,12 +217,14 @@ func (s *Service) handleSaveGameOption1(session *gameSession, body []byte) error
 		return nil
 	}
 	var changed bool
+	var nextAreaState byte
+	var hasAreaState bool
 	var err error
 	awakeningHandled := false
 	if s.options.currentClientVersion == "official-24.9" && session.selectedCharacterID != 0 {
 		if opts, known := currentAccountVisualOptionsFromBlob(blob); known {
 			awakeningHandled = true
-			changed, err = s.saveCurrentAwakeningAvatarGameOption(session, accountID, blob, opts)
+			changed, nextAreaState, hasAreaState, err = s.saveCurrentAwakeningAvatarGameOption(session, accountID, blob, opts)
 		}
 	}
 	if !awakeningHandled {
@@ -237,7 +239,11 @@ func (s *Service) handleSaveGameOption1(session *gameSession, body []byte) error
 		"blob_len", len(blob),
 		"save_error", err,
 		"wire_source", "current_exe_sub_1CF5280_u32_len_prefixed_blob")
+	if err == nil && hasAreaState && s.onlinePlayers != nil && session.selectedCharacterID != 0 {
+		s.onlinePlayers.UpdateAreaState(session.selectedCharacterID, nextAreaState)
+	}
 	if err == nil && changed {
+		s.invalidateTownMode0Actor(session)
 		if refreshErr := s.sendSelectedActorUserStateRefresh(session, "awakening_avatar_option_changed"); refreshErr != nil {
 			s.logGameEvent(session, "game-awakening-avatar-refresh-deferred", "error", refreshErr)
 		}
@@ -618,6 +624,17 @@ func (s *Service) sendAccountGameOptionNotices(session *gameSession, source stri
 			"account_id", accountID,
 			"reason", "no_saved_main_game_option")
 		return s.sendAccountHotkeyNotice(session, source, accountID, record.Values)
+	}
+	if s.options.currentClientVersion == "official-24.9" && session.selectedCharacterID != 0 && len(main) == 186 && repos.Character != nil {
+		charKey := strconv.Itoa(int(session.selectedCharacterID))
+		if stateBits, foundBits, bitsErr := dnfrepo.LoadCharacterUserStateBits(ctx, repos.Character, charKey); bitsErr == nil && foundBits &&
+			strings.TrimSpace(stateBits.AccountID) == accountID {
+			var stats map[string]int64
+			if stateBits.Exists {
+				stats = map[string]int64{"user_state_bits": stateBits.Value}
+			}
+			main = applyCharacterVisualOptionsToGameOptionBlob(main, stats)
+		}
 	}
 	bank0 := decodeSettingsHex(record.Values["quickchat_bank0_hex"])
 	bank1 := decodeSettingsHex(record.Values["quickchat_bank1_hex"])

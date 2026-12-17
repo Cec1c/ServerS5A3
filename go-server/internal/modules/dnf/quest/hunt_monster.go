@@ -219,6 +219,14 @@ func huntMonsterMatchedChannel(values []int64, input HuntMonsterKillInput) (int,
 		if difficulty >= 0 && input.Difficulty < difficulty {
 			continue
 		}
+		if monsterCode < 0 {
+			if monsterCode == -1 && input.MonsterKind == WorldMapHuntMonsterOrdinary ||
+				monsterCode == -2 && input.MonsterKind == WorldMapHuntMonsterChampion ||
+				monsterCode == -3 && input.MonsterKind == WorldMapHuntMonsterBoss {
+				return index, true
+			}
+			continue
+		}
 		if monsterCode != input.MonsterCode {
 			continue
 		}

@@ -16,6 +16,7 @@ import (
 
 	"time"
 
+	dnfachievement "longheng.io/server/internal/modules/dnf/achievement"
 	"longheng.io/server/internal/modules/dnf/activityrank"
 	"longheng.io/server/internal/modules/dnf/adventuregroup"
 	"longheng.io/server/internal/modules/dnf/battlepass"
@@ -59,9 +60,14 @@ type Service struct {
 	famePartSetCache   map[uint32]int64
 	fameEnchantMu      sync.Mutex
 	fameEnchantCache   map[fameEnchantCacheKey]dnffame.EnchantStats
-	fameRankMu         sync.Mutex
+	fameRankOnce       sync.Once
 	fameRankSyncMu     sync.Mutex
 	fameLeaderboard    *dnffame.Leaderboard
+	fameSyncRunning    atomic.Bool
+	fameSyncDone       chan struct{}
+	fameSyncCtx        context.Context
+	fameSyncCancel     context.CancelFunc
+	fameSyncStopped    bool
 	fameWebSigner      *dnffame.TokenSigner
 	// Initialized under mu; tokens cover only background presence DB reads.
 	guildPresenceRefreshSem chan struct{}
@@ -327,6 +333,8 @@ type Service struct {
 	deathTowerBasisLevel   int
 	titleBookMappingMu     sync.Mutex
 	titleBookMappingCache  map[int32]titleBookMappingEntry
+	titleSnapshotMu        sync.Mutex
+	titleSnapshots         []dnfachievement.Definition
 	// collectboxCatalog* 缓存运行期 PVF 的收集箱目录（localization/collectbox/
 	// collectboxinfo.etc），见 collectbox_state.go。
 	collectboxCatalogMu      sync.Mutex
@@ -571,6 +579,7 @@ func (s *Service) Start(ctx context.Context) error {
 		return errors.Join(err, closeErr)
 	}
 	s.startGameplayTimeQueue(runCtx)
+	s.startFameLeaderboardSyncLoop(runCtx)
 	s.startCurrentGuildRankingSampler(runCtx)
 	s.startCurrentGuildHongbaoSettlement(runCtx)
 	s.startCurrentAuctionClock(runCtx)
@@ -959,6 +968,7 @@ func (s *Service) Stop(ctx context.Context) error {
 	if cancel != nil {
 		cancel()
 	}
+	s.stopFameLeaderboardSync()
 	var stopErr error
 	for _, listener := range listeners {
 		stopErr = errors.Join(stopErr, listener.Close())

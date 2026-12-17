@@ -103,14 +103,36 @@ func buildNoPackRosterBody(characters []dnfrepo.CharacterRecord) []byte {
 }
 
 func (s *Service) buildCurrentRosterBody(characters []dnfrepo.CharacterRecord) []byte {
+	return s.buildCurrentRosterBodyForSession(nil, characters)
+}
+
+func (s *Service) buildCurrentRosterBodyForSession(session *gameSession, characters []dnfrepo.CharacterRecord) []byte {
 	if s.options.currentClientVersion == "official-24.9" {
 		ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
 		defer cancel()
 		permissions := s.currentRosterSpecialChannelPermissions(ctx, characters)
-		return buildNoPackRosterBodyWithEntry(characters, func(w *packetWriter, index int, character dnfrepo.CharacterRecord) {
+		body := buildNoPackRosterBodyWithEntry(characters, func(w *packetWriter, index int, character dnfrepo.CharacterRecord) {
 			character.Roster.Entry.EquipSummary = s.weaponSkinDemoRosterAppearance(character)
 			writeOfficial249RosterEntryWithPermission(w, index, character, permissions[character.CharacterID])
 		})
+		// Native 24.9.12.0 mode-2 parser 022C8627..022C863A reads prefix[1]
+		// into [0x568A51A] (serverRoute) and prefix[2] into [0x568A519]
+		// (channelID). 022BFC10 only applies per-character visual state bits
+		// (bit 1 grow-type/awakening effect and bit 4 awakening costume) on the
+		// character selection screen when both match the connected channel.
+		if session != nil && len(body) >= 15 {
+			ownerChannel := currentConnectionTownActorOwnerContext(session)
+			if ownerChannel == 0 {
+				if ch, ok := currentOwnerChannelFieldValue(session.channel.ID); ok {
+					ownerChannel = ch
+				}
+			}
+			if ownerChannel != 0 {
+				body[1] = s.currentSceneActorRoute()
+				body[2] = ownerChannel
+			}
+		}
+		return body
 	}
 	return buildNoPackRosterBody(characters)
 }
@@ -156,7 +178,6 @@ func noteEmptyRosterSlotProbe(session *gameSession, body []byte) {
 	// slot-extension behavior.
 	session.emptyRosterSlotProbePending = len(body) >= 15 &&
 		body[0] == 2 &&
-		body[1] == 0 &&
 		binary.LittleEndian.Uint16(body[7:9]) == 0 &&
 		binary.LittleEndian.Uint16(body[13:15]) == 0
 }

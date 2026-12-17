@@ -1129,6 +1129,16 @@ func (s *Service) handleDungeonMonsterDeathRequest(
 		questWork = s.currentDungeonDeathQuestWorkFor(session, runtime, rewardMonster)
 	}
 	detailStarted = timing.detail(0, detailStarted)
+	if target.Reference.Kind == worldmap.HostileAICharacter {
+		if enemy, ok := runtime.Room.RewardEnemyByReference(target.Reference, runtimeDungeonMonsterDefeated); ok && enemy.EnemyType == 2 {
+			huntCtx, cancel := context.WithTimeout(questCtx, createWriteTimeout)
+			err := s.persistCurrentDungeonHuntEnemyTargetPhaseA(huntCtx, session, runtime, scene, enemy.EnemyCode, enemy.EnemyType, request.RuntimeObjectKey, "runtime_apc_op39")
+			cancel()
+			if err != nil {
+				s.logGameEvent(session, "game-dungeon-hunt-apc-deferred", "error", err)
+			}
+		}
+	}
 	if rewardMonsterCandidate && questWork.huntEnemy {
 		huntCtx, cancelHunt := context.WithTimeout(questCtx, createWriteTimeout)
 		huntErr = s.persistCurrentDungeonHuntEnemyKillPhaseA(

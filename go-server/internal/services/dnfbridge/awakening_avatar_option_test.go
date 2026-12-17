@@ -200,7 +200,7 @@ func TestAwakeningAvatarOptionFirstSaveRollsBackOnCharacterWriteFault(t *testing
 	}
 }
 
-func TestAwakeningAvatarOptionEntrySyncsWithoutAccountNotice(t *testing.T) {
+func TestAwakeningAvatarOptionEntryPreservesPerCharacterChoice(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
 		noticeEnv     string
@@ -243,8 +243,8 @@ func TestAwakeningAvatarOptionEntrySyncsWithoutAccountNotice(t *testing.T) {
 				t.Fatal(err)
 			}
 			saved, _, err := repos.Character.Load(ctx, "1")
-			if err != nil || saved.Stats["user_state_bits"] != 0x19 {
-				t.Fatalf("entry did not sync bit1=0 and bit4=1: bits=%v err=%v", saved.Stats, err)
+			if err != nil || saved.Stats["user_state_bits"] != 0x0b {
+				t.Fatalf("entry overwrote per-character visual bits from account blob: bits=%v err=%v", saved.Stats, err)
 			}
 		})
 	}
@@ -319,23 +319,31 @@ func TestAwakeningAvatarEquipmentRebuildPreservesOption(t *testing.T) {
 	}
 }
 
-func TestAwakeningAvatarTownReselectionUsesAccountChoiceInFirstActor(t *testing.T) {
+func TestAwakeningAvatarTownReselectionIsolatesPerCharacterChoice(t *testing.T) {
 	s, session, repos := r62TownHotkeyFixture(t)
-	// The town fixture replaces the character store. Bind the option
-	// transaction to that same store, as in the tutorial-entry fixture.
 	repos.CeraShopAssets = awakeningEntryTestCeraShop{characters: repos.Character, settings: repos.Settings}
 	s.repositoryProvider = func() (dnfrepo.Group, bool) { return repos, true }
 	ctx := context.Background()
-	ch, found, err := repos.Character.Load(ctx, "29")
+	ch29, found, err := repos.Character.Load(ctx, "29")
 	if err != nil || !found {
-		t.Fatalf("load character: found=%v err=%v", found, err)
+		t.Fatalf("load character 29: found=%v err=%v", found, err)
 	}
-	// Both control 109 (word 1 = 0) and control 130 (word 74 = 0) disabled -> mode0 byte 0x14.
-	if err := s.saveAccountGameOptionValues(session, ch.AccountID, map[string]string{
+	ch29 = dnfrepo.CloneCharacter(ch29)
+	if ch29.Stats == nil {
+		ch29.Stats = map[string]int64{}
+	}
+	// Character 29 disables both control 109 (bit1=0) and control 130 (bit4=1) -> 0x11, mode0 byte 0x14.
+	ch29.Stats["user_state_bits"] = 0x11
+	if err := repos.Character.Save(ctx, ch29); err != nil {
+		t.Fatal(err)
+	}
+	// Account blob stores all-zero visual words from character 29's save; character 30 must remain independent (default enabled -> mode0 0x06).
+	if err := s.saveAccountGameOptionValues(session, ch29.AccountID, map[string]string{
 		"main_game_option_hex": hex.EncodeToString(make([]byte, 186)),
 	}); err != nil {
 		t.Fatal(err)
 	}
+	wantFlags := map[uint16]byte{29: 0x14, 30: 0x06}
 	for _, id := range []uint16{29, 30} {
 		if id == 30 {
 			scope44Upper(t, s, session, 7, nil)
@@ -351,12 +359,70 @@ func TestAwakeningAvatarTownReselectionUsesAccountChoiceInFirstActor(t *testing.
 			}
 			actors++
 			flags, ok := currentSceneObjectTailVisualStateForLog(packet.Body)
-			if !ok || flags != 0x14 {
-				t.Fatalf("character %d actor %d visual flags=%#x, want 0x14", id, actors, flags)
+			if !ok || flags != wantFlags[id] {
+				t.Fatalf("character %d actor %d visual flags=%#x, want %#x", id, actors, flags, wantFlags[id])
 			}
 		}
 		if actors == 0 {
 			t.Fatalf("no town actor for character %d", id)
 		}
+	}
+}
+
+func TestAwakeningAvatarSaveSyncsTownAreaStateAndProjectsRoster(t *testing.T) {
+	s, session, c, repos := testGameOptionFixture(t)
+	s.options.currentClientVersion = "official-24.9"
+	session.channel.ID = 11
+	ctx := context.Background()
+	ch, _, err := repos.Character.Load(ctx, "19")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch.Stats = map[string]int64{"user_state_bits": 0x03, "area_state": 3}
+	if err = repos.Character.Save(ctx, ch); err != nil {
+		t.Fatal(err)
+	}
+
+	blob := make([]byte, 186)
+	blob[2] = 0   // disable grow-type/awakening effect -> bit1 = 0
+	blob[148] = 0 // disable awakening avatar -> bit4 = 1
+	if err = s.handleSaveGameOption1(session, testLengthPrefixedBlob(blob)); err != nil {
+		t.Fatal(err)
+	}
+	_ = drainUpperPackets(t, c)
+	saved, _, err := repos.Character.Load(ctx, "19")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Stats["user_state_bits"] != 0x11 {
+		t.Fatalf("user_state_bits=%#x, want 0x11", saved.Stats["user_state_bits"])
+	}
+	if saved.Stats["area_state"] != 1 {
+		t.Fatalf("area_state=%d, want 1 (bit1 cleared)", saved.Stats["area_state"])
+	}
+	// Fiend War zero area_state must stay zero even when bit1 is enabled.
+	if got := projectCharacterTownAreaState(0, map[string]int64{"user_state_bits": 3}); got != 0 {
+		t.Fatalf("zero area_state projected to %d, want 0", got)
+	}
+	// Roster mode2 carries serverRoute/channelID in prefix[1..2] and per-character user_state_bits at row tail+24.
+	chDefault := dnfrepo.CharacterRecord{CharacterID: "20", AccountID: "account-1", Name: "c20", Slot: 1, Job: "0", Level: 90}
+	rosterBody := s.buildCurrentRosterBodyForSession(session, []dnfrepo.CharacterRecord{saved, chDefault})
+	if rosterBody[1] != s.currentSceneActorRoute() || rosterBody[2] != 11 {
+		t.Fatalf("roster prefix route/channel=(%d,%d), want (%d,11)", rosterBody[1], rosterBody[2], s.currentSceneActorRoute())
+	}
+	// Empty roster probe must still fire with non-zero prefix[1]=serverRoute.
+	emptyBody := s.buildCurrentRosterBodyForSession(session, nil)
+	noteEmptyRosterSlotProbe(session, emptyBody)
+	if !session.emptyRosterSlotProbePending {
+		t.Fatalf("empty roster slot probe did not arm with serverRoute=%d", emptyBody[1])
+	}
+	// 0x00AD projection applies selected character's own bits without modifying account defaults for another character.
+	projectedForDefault := applyCharacterVisualOptionsToGameOptionBlob(blob, chDefault.Stats)
+	if projectedForDefault[2] != 1 || projectedForDefault[148] != 1 {
+		t.Fatalf("0x00AD projection for default char = (%d,%d), want (1,1)", projectedForDefault[2], projectedForDefault[148])
+	}
+	projectedForSaved := applyCharacterVisualOptionsToGameOptionBlob(blob, saved.Stats)
+	if projectedForSaved[2] != 0 || projectedForSaved[148] != 0 {
+		t.Fatalf("0x00AD projection for saved char = (%d,%d), want (0,0)", projectedForSaved[2], projectedForSaved[148])
 	}
 }

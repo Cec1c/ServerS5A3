@@ -193,6 +193,7 @@ func consumeCurrentRaidAppearanceFrames(t *testing.T, raw []byte) ([]byte, int) 
 }
 
 func TestCurrentRaidJoinProfileAndAppearanceDeliveryIsIncremental(t *testing.T) {
+	t.Setenv("DNFBRIDGE_RAID_JOIN_DEFER_SAME_SCENE", "false")
 	s, leader, member, lc, mc, state := prepareCurrentRaidInvitationTest(t)
 	leader.connectionTownActorOwnerChannel = byte(leader.channel.ID)
 	member.connectionTownActorOwnerChannel = byte(member.channel.ID)

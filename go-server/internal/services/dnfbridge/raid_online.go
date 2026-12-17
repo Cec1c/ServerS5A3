@@ -253,6 +253,16 @@ func (s *Service) handleOnlineRaidCommand(session *gameSession, typ uint16, body
 			return true, s.handleCurrentAntonEnergySymbol(session, typ, body)
 		}
 		return false, nil
+	case dnfenum.CmdPacketRaidBuffSystem:
+		if s.options.currentClientVersion == "official-24.9" {
+			return true, s.handleCurrentRaidBuffSystem(session, typ, body)
+		}
+		return false, nil
+	case dnfenum.CmdPacketRaidMonsterHp:
+		if s.options.currentClientVersion == "official-24.9" {
+			return true, s.handleCurrentRaidMonsterHp(session, typ, body)
+		}
+		return false, nil
 	case dnfenum.CmdPacketRaidMovieSkip:
 		if s.options.currentClientVersion == "official-24.9" {
 			return true, s.handleCurrentAntonMovieCompletion(session, typ, body)
@@ -1185,8 +1195,10 @@ func (s *Service) moveRuntimeRaidMember(sourceID uint16, memberID uint16, target
 	runtimeRaidSortMembers(state.Members)
 	projectionChanged := false
 	if s.options.currentClientVersion == "official-24.9" && groupChanged && state.Started && state.Battle != nil && !state.Battle.TimedOut {
-		entry, occupied := state.Battle.Participation[memberID]
-		if occupied && entry.RunID != "" && entry.Phase == state.Battle.Phase && state.Battle.MemberAccounts[memberID] != "" && (state.Battle.Anton == nil || entry.Attempt == state.Battle.Anton.Epoch()) {
+		if state.Battle.FiendWar == nil && (state.Battle.Mode == 1 || state.Battle.Mode == 2) {
+			state.Battle.ProgressVersion++
+			projectionChanged = true
+		} else if entry, occupied := state.Battle.Participation[memberID]; occupied && entry.RunID != "" && entry.Phase == state.Battle.Phase && state.Battle.MemberAccounts[memberID] != "" && (state.Battle.Anton == nil || entry.Attempt == state.Battle.Anton.Epoch()) {
 			state.Battle.ProgressVersion++
 			projectionChanged = true
 		}
@@ -1267,11 +1279,17 @@ func (s *Service) broadcastRuntimeRaidProjectionInContext(profileCtx context.Con
 			} else if joined != 0 && member.CharID != joined {
 				actors = map[uint16]bool{joined: true}
 			}
-			sendProfiles := s.sendCurrentRuntimeRaidProfilesWithBatchForActors
+			var profileErr error
 			if joined != 0 {
-				sendProfiles = s.sendCurrentRuntimeRaidProfilesIncrementalWithBatchForActors
+				deferActor := uint16(0)
+				if refreshLeaderMetadata && member.CharID != joined && !state.Started && !state.Starting {
+					deferActor = joined
+				}
+				profileErr = s.sendCurrentRaidProfileDelta(session, state, profiles, actors, deferActor)
+			} else {
+				profileErr = s.sendCurrentRuntimeRaidProfilesWithBatchForActors(session, state, profiles, actors)
 			}
-			if err := sendProfiles(session, state, profiles, actors); err != nil {
+			if err := profileErr; err != nil {
 				s.failRuntimeRaidRecipient(session, "profiles", err)
 				if !errors.Is(err, errRaidProfilePreparation) || profiles.ctx.Err() == nil {
 					continue

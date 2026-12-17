@@ -332,6 +332,14 @@ func (s *Service) sendCurrentPostFinishLoadingPlayerState(session *gameSession, 
 	if err := s.restoreDungeonWeaponSkinDemoAppearance(ctx, session, charID, charName, character, source); err != nil {
 		s.logGameEvent(session, "副本武器外观补发失败", "source", source, "char_id", charID, "error", err)
 	}
+	if s.options.currentClientVersion == "official-24.9" {
+		bits := effectiveCharacterUserStateBits(character.Stats)
+		if bits&byte(currentGrowTypeEffectUserStateMask) == 0 || bits&byte(currentAwakeningAvatarUserStateMask) != 0 {
+			if err := s.sendSelectedActorUserStateRefresh(session, "dungeon_finish_loading_visual_options"); err != nil {
+				s.logGameEvent(session, "副本角色视觉选项补发暂缓", "source", source, "char_id", charID, "error", err)
+			}
+		}
+	}
 	session.setFinishLoadingGatePostFinish(true)
 	s.logCurrentFiendWarFinishLoadingStage(session, "finish_loading_placement")
 	return nil

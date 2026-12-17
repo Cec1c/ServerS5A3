@@ -541,7 +541,7 @@ func newChannelReconnectTest(t *testing.T) (*Service, *gameSession, dnfrepo.Grou
 	if err != nil || !found {
 		t.Fatalf("load reconnect character found=%t err=%v", found, err)
 	}
-	character.Name = "channel-reconnect"
+	character.Name = "reconnect"
 	character.Job = "0"
 	character.Level = 90
 	character.Stats["town_id"] = 39

@@ -25,6 +25,7 @@ import (
 // 旧代码（无整容器刷新）在本用例上 RED：713/714 只回 class1 一条，客户端准入位图又会把
 // 它丢掉，玩家要重选角色才看得到蓝锁。
 func TestSortLockAckSchedulesAuthoritativeContainerRefreshForSupportedLists(t *testing.T) {
+	t.Setenv(SortLockContainerRefreshEnv, "1")
 	cases := []struct {
 		name        string
 		listType    byte
@@ -107,6 +108,7 @@ func TestSortLockAckSchedulesAuthoritativeContainerRefreshForSupportedLists(t *t
 // 幂等命中（Changed=false）与失败路径分开钉：幂等仍然回 ACK + 整容器刷新（客户端要的状态
 // 已经成立，图标也必须立刻显示）；失败路径在 handler 层就不开回包（见 ownerBlockedResult）。
 func TestSortLockIdempotentAckStillSchedulesContainerRefresh(t *testing.T) {
+	t.Setenv(SortLockContainerRefreshEnv, "1")
 	cmd := Command{
 		Operation:           "request_item_sort_lock",
 		AccountID:           "acc",
@@ -121,5 +123,24 @@ func TestSortLockIdempotentAckStillSchedulesContainerRefresh(t *testing.T) {
 	})
 	if len(result.UpperResponses) != 2 || !bytes.Equal(result.AuthoritativeListRefreshes, []byte{listTypeMain}) {
 		t.Fatalf("idempotent reply = %+v", result.UpperResponses)
+	}
+}
+
+func TestSortLockDefaultAckOmitsContainerRefresh(t *testing.T) {
+	t.Setenv(SortLockContainerRefreshEnv, "")
+	cmd := Command{
+		Operation:           "request_item_sort_lock",
+		AccountID:           "acc",
+		SelectedCharacterID: 77,
+		SourceListType:      listTypeMain,
+		SourceSlotIndex:     14,
+		SortLock:            true,
+		SortLockRequested:   true,
+	}
+	result := ownerAppliedSortLockResult(uint16(dnfenum.CmdPacketRequestItemSortLock), cmd, SortLockResult{
+		CharacterID: "77", ListType: listTypeMain, SlotIndex: 14, Locked: true, Changed: true,
+	})
+	if len(result.UpperResponses) != 1 || result.AuthoritativeListRefreshes != nil {
+		t.Fatalf("default sort-lock reply should be single ACK without op13 rebuild, got %+v", result)
 	}
 }

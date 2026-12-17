@@ -103,14 +103,18 @@ func characterRenameLegacy() bool {
 // tail。任何不符都返回 error（调用方记 game-change-charac-name-parse-failed 并仍然
 // 零回包）—— 宁可说"没读懂"，也不要把漂移的偏移当成名字记进日志。
 func decodeCharacterRenameRequest(body []byte) (characterRenameRequest, error) {
+	return parseCharacterRenameFields(body, characterRenameMinNameBytes)
+}
+
+func parseCharacterRenameFields(body []byte, minimum int) (characterRenameRequest, error) {
 	if len(body) < 1 {
 		return characterRenameRequest{}, fmt.Errorf("body too short: %d", len(body))
 	}
-	oldName, rest, err := characterRenameReadName(body[1:], "old")
+	oldName, rest, err := characterRenameReadName(body[1:], "old", minimum)
 	if err != nil {
 		return characterRenameRequest{}, err
 	}
-	newName, rest, err := characterRenameReadName(rest, "new")
+	newName, rest, err := characterRenameReadName(rest, "new", minimum)
 	if err != nil {
 		return characterRenameRequest{}, err
 	}
@@ -126,12 +130,12 @@ func decodeCharacterRenameRequest(body []byte) (characterRenameRequest, error) {
 }
 
 // characterRenameReadName 读一个 [u32 LE 长度][字节] 名字段，返回名字与剩余字节。
-func characterRenameReadName(raw []byte, label string) ([]byte, []byte, error) {
+func characterRenameReadName(raw []byte, label string, minimum int) ([]byte, []byte, error) {
 	if len(raw) < 4 {
 		return nil, nil, fmt.Errorf("%s name length field missing: %d", label, len(raw))
 	}
 	length := int(binary.LittleEndian.Uint32(raw[:4]))
-	if length < characterRenameMinNameBytes || length > characterRenameMaxNameBytes {
+	if length < minimum || length > characterRenameMaxNameBytes {
 		return nil, nil, fmt.Errorf("%s name length out of range: %d", label, length)
 	}
 	if 4+length > len(raw) {

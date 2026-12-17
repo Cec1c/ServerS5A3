@@ -370,7 +370,7 @@ func projectCurrentExpertJobExtraction(assets *dnfexpertjob.Assets, jobCatalog *
 	extractor, extractorFound := assets.Inventory.Slots[currentCeraShopInventorySlotKey(dnfrepo.MainInventoryListType, request.ExtractorSlot)]
 	targetKey := currentCeraShopInventorySlotKey(request.TargetList, request.TargetSlot)
 	target, targetFound := assets.Inventory.Slots[targetKey]
-	if !extractorFound || extractor.ItemID <= 0 || currentNPCShopItemLocked(extractor) || !targetFound || target.ItemID <= 0 || target.ItemID > math.MaxUint32 || target.Count != 1 || currentNPCShopItemLocked(target) {
+	if !extractorFound || extractor.ItemID <= 0 || currentNPCShopItemLocked(extractor) || !targetFound || target.ItemID <= 0 || target.ItemID > math.MaxUint32 || target.Count != 1 || currentNPCShopItemLocked(target) || dnfrepo.IsSortLocked(target) {
 		return result, dnfexpertjob.Changes{}, dnfexpertjob.ErrExtractionInvalid
 	}
 	if currentAikenSupportTitleDisjointForbidden(target.ItemID) {

@@ -63,5 +63,20 @@ func validateCurrentCargoInsert(stack dnfrepo.ItemStack, list byte, definition d
 	if strings.TrimSpace(stack.Extra["trade_restriction"]) == "1" {
 		return fmt.Errorf("物品实例限制交易，不能存入账号金库")
 	}
+	if currentStackExplicitlyUnsealed(stack) {
+		return fmt.Errorf("已解封装备不能存入账号金库")
+	}
+	if attach == "sealing" && !currentEquipmentRegenerationSourceSealed(stack) {
+		return fmt.Errorf("未处于封装状态的封装类装备不能存入账号金库")
+	}
 	return nil
+}
+
+func currentStackExplicitlyUnsealed(stack dnfrepo.ItemStack) bool {
+	for _, key := range []string{"seal_removed_by_first_equip", "trade_locked_by_first_equip"} {
+		if value := strings.TrimSpace(stack.Extra[key]); value != "" && value != "0" && !strings.EqualFold(value, "false") {
+			return true
+		}
+	}
+	return false
 }

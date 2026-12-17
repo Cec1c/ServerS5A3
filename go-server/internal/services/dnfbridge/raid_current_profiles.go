@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"os"
 	"strconv"
+	"strings"
 	"sync"
 
 	"longheng.io/server/internal/modules/dnf/raid"
@@ -247,6 +249,37 @@ func (s *Service) sendCurrentRuntimeRaidProfilesWithBatchForActors(session *game
 }
 
 func (s *Service) sendCurrentRuntimeRaidProfilesIncrementalWithBatchForActors(session *gameSession, state runtimeRaidState, batch *currentCrossSceneProfileBatch, actors map[uint16]bool) error {
+	return s.sendCurrentRaidProfileDelta(session, state, batch, actors, 0)
+}
+
+func deferSameSceneRaidAppearanceEnabled() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("DNFBRIDGE_RAID_JOIN_DEFER_SAME_SCENE"))) {
+	case "false", "off", "0":
+		return false
+	default:
+		return true
+	}
+}
+
+func (s *Service) deferSameSceneRaidAppearance(viewer *gameSession, actorID uint16) bool {
+	if !deferSameSceneRaidAppearanceEnabled() || s.onlinePlayers == nil {
+		return false
+	}
+	actor, ok := s.onlineGameSession(actorID)
+	if !ok || currentConnectionTownActorOwnerContext(viewer) == 0 || !s.onlinePlayers.PeerInSameArea(viewer.selectedCharacterID, actorID) {
+		return false
+	}
+	for _, peer := range []*gameSession{viewer, actor} {
+		row, present := s.onlinePlayers.PlayerForCharacter(peer.selectedCharacterID)
+		if !present || row.Session != peer || row.visualOrdinary || row.visualSuppressed || row.Instance != 0 ||
+			row.RaidBattleInstance != "" || row.ChannelID != currentTownPresenceChannelID(peer) || sessionInDungeonNonBlocking(peer) {
+			return false
+		}
+	}
+	return s.onlinePlayers.PeerInSameArea(viewer.selectedCharacterID, actorID)
+}
+
+func (s *Service) sendCurrentRaidProfileDelta(session *gameSession, state runtimeRaidState, batch *currentCrossSceneProfileBatch, actors map[uint16]bool, deferActor uint16) error {
 	_, viewerAccount, viewerCurrent, viewerOK, err := batch.viewerAccess(session)
 	if err != nil {
 		return raidProfilePreparationError(err)
@@ -284,6 +317,10 @@ func (s *Service) sendCurrentRuntimeRaidProfilesIncrementalWithBatchForActors(se
 		)
 	}
 	if len(appearanceMembers) > 0 && visible() {
+		if appearanceMembers[deferActor] && s.deferSameSceneRaidAppearance(session, deferActor) {
+			delete(appearanceMembers, deferActor)
+			s.logGameEvent(session, "game-raid-join-appearance-deferred", "raid_key", state.RaidKey, "actor", deferActor)
+		}
 		sent := s.sendCurrentRaidCrossSceneProfilesForActors(batch, session, state, appearanceMembers)
 		session.raidProfileView.markAppearances(
 			state, session.selectedCharacterID, session.characterGeneration, s.accountIDForSession(session),

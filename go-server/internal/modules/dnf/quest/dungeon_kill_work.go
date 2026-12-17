@@ -25,6 +25,12 @@ func (c *Catalog) DungeonKillWork(activeIDs []int64, input HuntEnemyKillInput) D
 			_, matches := huntEnemyMatchedChannel(definition.IntData, input)
 			work.HuntEnemy = work.HuntEnemy || matches
 		case "hunt monster":
+			for offset := 2; offset < len(definition.IntData); offset += huntMonsterStride {
+				if code := definition.IntData[offset]; code >= -3 && code <= -1 {
+					work.HuntMonster = true
+					break
+				}
+			}
 			// This prefilter has no world-map area or monster-kind evidence.
 			// Keep valid regional targets for the authoritative kill consumer.
 			if _, regional := worldMapHuntTargets(definition.IntData); regional {

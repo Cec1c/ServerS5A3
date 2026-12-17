@@ -373,13 +373,14 @@ func (o Owner) Send(ctx context.Context, senderCharacterID string, req SendReque
 					return ErrMailboxInvalidRequest
 				}
 				attachmentValue += value
+				cleaned := dnfrepo.ClearSortLock(stack)
 				attachment := dnfrepo.MailAttachment{
-					ItemID:   stack.ItemID,
+					ItemID:   cleaned.ItemID,
 					Count:    count,
-					Bind:     stack.Bind,
-					ExpireAt: stack.ExpireAt,
-					RawEntry: append([]byte(nil), stack.RawEntry...),
-					Extra:    cloneStringMap(stack.Extra),
+					Bind:     cleaned.Bind,
+					ExpireAt: cleaned.ExpireAt,
+					RawEntry: append([]byte(nil), cleaned.RawEntry...),
+					Extra:    cloneStringMap(cleaned.Extra),
 				}
 				if attachment.Extra == nil {
 					attachment.Extra = make(map[string]string)
@@ -1356,14 +1357,14 @@ func mailboxAttachmentStack(attachment dnfrepo.MailAttachment, count int64, reso
 		extra["expire_time"] = expires
 		extra["expire_unix"] = expires
 	}
-	stack := dnfrepo.ItemStack{
+	stack := dnfrepo.ClearSortLock(dnfrepo.ItemStack{
 		ItemID:   attachment.ItemID,
 		Count:    count,
 		Bind:     attachment.Bind,
 		ExpireAt: attachment.ExpireAt,
 		RawEntry: append([]byte(nil), attachment.RawEntry...),
 		Extra:    extra,
-	}
+	})
 	return stack
 }
 

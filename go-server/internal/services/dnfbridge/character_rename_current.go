@@ -18,18 +18,18 @@ import (
 // 036d6500 indexes the first vector by selector and opens window 1b0 only for
 // value 1. The second value selects a callback; a paid pending rename uses 0.
 func currentCharacterRenamePending(character dnfrepo.CharacterRecord) bool {
-	return character.Stats[characterdata.RenameEntitlementStat] == 1
+	return character.Stats[characterdata.RenameEntitlementStat] == 1 || (!characterRenameLegacy() && characterdata.RequiresNameCorrection(character))
 }
 
 func strictCurrentRenameName(raw []byte) (string, error) {
-	if len(raw) > 30 || bytes.IndexByte(raw, 0) >= 0 {
+	if len(raw) > characterdata.RenameMaxNameBytes || bytes.IndexByte(raw, 0) >= 0 {
 		return "", characterdata.ErrRenameUnavailable
 	}
 	name, err := decodeCharacterName(raw)
 	if err != nil {
 		return "", err
 	}
-	encoded, err := simplifiedchinese.GB18030.NewEncoder().Bytes([]byte(name))
+	encoded, err := simplifiedchinese.GBK.NewEncoder().Bytes([]byte(name))
 	if err != nil || !bytes.Equal(raw, encoded) {
 		return "", characterdata.ErrRenameUnavailable
 	}
@@ -44,28 +44,24 @@ func (s *Service) handleCurrentCharacterRename(session *gameSession, body []byte
 	fail := func(err error) error {
 		s.logGameEvent(session, "game-character-rename-rejected", "error", err)
 		code := byte(2)
-		if errors.Is(err, dnfrepo.ErrCharacterNameExists) {
+		if errors.Is(err, characterdata.ErrRenameUnavailable) {
+			code = 1
+		} else if errors.Is(err, dnfrepo.ErrCharacterNameExists) {
 			// 当前EXE的op135用0x14提示重名；0x02会误报数据库问题。
 			code = 0x14
 		}
 		return s.sendGameUpperFailure(session, op, code)
 	}
-	request, err := decodeCharacterRenameRequest(body)
+	request, err := parseCharacterRenameFields(body, 0)
 	if err != nil {
-		return fail(err)
+		return fail(characterdata.ErrRenameUnavailable)
 	}
-	// Modal builders use tail 1 or 2. Neither byte grants a rename; only the
-	// stored entitlement and the authenticated account can authorize it.
 	if request.Tail != 1 && request.Tail != 2 && request.Tail != 4 {
 		return fail(characterdata.ErrRenameUnavailable)
 	}
-	oldName, err := strictCurrentRenameName(request.OldNameRaw)
-	if err != nil {
-		return fail(err)
-	}
 	newName, err := strictCurrentRenameName(request.NewNameRaw)
 	if err != nil {
-		return fail(err)
+		return s.sendGameUpperFailure(session, op, 0x14)
 	}
 	repos, ok := s.repositoryGroup()
 	if !ok || repos.Character == nil {
@@ -92,8 +88,20 @@ func (s *Service) handleCurrentCharacterRename(session *gameSession, body []byte
 		return fail(characterdata.ErrRenameUnavailable)
 	}
 	row := session.currentRenameRoster[selector]
-	if row.AccountID != accountID || row.Name != oldName {
+	if row.AccountID != accountID {
 		return fail(characterdata.ErrRenameUnavailable)
+	}
+	oldName := row.Name
+	replay := !bytes.Equal(rosterRawNameBytes(row), request.OldNameRaw)
+	if replay {
+		prior, known := session.currentRenamePriorNames[row.CharacterID]
+		if !known || row.Name != newName || !bytes.Equal(rosterNameBytes(prior), request.OldNameRaw) {
+			return fail(characterdata.ErrRenameUnavailable)
+		}
+		oldName = prior
+	}
+	if oldName == newName {
+		return fail(dnfrepo.ErrCharacterNameExists)
 	}
 	characterID, err := strconv.ParseUint(row.CharacterID, 10, 16)
 	if err != nil || characterID == 0 {
@@ -107,13 +115,27 @@ func (s *Service) handleCurrentCharacterRename(session *gameSession, body []byte
 	func() {
 		endRename := s.characterRenameGate.Begin()
 		defer endRename()
-		err = characterdata.Rename(ctx, repos, characterdata.RenameRequest{AccountID: accountID, CharacterID: row.CharacterID, Slot: row.Slot, OldName: oldName, NewName: newName, Now: s.gameplayNow().UTC()})
+		err = characterdata.Rename(ctx, repos, characterdata.RenameRequest{
+			AccountID: accountID, CharacterID: row.CharacterID, Slot: row.Slot,
+			OldName: oldName, NewName: newName, ReplayOnly: replay, Now: s.gameplayNow().UTC(),
+		})
 		if err == nil {
 			s.clientGuildRosterCache.invalidateAll()
 		}
 	}()
 	if err != nil {
 		return fail(err)
+	}
+	if !replay {
+		if session.currentRenamePriorNames == nil {
+			session.currentRenamePriorNames = make(map[string]string)
+		}
+		session.currentRenamePriorNames[row.CharacterID] = oldName
+		row = dnfrepo.CloneCharacter(row)
+		row.Name = newName
+		delete(row.Stats, characterdata.RenameEntitlementStat)
+		session.currentRenameRoster[selector] = row
+		s.rememberCurrentTagTournamentSentRoster(session, session.currentRenameRoster)
 	}
 	s.logGameEvent(session, "game-character-rename-committed", "character_id", row.CharacterID, "selector", selector, "slot", row.Slot)
 	return s.sendGameUpperSuccess(session, op, nil)
@@ -156,6 +178,7 @@ func (s *Service) rememberCurrentRenameRoster(session *gameSession, characters [
 	if s.options.currentClientVersion != "official-24.9" {
 		return
 	}
+	session.currentRenamePriorNames = nil
 	session.currentRenameRoster = append([]dnfrepo.CharacterRecord(nil), characters[:rosterCount(characters)]...)
 	s.rememberCurrentTagTournamentSentRoster(session, session.currentRenameRoster)
 }

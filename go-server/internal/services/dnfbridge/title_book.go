@@ -395,7 +395,7 @@ func (s *Service) resolveAchievementDefinition(ctx context.Context, questID int3
 		return dnfachievement.Definition{}, fmt.Errorf("%w: quest=%d pvf", dnfachievement.ErrDefinitionNotFound, questID)
 	}
 	targets := currentAchievementTargets(questDefinition)
-	return dnfachievement.Definition{
+	def := dnfachievement.Definition{
 		QuestID: questID,
 		Target1: targets[0],
 		Target2: targets[1],
@@ -405,7 +405,38 @@ func (s *Service) resolveAchievementDefinition(ctx context.Context, questID int3
 			Category:  entry.category,
 			BookIndex: entry.bookIndex,
 		},
-	}, nil
+	}
+	switch strings.Trim(questDefinition.Type, "[] ") {
+	case "level up":
+		if (questID == 6531 || questID == 6697) && len(questDefinition.IntData) == 1 && questDefinition.IntData[0] > 0 {
+			def.RequiredLevel = int(questDefinition.IntData[0])
+		}
+	case "condition under clear":
+		data := questDefinition.IntData
+		if len(data) >= 2 && data[0] >= 7165 && data[0] <= 7179 && data[1] == -1 {
+			if questDefinition.SubType == 6 && len(data) == 2 {
+				def.ClearDungeon = data[0]
+			}
+			if questDefinition.SubType == 0 && len(data) == 3 && data[2] > 0 && data[2] <= 3600 {
+				def.ClearDungeon = data[0]
+				def.ClearLimitMS = uint32(data[2]) * 1000
+			}
+		}
+		if entry.category == 3 && questDefinition.SubType == 6 && len(questDefinition.IntData) == 2 && questDefinition.IntData[0] >= 11008 && questDefinition.IntData[0] <= 11107 {
+			def.DespairFloor = int(questDefinition.IntData[0] - 11007)
+		}
+	case "seeking":
+		if len(questDefinition.IntData) > 0 && questDefinition.IntData[0] > 0 {
+			def.Holdings = questDefinition.IntData
+			def.MinLevel = questDefinition.LevelMin
+		}
+	case "clear quest":
+		if len(questDefinition.IntData) != 1 {
+			return dnfachievement.Definition{}, dnfachievement.ErrDefinitionNotFound
+		}
+		def.ClearQuest = questDefinition.IntData[0]
+	}
+	return def, nil
 }
 
 type titleBookMappingEntry struct {

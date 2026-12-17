@@ -136,7 +136,7 @@ func currentPlanDisjointItemSource(
 		// while the slot still owns one non-stackable instance.
 		validCount = source.Count == 0 || source.Count == 1
 	}
-	if !found || source.ItemID <= 0 || source.ItemID > math.MaxUint32 || !validCount || currentNPCShopItemLocked(source) {
+	if !found || source.ItemID <= 0 || source.ItemID > math.MaxUint32 || !validCount || currentNPCShopItemLocked(source) || dnfrepo.IsSortLocked(source) {
 		return plan, errCurrentDisjointSourceInvalid
 	}
 	if currentAikenSupportTitleDisjointForbidden(source.ItemID) {

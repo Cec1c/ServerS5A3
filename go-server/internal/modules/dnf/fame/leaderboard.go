@@ -1,11 +1,13 @@
 package fame
 
 import (
+	"context"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -54,110 +56,167 @@ type LeaderboardPage struct {
 
 // Leaderboard maintains a thread-safe, deterministically ranked view of all characters' fame.
 type Leaderboard struct {
-	mu           sync.RWMutex
-	byCharID     map[string]LeaderboardEntry
-	ranked       []LeaderboardEntry
-	rankPosByID  map[string]int
-	tierCounts   [7]int
-	professions  []string
-	lastSyncedAt time.Time
-	dirty        bool
+	mu        sync.Mutex
+	upsertSeq uint64
+	byCharID  map[string]leaderboardRecord
+	snap      atomic.Pointer[rankedSnapshot]
 }
 
-func NewLeaderboard() *Leaderboard {
-	return &Leaderboard{
-		byCharID:    make(map[string]LeaderboardEntry),
-		rankPosByID: make(map[string]int),
+// Keep publication order private to the writer, separate from wall time and JSON.
+type leaderboardRecord struct {
+	entry LeaderboardEntry
+	seq   uint64
+}
+
+// Only timestamps can change without a new ranking. Keep them outside the
+// immutable entries so readers never race a refresh of an unchanged score.
+type rankedSnapshot struct {
+	ranked      []LeaderboardEntry
+	rankPosByID map[string]int
+	updated     []atomic.Int64
+	tierCounts  [7]int
+	professions []string
+	syncedAt    time.Time
+}
+
+func NewLeaderboard() *Leaderboard { return &Leaderboard{} }
+
+func (l *Leaderboard) snapshot() *rankedSnapshot {
+	if l != nil {
+		return l.snap.Load()
 	}
+	return nil
 }
 
 func (l *Leaderboard) LastSyncedAt() time.Time {
-	if l == nil {
-		return time.Time{}
+	if s := l.snapshot(); s != nil {
+		return s.syncedAt
 	}
-	l.mu.RLock()
-	defer l.mu.RUnlock()
-	return l.lastSyncedAt
+	return time.Time{}
 }
 
 func (l *Leaderboard) Count() int {
-	if l == nil {
-		return 0
+	if s := l.snapshot(); s != nil {
+		return len(s.ranked)
 	}
-	l.mu.RLock()
-	defer l.mu.RUnlock()
-	return len(l.byCharID)
+	return 0
 }
 
-// Upsert records or updates a single character's fame snapshot in real time.
-func (l *Leaderboard) Upsert(entry LeaderboardEntry) {
-	if l == nil {
-		return
+func (s *rankedSnapshot) lookup(id string) (LeaderboardEntry, bool) {
+	if s != nil {
+		if i, ok := s.rankPosByID[strings.TrimSpace(id)]; ok {
+			e := s.ranked[i]
+			e.UpdatedAt = s.updated[i].Load()
+			return e, true
+		}
 	}
-	id := strings.TrimSpace(entry.CharacterID)
-	if id == "" {
-		return
-	}
-	entry.CharacterID = id
-	entry.Name = strings.TrimSpace(entry.Name)
-	entry.Profession = strings.TrimSpace(entry.Profession)
-	if entry.RankIndex < 0 {
-		entry.RankIndex = 0
-	}
-	if entry.RankIndex > 6 {
-		entry.RankIndex = 6
-	}
-	if entry.RankName == "" {
-		entry.RankName = RankNames[entry.RankIndex]
-	}
+	return LeaderboardEntry{}, false
+}
 
+func (l *Leaderboard) Lookup(id string) (LeaderboardEntry, bool) { return l.snapshot().lookup(id) }
+
+func normalizeEntry(e LeaderboardEntry) LeaderboardEntry {
+	e.CharacterID = strings.TrimSpace(e.CharacterID)
+	e.Name = strings.TrimSpace(e.Name)
+	e.Profession = strings.TrimSpace(e.Profession)
+	e.Rank = 0
+	e.RankIndex = min(6, max(0, e.RankIndex))
+	if e.RankName == "" {
+		e.RankName = RankNames[e.RankIndex]
+	}
+	return e
+}
+
+// Upsert publishes changes synchronously, without locking readers.
+func (l *Leaderboard) Upsert(entry LeaderboardEntry) {
+	entry = normalizeEntry(entry)
+	id := entry.CharacterID
+	if l == nil || id == "" {
+		return
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.byCharID == nil {
-		l.byCharID = make(map[string]LeaderboardEntry)
+		l.byCharID = make(map[string]leaderboardRecord)
 	}
-	l.byCharID[id] = entry
-	l.dirty = true
-}
-
-// ReplaceAll atomically replaces the entire roster snapshot after a full-server scan.
-func (l *Leaderboard) ReplaceAll(entries []LeaderboardEntry, syncedAt time.Time) {
-	if l == nil {
+	prev, exists := l.byCharID[id]
+	// Even a timestamp-only refresh supersedes an in-flight scan.
+	l.upsertSeq++
+	l.byCharID[id] = leaderboardRecord{entry: entry, seq: l.upsertSeq}
+	prev.entry.UpdatedAt = entry.UpdatedAt
+	if exists && prev.entry == entry {
+		snap := l.snap.Load()
+		snap.updated[snap.rankPosByID[id]].Store(entry.UpdatedAt)
 		return
 	}
-	next := make(map[string]LeaderboardEntry, len(entries))
-	for _, entry := range entries {
-		id := strings.TrimSpace(entry.CharacterID)
-		if id == "" {
-			continue
-		}
-		entry.CharacterID = id
-		entry.Name = strings.TrimSpace(entry.Name)
-		entry.Profession = strings.TrimSpace(entry.Profession)
-		if entry.RankIndex < 0 {
-			entry.RankIndex = 0
-		}
-		if entry.RankIndex > 6 {
-			entry.RankIndex = 6
-		}
-		if entry.RankName == "" {
-			entry.RankName = RankNames[entry.RankIndex]
-		}
-		next[id] = entry
-	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.byCharID = next
-	l.lastSyncedAt = syncedAt
-	l.dirty = true
-	l.rebuildLocked()
+	l.snap.Store(buildSnapshot(l.byCharID, l.LastSyncedAt()))
 }
 
-func (l *Leaderboard) rebuildLocked() {
-	ranked := make([]LeaderboardEntry, 0, len(l.byCharID))
+// UpsertSeq captures the write order before the first roster or input read.
+func (l *Leaderboard) UpsertSeq() uint64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.upsertSeq
+}
+
+// ReplaceAll publishes an already available roster. Background scans must
+// capture UpsertSeq before reading their inputs and call ReplaceAllSince.
+func (l *Leaderboard) ReplaceAll(entries []LeaderboardEntry, syncedAt time.Time) {
+	if l != nil {
+		_ = l.ReplaceAllSince(context.Background(), l.UpsertSeq(), entries, syncedAt, nil)
+	}
+}
+
+// ReplaceAllSince preserves online writes after scanSeq, including characters
+// absent from the earlier roster. Explicit exclusions override those writes.
+// The next scan starts at or beyond their sequence and can retire missing IDs.
+func (l *Leaderboard) ReplaceAllSince(ctx context.Context, scanSeq uint64, entries []LeaderboardEntry, syncedAt time.Time, excluded map[string]bool) error {
+	next := make(map[string]leaderboardRecord, len(entries))
+	for _, e := range entries {
+		e = normalizeEntry(e)
+		if e.CharacterID != "" && !excluded[e.CharacterID] {
+			next[e.CharacterID] = leaderboardRecord{entry: e}
+		}
+	}
+
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		l.mu.Lock()
+		if l.upsertSeq != scanSeq {
+			for id, cur := range l.byCharID {
+				if cur.seq > scanSeq && !excluded[id] {
+					next[id] = cur
+				}
+			}
+			scanSeq = l.upsertSeq
+		}
+		// Sort the private copy without blocking writers. If another write
+		// wins during the sort, merge just the newer writes and retry.
+		l.mu.Unlock()
+		snap := buildSnapshot(next, syncedAt)
+		l.mu.Lock()
+		if l.upsertSeq != scanSeq {
+			l.mu.Unlock()
+			continue
+		}
+		defer l.mu.Unlock()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		l.byCharID = next
+		l.snap.Store(snap)
+		return nil
+	}
+}
+
+func buildSnapshot(byID map[string]leaderboardRecord, syncedAt time.Time) *rankedSnapshot {
+	ranked := make([]LeaderboardEntry, 0, len(byID))
 	var tiers [7]int
 	profSet := make(map[string]struct{})
-	for _, entry := range l.byCharID {
+	for _, record := range byID {
+		entry := record.entry
 		if entry.RankIndex >= 0 && entry.RankIndex < 7 {
 			tiers[entry.RankIndex]++
 		}
@@ -190,15 +249,13 @@ func (l *Leaderboard) rebuildLocked() {
 		return a.CharacterID < b.CharacterID
 	})
 	pos := make(map[string]int, len(ranked))
+	updated := make([]atomic.Int64, len(ranked))
 	for i := range ranked {
+		updated[i].Store(ranked[i].UpdatedAt)
 		ranked[i].Rank = i + 1
 		pos[ranked[i].CharacterID] = i
 	}
-	l.ranked = ranked
-	l.rankPosByID = pos
-	l.tierCounts = tiers
-	l.professions = profs
-	l.dirty = false
+	return &rankedSnapshot{ranked: ranked, rankPosByID: pos, updated: updated, tierCounts: tiers, professions: profs, syncedAt: syncedAt}
 }
 
 // Query returns a paginated, optionally filtered leaderboard view plus the caller's own rank card.
@@ -224,35 +281,20 @@ func (l *Leaderboard) Query(q LeaderboardQuery, rules Rules) LeaderboardPage {
 		RankThresholds: slices.Clone(r.RankThresholds),
 		Items:          []LeaderboardEntry{},
 	}
-	if l == nil {
+	snap := l.snapshot()
+	if snap == nil {
 		return out
 	}
-
-	l.mu.Lock()
-	if l.dirty {
-		l.rebuildLocked()
-	}
-	ranked := l.ranked
-	tierCounts := l.tierCounts
-	professions := slices.Clone(l.professions)
-	updatedAt := l.lastSyncedAt
-	var selfEntry *LeaderboardEntry
-	if selfID := strings.TrimSpace(q.SelfCharacterID); selfID != "" {
-		if idx, ok := l.rankPosByID[selfID]; ok && idx >= 0 && idx < len(ranked) {
-			cp := ranked[idx]
-			selfEntry = &cp
-		}
-	}
-	l.mu.Unlock()
-
+	ranked := snap.ranked
 	out.TotalPlayers = len(ranked)
-	out.TierCounts = tierCounts
-	out.Professions = professions
-	if !updatedAt.IsZero() {
-		out.UpdatedAt = updatedAt.Unix()
+	out.TierCounts = snap.tierCounts
+	out.Professions = slices.Clone(snap.professions)
+	if !snap.syncedAt.IsZero() {
+		out.UpdatedAt = snap.syncedAt.Unix()
 	}
-	out.Self = selfEntry
-
+	if self, ok := snap.lookup(q.SelfCharacterID); ok {
+		out.Self = &self
+	}
 	needle := strings.ToLower(strings.TrimSpace(q.Search))
 	profFilter := strings.TrimSpace(q.Profession)
 	filterTier := q.RankIndex >= 0 && q.RankIndex < 7
@@ -297,6 +339,9 @@ func (l *Leaderboard) Query(q LeaderboardQuery, rules Rules) LeaderboardPage {
 		end := min(start+pageSize, len(filtered))
 		out.Items = make([]LeaderboardEntry, end-start)
 		copy(out.Items, filtered[start:end])
+		for i, e := range out.Items {
+			out.Items[i].UpdatedAt = snap.updated[e.Rank-1].Load()
+		}
 	}
 	return out
 }

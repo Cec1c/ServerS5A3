@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -17,10 +19,11 @@ import (
 )
 
 const (
-	fameRankSyncTTL       = 30 * time.Second
-	fameRankForceMinGap   = 5 * time.Second
-	fameRankMaxRosterScan = 5000
-	fameRankScanTimeout   = 12 * time.Second
+	defaultFameRankSyncInterval = 3 * time.Minute
+	fameRankForceMinGap         = 30 * time.Second
+	fameRankScanTimeout         = 30 * time.Second
+	fameRankColdWaitTimeout     = 3 * time.Second
+	fameRankMaxRosterScan       = 5000
 )
 
 func decodeFameRankWebRequest(body []byte) bool {
@@ -31,11 +34,11 @@ func (s *Service) fameLeaderboardStore() *dnffame.Leaderboard {
 	if s == nil {
 		return nil
 	}
-	s.fameRankMu.Lock()
-	defer s.fameRankMu.Unlock()
-	if s.fameLeaderboard == nil {
-		s.fameLeaderboard = dnffame.NewLeaderboard()
-	}
+	s.fameRankOnce.Do(func() {
+		if s.fameLeaderboard == nil {
+			s.fameLeaderboard = dnffame.NewLeaderboard()
+		}
+	})
 	return s.fameLeaderboard
 }
 
@@ -139,11 +142,12 @@ func (s *Service) refreshSingleCharacterFame(ctx context.Context, characterID st
 	if rules.IsAccountExcluded(ch.AccountID) {
 		return
 	}
-	eq, _, eqErr := repos.Equipment.Load(ctx, characterID)
-	if eqErr != nil {
+	b, err := s.loadFameBundle(ctx, repos, characterID, nil)
+	if err != nil || ctx.Err() != nil {
 		return
 	}
-	input := s.buildCharacterFameInput(ctx, characterID, eq, now)
+	catalog, _ := s.currentPVFItemCatalog()
+	input := s.buildCharacterFameInputFromBundle(catalog, b.Equipment, b.EquippedPet, b.PetArtifacts, b.CollectBoxSlots, now)
 	bd := dnffame.Calculate(input, rules)
 	jobVal, _ := strconv.Atoi(strings.TrimSpace(ch.Job))
 	growType := int(characterGrowTypeByte(ch))
@@ -165,38 +169,143 @@ func (s *Service) refreshSingleCharacterFame(ctx context.Context, characterID st
 	})
 }
 
-func (s *Service) ensureFameLeaderboardSynced(ctx context.Context, force bool) {
-	if s == nil {
-		return
+func (s *Service) fameSyncInterval() time.Duration {
+	d, err := time.ParseDuration(strings.TrimSpace(os.Getenv("DNFBRIDGE_FAME_SYNC_INTERVAL")))
+	if err != nil {
+		return defaultFameRankSyncInterval
 	}
-	lb := s.fameLeaderboardStore()
-	now := s.gameplayNow()
-	last := lb.LastSyncedAt()
-	if !last.IsZero() {
-		age := now.Sub(last)
-		if !force && age < fameRankSyncTTL {
-			return
-		}
-		if force && age < fameRankForceMinGap {
-			return
-		}
-	}
+	return min(30*time.Minute, max(30*time.Second, d))
+}
 
+func (s *Service) startFameLeaderboardSyncLoop(ctx context.Context) {
+	s.fameRankSyncMu.Lock()
+	if s.fameSyncCancel != nil {
+		s.fameSyncCancel()
+	}
+	s.fameSyncCtx, s.fameSyncCancel = context.WithCancel(ctx)
+	s.fameSyncStopped = false
+	run := s.fameSyncCtx
+	s.wg.Add(1)
+	s.fameRankSyncMu.Unlock()
+	go func() {
+		defer s.wg.Done()
+		timer := time.NewTimer(500 * time.Millisecond)
+		defer timer.Stop()
+		for {
+			select {
+			case <-run.Done():
+				return
+			case <-timer.C:
+				if done := s.triggerAsyncFameSync(false); done != nil {
+					select {
+					case <-run.Done():
+						return
+					case <-done:
+					}
+				}
+				timer.Reset(s.fameSyncInterval())
+			}
+		}
+	}()
+}
+
+func (s *Service) stopFameLeaderboardSync() {
 	s.fameRankSyncMu.Lock()
 	defer s.fameRankSyncMu.Unlock()
-
-	now = s.gameplayNow()
-	last = lb.LastSyncedAt()
-	if !last.IsZero() {
-		age := now.Sub(last)
-		if !force && age < fameRankSyncTTL {
-			return
-		}
-		if force && age < fameRankForceMinGap {
-			return
-		}
+	s.fameSyncStopped = true
+	if s.fameSyncCancel != nil {
+		s.fameSyncCancel()
 	}
+}
 
+func (s *Service) fameScanDue(last time.Time, force bool) bool {
+	if last.IsZero() {
+		return true
+	}
+	gap := s.fameSyncInterval()
+	if force {
+		gap = fameRankForceMinGap
+	}
+	return s.gameplayNow().Sub(last) >= gap
+}
+
+// The lock serializes registration with Stop, never the scan or a wait.
+func (s *Service) triggerAsyncFameSync(force bool) <-chan struct{} {
+	s.fameRankSyncMu.Lock()
+	defer s.fameRankSyncMu.Unlock()
+	if s.fameSyncStopped {
+		return nil
+	}
+	if !s.fameScanDue(s.fameLeaderboardStore().LastSyncedAt(), force) {
+		return nil
+	}
+	if s.fameSyncCtx == nil {
+		s.fameSyncCtx, s.fameSyncCancel = context.WithCancel(context.Background())
+	}
+	if s.fameSyncCtx.Err() != nil {
+		return nil
+	}
+	if !s.fameSyncRunning.CompareAndSwap(false, true) {
+		return s.fameSyncDone
+	}
+	done := make(chan struct{})
+	s.fameSyncDone = done
+	scanCtx, cancel := context.WithTimeout(s.fameSyncCtx, fameRankScanTimeout)
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		defer func() {
+			cancel()
+			s.fameRankSyncMu.Lock()
+			s.fameSyncRunning.Store(false)
+			close(done)
+			s.fameRankSyncMu.Unlock()
+		}()
+		s.scanFameLeaderboard(scanCtx)
+	}()
+	return done
+}
+
+func (s *Service) ensureFameLeaderboardSynced(ctx context.Context, force bool) {
+	if s == nil || ctx.Err() != nil {
+		return
+	}
+	last := s.fameLeaderboardStore().LastSyncedAt()
+	if !s.fameScanDue(last, force) {
+		return
+	}
+	done := s.triggerAsyncFameSync(force)
+	if done == nil || !last.IsZero() {
+		return
+	}
+	timer := time.NewTimer(fameRankColdWaitTimeout)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+	case <-done:
+	case <-timer.C:
+	}
+}
+
+func (s *Service) loadFameBundle(ctx context.Context, g dnfrepo.Group, id string, batch map[string]dnfrepo.FameCharacterInputs) (dnfrepo.FameCharacterInputs, error) {
+	if batch != nil {
+		b, ok := batch[id]
+		if !ok {
+			return b, errors.New("incomplete fame batch")
+		}
+		return b, nil
+	}
+	eq, _, err := g.Equipment.Load(ctx, id)
+	if err != nil {
+		return dnfrepo.FameCharacterInputs{}, err
+	}
+	b, err := s.loadFameExtras(ctx, id)
+	b.Equipment = eq
+	return b, err
+}
+
+func (s *Service) scanFameLeaderboard(ctx context.Context) {
+	start := time.Now()
 	repos, ok := s.repositoryGroup()
 	if !ok || repos.Character == nil || repos.Equipment == nil {
 		return
@@ -205,33 +314,66 @@ func (s *Service) ensureFameLeaderboardSynced(ctx context.Context, force bool) {
 	if !ok {
 		return
 	}
-
-	scanCtx, cancel := context.WithTimeout(ctx, fameRankScanTimeout)
-	defer cancel()
-
-	roster, err := reader.ListActiveFameCharacters(scanCtx, fameRankMaxRosterScan)
+	lb := s.fameLeaderboardStore()
+	scanSeq := lb.UpsertSeq()
+	now := s.gameplayNow()
+	roster, err := reader.ListActiveFameCharacters(ctx, fameRankMaxRosterScan)
+	processed := 0
+	abort := func(err error) {
+		s.logWarn("fame-leaderboard-scan-aborted", "processed", processed, "total", len(roster), "elapsed_ms", time.Since(start).Milliseconds(), "error", err)
+	}
 	if err != nil {
-		s.logWarn("fame leaderboard roster scan failed", "error", err)
+		abort(err)
 		return
 	}
-
 	rules := s.currentFameRules()
-	entries := make([]dnffame.LeaderboardEntry, 0, len(roster))
+	ids := make([]string, 0, len(roster))
+	excluded := make(map[string]bool)
 	for _, ch := range roster {
-		if scanCtx.Err() != nil {
-			break
-		}
 		if rules.IsAccountExcluded(ch.AccountID) {
+			excluded[strings.TrimSpace(ch.CharacterID)] = true
 			continue
 		}
-		eq, _, eqErr := repos.Equipment.Load(scanCtx, ch.CharacterID)
-		if eqErr != nil {
+		ids = append(ids, ch.CharacterID)
+	}
+	var batch map[string]dnfrepo.FameCharacterInputs
+	if r, ok := repos.Character.(dnfrepo.FameInputsBatchReader); ok && len(ids) > 0 {
+		batch, err = r.LoadFameInputsBatch(ctx, ids)
+		if err != nil {
+			abort(err)
+			return
+		}
+	}
+	catalog, _ := s.currentPVFItemCatalog()
+	entries := make([]dnffame.LeaderboardEntry, 0, len(ids))
+	type jobKey struct {
+		job  string
+		grow int
+	}
+	names := make(map[jobKey]string)
+	for i, ch := range roster {
+		processed = i
+		if ctx.Err() != nil {
+			abort(ctx.Err())
+			return
+		}
+		if excluded[strings.TrimSpace(ch.CharacterID)] {
 			continue
 		}
-		input := s.buildCharacterFameInput(scanCtx, ch.CharacterID, eq, now)
+		b, err := s.loadFameBundle(ctx, repos, ch.CharacterID, batch)
+		if err != nil {
+			abort(err)
+			return
+		}
+		input := s.buildCharacterFameInputFromBundle(catalog, b.Equipment, b.EquippedPet, b.PetArtifacts, b.CollectBoxSlots, now)
 		bd := dnffame.Calculate(input, rules)
 		jobVal, _ := strconv.Atoi(strings.TrimSpace(ch.Job))
-		prof := s.fameProfessionDisplayName(scanCtx, ch.Job, ch.GrowType)
+		key := jobKey{ch.Job, ch.GrowType}
+		prof := names[key]
+		if prof == "" {
+			prof = s.fameProfessionDisplayName(ctx, ch.Job, ch.GrowType)
+			names[key] = prof
+		}
 		entries = append(entries, dnffame.LeaderboardEntry{
 			CharacterID: ch.CharacterID,
 			Name:        strings.TrimSpace(ch.Name),
@@ -247,7 +389,12 @@ func (s *Service) ensureFameLeaderboardSynced(ctx context.Context, force bool) {
 			UpdatedAt:   now.Unix(),
 		})
 	}
-	lb.ReplaceAll(entries, now)
+	processed = len(roster)
+	if err := lb.ReplaceAllSince(ctx, scanSeq, entries, now, excluded); err != nil {
+		abort(err)
+		return
+	}
+	s.logInfo("fame-leaderboard-scan-completed", "roster_count", len(roster), "ranked_count", lb.Count(), "batch_mode", batch != nil, "elapsed_ms", time.Since(start).Milliseconds())
 }
 
 func (s *Service) handleFameRankWebRequest(session *gameSession) error {
@@ -398,15 +545,17 @@ func (a *accountAPIServer) handleFameRankAPI(w http.ResponseWriter, r *http.Requ
 	}
 	force := q.Get("refresh") == "1" || strings.EqualFold(q.Get("refresh"), "true")
 
-	ctx, cancel := context.WithTimeout(r.Context(), fameRankScanTimeout)
-	defer cancel()
-
+	ctx := r.Context()
 	a.service.ensureFameLeaderboardSynced(ctx, force)
-	if selfCharID != "" {
-		a.service.refreshSingleCharacterFame(ctx, selfCharID, now)
-	}
-
 	lb := a.service.fameLeaderboardStore()
+	if selfCharID != "" && ctx.Err() == nil && !lb.LastSyncedAt().IsZero() {
+		// A complete scan already in flight will refresh existing entries.
+		if self, found := lb.Lookup(selfCharID); !found || (now.Unix()-self.UpdatedAt >= 30 && !a.service.fameSyncRunning.Load()) {
+			selfCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+			a.service.refreshSingleCharacterFame(selfCtx, selfCharID, now)
+			cancel()
+		}
+	}
 	result := lb.Query(dnffame.LeaderboardQuery{
 		SelfCharacterID: selfCharID,
 		Search:          q.Get("q"),

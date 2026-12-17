@@ -627,6 +627,10 @@ def performance_resource_config(config):
         for key, value in {"server_memory_limit": "10g", "go_memory_limit": "8GiB",
                            "database_memory_limit": "3g", "database_buffer_pool_size": "1g"}.items():
             c.setdefault(key, value)
+    if "go_gc" in c:
+        go_gc_val = c["go_gc"]
+        if type(go_gc_val) is not int or not 10 <= go_gc_val <= 1000:
+            raise ValueError("go_gc must be an integer from 10 to 1000")
     pool = c.get("database_buffer_pool_size")
     if pool is not None:
         def size(value):
@@ -810,6 +814,8 @@ create_databases = false
         "GOMEMLIMIT": c.get("go_memory_limit", "3500MiB"),
         "TZ": c.get("timezone", "Asia/Shanghai"),
     }
+    if "go_gc" in c:
+        env["GOGC"] = str(c["go_gc"])
     if game_token:
         env["DNFBRIDGE_PLAYER_ADMIN_SECRET"] = game_token
     if webview_port:

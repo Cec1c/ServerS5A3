@@ -27,12 +27,14 @@ type RenameRequest struct {
 	Slot        int
 	OldName     string
 	NewName     string
+	ReplayOnly  bool
 	Now         time.Time
 }
 
-// Rename requires an already persisted entitlement. Retry after a committed
-// reply failure acknowledges exactly the same old/new pair; it never spends a
-// second entitlement or moves the cooldown/reservation deadline.
+func RequiresNameCorrection(character dnfrepo.CharacterRecord) bool {
+	return ValidateRenameName(character.Name) != nil
+}
+
 func Rename(ctx context.Context, repositories dnfrepo.Group, request RenameRequest) error {
 	u, ok := repositories.CharacterCreate.(dnfrepo.CharacterNameMutationUnitOfWork)
 	if !ok || request.AccountID == "" || request.CharacterID == "" || request.Now.IsZero() || request.Slot < 0 || request.Slot >= dnfrepo.DefaultCharacterSlotLimit || request.OldName == request.NewName {
@@ -49,7 +51,7 @@ func Rename(ctx context.Context, repositories dnfrepo.Group, request RenameReque
 		if err != nil {
 			return err
 		}
-		if !found || character.AccountID != request.AccountID || character.Slot != request.Slot || character.Stats["delete_flag"] != 0 {
+		if !found || character.CharacterID != request.CharacterID || character.AccountID != request.AccountID || character.Slot != request.Slot || character.Stats["delete_flag"] != 0 {
 			return ErrRenameUnavailable
 		}
 		pending := character.Stats[RenameEntitlementStat]
@@ -62,11 +64,19 @@ func Rename(ctx context.Context, repositories dnfrepo.Group, request RenameReque
 		if pending == 0 && character.Name == request.NewName && receipt.Values["old"] == request.OldName && receipt.Values["new"] == request.NewName {
 			return nil
 		}
-		minimum := character.Stats[RenameMinimumLevelStat]
-		cooldown := character.Stats[RenameCooldownSecondsStat]
-		reservation := character.Stats[RenameReservationSecondsStat]
-		if character.Name != request.OldName || minimum < 1 || character.Level < int(minimum) || pending != 1 || character.Stats[RenameNextAllowedUnixStat] > request.Now.Unix() ||
-			(cooldown != 0 && cooldown != int64(RenameCooldown/time.Second)) || (reservation != 0 && reservation != int64(PreviousNameReservation/time.Second)) {
+		if request.ReplayOnly || character.Name != request.OldName {
+			return ErrRenameUnavailable
+		}
+		var cooldown, reservation int64
+		if pending == 1 {
+			minimum := character.Stats[RenameMinimumLevelStat]
+			cooldown = character.Stats[RenameCooldownSecondsStat]
+			reservation = character.Stats[RenameReservationSecondsStat]
+			if minimum < 1 || int64(character.Level) < minimum || character.Stats[RenameNextAllowedUnixStat] > request.Now.Unix() ||
+				(cooldown != 0 && cooldown != int64(RenameCooldown/time.Second)) || (reservation != 0 && reservation != int64(PreviousNameReservation/time.Second)) {
+				return ErrRenameUnavailable
+			}
+		} else if pending != 0 || !RequiresNameCorrection(character) {
 			return ErrRenameUnavailable
 		}
 		if err := CheckNameAvailable(ctx, tx.Character, tx.Settings, request.NewName, request.Now); err != nil {
@@ -84,9 +94,11 @@ func Rename(ctx context.Context, repositories dnfrepo.Group, request RenameReque
 			return err
 		}
 		character.Name = request.NewName
-		character.Stats[RenameEntitlementStat] = 0
-		character.Stats[RenameLastUnixStat] = request.Now.Unix()
-		character.Stats[RenameNextAllowedUnixStat] = request.Now.Add(time.Duration(cooldown) * time.Second).Unix()
+		if pending == 1 {
+			character.Stats[RenameEntitlementStat] = 0
+			character.Stats[RenameLastUnixStat] = request.Now.Unix()
+			character.Stats[RenameNextAllowedUnixStat] = request.Now.Add(time.Duration(cooldown) * time.Second).Unix()
+		}
 		character.UpdatedAt = request.Now
 		return dnfrepo.SaveCharacterFields(ctx, tx.Character, character, dnfrepo.CharacterFieldBase, dnfrepo.CharacterFieldStats)
 	})

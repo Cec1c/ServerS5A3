@@ -40,11 +40,18 @@ type TitleReward struct {
 }
 
 type Definition struct {
-	QuestID int32
-	Target1 uint16
-	Target2 uint16
-	Target3 uint16
-	Reward  TitleReward
+	Holdings      []int64
+	ClearQuest    int64
+	MinLevel      int
+	RequiredLevel int
+	DespairFloor  int
+	ClearDungeon  int64
+	ClearLimitMS  uint32
+	QuestID       int32
+	Target1       uint16
+	Target2       uint16
+	Target3       uint16
+	Reward        TitleReward
 }
 
 type DefinitionResolver interface {
@@ -52,6 +59,8 @@ type DefinitionResolver interface {
 }
 
 type Command struct {
+	ClearedDungeon      int64
+	ClearTimeMS         uint32
 	SelectedCharacterID uint16
 	QuestID             int32
 	Delta1              uint16
@@ -162,9 +171,26 @@ func (o *Owner) Trigger(ctx context.Context, cmd Command) (Result, error) {
 			remain2 = extraUint16(state.Extra, extraRemain2, definition.Target2)
 			remain3 = extraUint16(state.Extra, extraRemain3, definition.Target3)
 		}
-		remain1 = subtractProgress(remain1, cmd.Delta1)
-		remain2 = subtractProgress(remain2, cmd.Delta2)
-		remain3 = subtractProgress(remain3, cmd.Delta3)
+		if len(definition.Holdings) > 0 || definition.RequiredLevel > 0 || definition.DespairFloor > 0 {
+			remaining, err := holdingProgress(ctx, tx, inventory, definition, commandTime(cmd.UpdatedAt))
+			if err != nil {
+				return err
+			}
+			remain1, remain2, remain3 = remaining[0], remaining[1], remaining[2]
+		} else if definition.ClearDungeon > 0 {
+			if cmd.ClearedDungeon == definition.ClearDungeon && (definition.ClearLimitMS == 0 || cmd.ClearTimeMS <= definition.ClearLimitMS) {
+				remain1 = subtractProgress(remain1, 1)
+			}
+		} else if definition.ClearQuest > 0 {
+			remain1 = 1
+			if quests.States[definition.ClearQuest].Status == "completed" || quests.Progress[definition.ClearQuest].Status == "completed" {
+				remain1 = 0
+			}
+		} else {
+			remain1 = subtractProgress(remain1, cmd.Delta1)
+			remain2 = subtractProgress(remain2, cmd.Delta2)
+			remain3 = subtractProgress(remain3, cmd.Delta3)
+		}
 
 		now := commandTime(cmd.UpdatedAt)
 		state.Status = statusActive
@@ -186,6 +212,9 @@ func (o *Owner) Trigger(ctx context.Context, cmd Command) (Result, error) {
 			state.Status = statusCompleted
 			state.ProgressValue = 0
 			grantTitle(&inventory, definition.Reward, cmd.QuestID, &result)
+			if definition.Reward.ItemID > 0 && result.TitleItemID == 0 {
+				return ErrTitleBookFull
+			}
 		}
 		quests.Progress[int64(cmd.QuestID)] = state
 		quests.UpdatedAt = now

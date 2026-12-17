@@ -403,7 +403,7 @@ func (s *Service) publishTownPresenceInAreaEx(
 		PositionX:          positionX,
 		PositionY:          positionY,
 		Direction:          direction,
-		AreaState:          areaState,
+		AreaState:          projectCharacterTownAreaState(int64(areaState), character.Stats),
 		Session:            session,
 	}
 	partyStateBefore := runtimePartyStateSnapshot(session)

@@ -645,7 +645,7 @@ func (o *Owner) registerWithin(
 		(!stack.ExpireAt.IsZero() && !stack.ExpireAt.After(now)) {
 		return ErrItemUnavailable
 	}
-	listed := cloneStack(stack)
+	listed := dnfrepo.ClearSortLock(cloneStack(stack))
 	listed.Count = cmd.Count
 	listed.Extra = cloneExtra(listed.Extra)
 	listed.Extra["seller_id"] = cmd.SellerID

@@ -110,7 +110,50 @@ type ItemStack struct {
 // SortLockExtraKey 是物品栈上「物品栏位置锁定」（DOC-067）的持久化键。
 // 值为 "1" 表示锁定；键不存在表示未锁。放在 repository 侧是因为
 // 背包 owner 与穿戴 owner 都要读写它，而 equip 不能反向 import inventory。
-const SortLockExtraKey = "sort_lock"
+const (
+	SortLockExtraKey  = "sort_lock"
+	SortLockRowOffset = 0x60
+)
+
+// IsSortLocked 报告物品栈是否带位置锁（蓝锁）。
+func IsSortLocked(stack ItemStack) bool {
+	if stack.Extra == nil {
+		return false
+	}
+	return strings.TrimSpace(stack.Extra[SortLockExtraKey]) == "1"
+}
+
+// ClearSortLock 清除物品栈的位置锁（蓝锁）Extra 键与 RawEntry[0x60] 字节。
+// 跨归属（拍卖行、邮件、交易、跨界）或跨容器（账号/公会金库、穿戴栏）时统一调用，
+// 避免卖家或原槽位的蓝锁泄漏给新归属或新容器；始终拷贝被修改的 map/slice，不污染调用方输入。
+func ClearSortLock(stack ItemStack) ItemStack {
+	hasExtraLock := stack.Extra != nil && stack.Extra[SortLockExtraKey] != ""
+	hasRawLock := len(stack.RawEntry) > SortLockRowOffset &&
+		(stack.RawEntry[SortLockRowOffset] == 1 || (hasExtraLock && stack.RawEntry[SortLockRowOffset] != 0))
+	if !hasRawLock && !hasExtraLock {
+		return stack
+	}
+	if hasRawLock {
+		raw := append([]byte(nil), stack.RawEntry...)
+		raw[SortLockRowOffset] = 0
+		stack.RawEntry = raw
+	}
+	if hasExtraLock {
+		next := make(map[string]string, len(stack.Extra))
+		for key, value := range stack.Extra {
+			if key == SortLockExtraKey {
+				continue
+			}
+			next[key] = value
+		}
+		if len(next) == 0 {
+			stack.Extra = nil
+		} else {
+			stack.Extra = next
+		}
+	}
+	return stack
+}
 
 // InventoryField 表示背包记录可局部保存的字段。
 type InventoryField string

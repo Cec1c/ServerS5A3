@@ -411,6 +411,18 @@ class DeploymentBoundaries(unittest.TestCase):
                 env = (runtime / "server.env").read_text(encoding="utf-8")
                 self.assertIn(f"DNFBRIDGE_CHANNEL_ADVERTISE_SERVER_INDEX={want}\n", env)
 
+    def test_go_gc_validation_and_env_render(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(manage, "RUNTIME", Path(directory)):
+            manage.generate(self.gm_config() | {"go_gc": 40}, {"ports": [10006]})
+            env_with_gc = (Path(directory) / "server.env").read_text(encoding="utf-8")
+            self.assertIn("GOGC=40\n", env_with_gc)
+            manage.generate(self.gm_config(), {"ports": [10006]})
+            env_default = (Path(directory) / "server.env").read_text(encoding="utf-8")
+            self.assertNotIn("GOGC=", env_default)
+            for bad in (9, 1001, True, "40", None):
+                with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "go_gc"):
+                    manage.generate(self.gm_config() | {"go_gc": bad}, {"ports": [10006]})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -31,9 +31,13 @@ func writeOfficial249RosterEntryWithPermission(writer *packetWriter, index int, 
 	writer.writeUint32(0)
 	writeNoPackRosterEquipSummary(writer, characterEquipSummary(character))
 	writer.writeZero(24)
-	role := byte(3)
+	role := effectiveCharacterUserStateBits(character.Stats)
 	if character.Stats["level_aiming_222_role"] == 5 {
-		role = 5
+		if _, hasBits := character.Stats["user_state_bits"]; !hasBits {
+			role = 5
+		} else {
+			role |= 0x04
+		}
 	}
 	writer.writeByte(role)
 	writer.writeByte(0)

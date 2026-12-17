@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"longheng.io/server/internal/modules/dnf/achievement"
 	"longheng.io/server/internal/modules/dnf/creaturestate"
 	"longheng.io/server/internal/modules/dnf/experiencebuff"
 	dnfhonor "longheng.io/server/internal/modules/dnf/honor"
@@ -110,6 +111,7 @@ type FinishTerminalChildSettlement struct {
 type FinishItemAllocator func(*dnfrepo.InventoryRecord, FinishItemGrantRequest) ([]FinishCommittedItem, error)
 
 type FinishCommitInput struct {
+	TitleDefinition               *achievement.Definition
 	AccountID                     string
 	CharacterID                   string
 	QuestID                       int64
@@ -560,6 +562,16 @@ func (o *Owner) ApplyFinishSettlement(
 		}
 
 		source := "quest_pvf:" + reward.PVFPath
+		if reward.TitleItemID > 0 {
+			def := input.TitleDefinition
+			if def == nil || def.QuestID <= 0 || def.ClearQuest != input.QuestID || int64(def.Reward.ItemID) != reward.TitleItemID {
+				return ErrQuestRewardUnsupported
+			}
+			if _, err := achievement.GrantQuestTitle(&inventory, &quests, *def, now); err != nil {
+				return err
+			}
+			questFields = mergeQuestChangedField(questFields, dnfrepo.QuestFieldProgress)
+		}
 		if input.SingleQuestCoupon != nil {
 			source = "quest_coupon_exp_only:" + reward.PVFPath
 		}
@@ -883,7 +895,7 @@ func settleFinishTerminalChildren(
 		if err != nil {
 			return nil, nil, nil, nil, err
 		}
-		if reward.RewardSelectionUsed || reward.HasProfession || reward.HasExpertJob || reward.HasSlotExpansion {
+		if reward.TitleItemID > 0 || reward.RewardSelectionUsed || reward.HasProfession || reward.HasExpertJob || reward.HasSlotExpansion {
 			return nil, nil, nil, nil, fmt.Errorf(
 				"%w: terminal child quest=%d requires an explicit reward decision",
 				ErrQuestRewardUnsupported,

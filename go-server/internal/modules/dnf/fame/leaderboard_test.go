@@ -1,6 +1,8 @@
 package fame
 
 import (
+	"context"
+	"sync"
 	"testing"
 	"time"
 )
@@ -85,5 +87,125 @@ func TestTGPBadgePNGForJob(t *testing.T) {
 	}
 	if _, ok := BadgePNGForJob(7, 0); ok {
 		t.Fatal("expected rank=7 to return false")
+	}
+}
+
+func TestLeaderboardLookupNoRebuildAndConcurrentPublication(t *testing.T) {
+	l := NewLeaderboard()
+	e := LeaderboardEntry{CharacterID: "1", Total: 50, UpdatedAt: 1}
+	l.Upsert(e)
+	snap := l.snap.Load()
+	e.UpdatedAt = 2
+	l.Upsert(e)
+	if snap != l.snap.Load() {
+		t.Fatal("timestamp rebuilt ranking")
+	}
+	if got, ok := l.Lookup(" 1 "); !ok || got.UpdatedAt != 2 || got.Rank != 1 {
+		t.Fatal(got)
+	}
+	q := LeaderboardQuery{RankIndex: -1, SelfCharacterID: "1"}
+	if got := l.Query(q, DefaultRules()); got.Self.UpdatedAt != 2 || got.Items[0].UpdatedAt != 2 {
+		t.Fatal(got)
+	}
+	e.Categories[0]++
+	l.Upsert(e)
+	if snap == l.snap.Load() {
+		t.Fatal("category change ignored")
+	}
+	var wg sync.WaitGroup
+	for i := range 6 {
+		wg.Go(func() {
+			for j := range 100 {
+				switch i {
+				case 0:
+					l.ReplaceAll([]LeaderboardEntry{e, {CharacterID: "2", Total: j}}, time.Unix(int64(j), 0))
+				case 1:
+					v := e
+					v.Total = j
+					l.Upsert(v)
+				default:
+					got, ok := l.Lookup("1")
+					if !ok || got.Rank < 1 || l.Count() == 0 {
+						t.Error("missing entry")
+					}
+					p := l.Query(q, DefaultRules())
+					if p.Self == nil || p.Items[p.Self.Rank-1].CharacterID != "1" {
+						t.Error("mixed snapshot")
+					}
+				}
+			}
+		})
+	}
+	wg.Wait()
+}
+
+func TestLeaderboardScanPreservesOnlineWrites(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		scores []int
+	}{
+		{"raise", []int{200}},
+		{"same-second decrease", []int{200, 50}},
+		{"timestamp only", []int{100}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lb := NewLeaderboard()
+			initial := LeaderboardEntry{CharacterID: "1", Total: 100, UpdatedAt: 10}
+			lb.ReplaceAll([]LeaderboardEntry{initial}, time.Unix(10, 0))
+			seq := lb.UpsertSeq()
+			scan := time.Unix(20, 0)
+			stale := []LeaderboardEntry{{CharacterID: "1", Total: 100, UpdatedAt: 20}}
+			for _, score := range tc.scores {
+				lb.Upsert(LeaderboardEntry{CharacterID: "1", Total: score, UpdatedAt: 21})
+			}
+			lb.Upsert(LeaderboardEntry{CharacterID: "2", Total: 300, UpdatedAt: 21})
+			if err := lb.ReplaceAllSince(t.Context(), seq, stale, scan, nil); err != nil {
+				t.Fatal(err)
+			}
+			page := lb.Query(LeaderboardQuery{SelfCharacterID: "1", RankIndex: -1}, DefaultRules())
+			if page.UpdatedAt != 20 || page.TotalPlayers != 2 || len(page.Items) != 2 || page.Self == nil || *page.Self != page.Items[1] {
+				t.Fatalf("bad publication: %+v", page)
+			}
+			for i, want := range []LeaderboardEntry{
+				{CharacterID: "2", Total: 300, UpdatedAt: 21},
+				{CharacterID: "1", Total: tc.scores[len(tc.scores)-1], UpdatedAt: 21},
+			} {
+				got, ok := lb.Lookup(want.CharacterID)
+				if !ok || got != page.Items[i] || got.Rank != i+1 || got.Total != want.Total || got.UpdatedAt != want.UpdatedAt {
+					t.Fatalf("rank %d: got %+v, want %+v", i+1, got, want)
+				}
+			}
+
+			// A later scan can replace 1 and remove the no-longer-active 2.
+			nextSeq := lb.UpsertSeq()
+			next := []LeaderboardEntry{{CharacterID: "1", Total: 75, UpdatedAt: 22}}
+			if err := lb.ReplaceAllSince(t.Context(), nextSeq, next, time.Unix(22, 0), nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, exists := lb.Lookup("2"); exists || lb.Count() != 1 {
+				t.Fatal("deleted character retained")
+			}
+			if e, ok := lb.Lookup("1"); !ok || e.Rank != 1 || e.Total != 75 {
+				t.Fatalf("newer scan ignored: %+v", e)
+			}
+		})
+	}
+}
+
+func TestLeaderboardScanOrderIgnoresWallClock(t *testing.T) {
+	lb := NewLeaderboard()
+	seq := lb.UpsertSeq()
+	lb.Upsert(LeaderboardEntry{CharacterID: "1", Total: 50, UpdatedAt: 20})
+	stale := []LeaderboardEntry{{CharacterID: "1", Total: 100, UpdatedAt: 20}}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := lb.ReplaceAllSince(ctx, seq, stale, time.Unix(20, 0), nil); err != context.Canceled || !lb.LastSyncedAt().IsZero() {
+		t.Fatal("cancelled scan published", err)
+	}
+	if err := lb.ReplaceAllSince(t.Context(), seq, stale, time.Unix(20, 0), nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := lb.Lookup("1"); !ok || got.Total != 50 {
+		t.Fatalf("lost lower score in same second: %+v", got)
 	}
 }
