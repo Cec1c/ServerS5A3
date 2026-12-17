@@ -56,7 +56,19 @@ func buildCurrentLuckyFatigueBody(percent int64, available, enabled bool) [3]byt
 }
 
 func (s *Service) currentLuckyFatigueCharacter(ctx context.Context, session *gameSession) (repo.CharacterRecord, repo.Group, error) {
-	if session == nil || !s.currentPortedSessionCurrent(session, session.selectedCharacterID) {
+	return s.currentLuckyFatigueCharacterChecked(ctx, session, false)
+}
+
+func (s *Service) currentLuckyFatigueCharacterChecked(ctx context.Context, session *gameSession, allowPendingPromotion bool) (repo.CharacterRecord, repo.Group, error) {
+	sessionValid := false
+	if session != nil {
+		if allowPendingPromotion {
+			sessionValid = s.currentPortedSelectProjectionSessionCurrent(session, session.selectedCharacterID)
+		} else {
+			sessionValid = s.currentPortedSessionCurrent(session, session.selectedCharacterID)
+		}
+	}
+	if !sessionValid {
 		return repo.CharacterRecord{}, repo.Group{}, fmt.Errorf("幸运角色会话已失效")
 	}
 	r, ok := s.repositoryGroup()
@@ -100,12 +112,16 @@ func (s *Service) resetCurrentLuckyFatigueOnSelect(ctx context.Context, session 
 }
 
 func (s *Service) sendCurrentLuckyFatigueState(session *gameSession, force bool) error {
+	return s.sendCurrentLuckyFatigueStateChecked(session, force, false)
+}
+
+func (s *Service) sendCurrentLuckyFatigueStateChecked(session *gameSession, force, allowPendingPromotion bool) error {
 	if session == nil || (!s.currentPortedActivityConfigured(1054) && session.luckyFatigueProjection.Character == 0) {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), currentSpendTimeWriteTimeout)
 	defer cancel()
-	ch, _, err := s.currentLuckyFatigueCharacter(ctx, session)
+	ch, _, err := s.currentLuckyFatigueCharacterChecked(ctx, session, allowPendingPromotion)
 	if err != nil {
 		return err
 	}
@@ -119,7 +135,11 @@ func (s *Service) sendCurrentLuckyFatigueState(session *gameSession, force bool)
 	if !force && p == session.luckyFatigueProjection {
 		return nil
 	}
-	if !s.currentPortedSessionCurrent(session, p.Character) {
+	stillValid := s.currentPortedSessionCurrent(session, p.Character)
+	if allowPendingPromotion {
+		stillValid = s.currentPortedSelectProjectionSessionCurrent(session, p.Character) && session.characterGeneration == p.Generation
+	}
+	if !stillValid {
 		return fmt.Errorf("幸运角色状态代次已变化")
 	}
 	if err := s.sendGameUpperRawClass(session, currentLuckyFatigueStateID, p.Body[:], 0); err != nil {

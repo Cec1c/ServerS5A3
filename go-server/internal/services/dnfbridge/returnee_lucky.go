@@ -452,6 +452,14 @@ func (s *Service) sendCurrentReturneeState(session *gameSession, force bool) err
 }
 
 func (s *Service) sendCurrentLuckyCharacterState(session *gameSession) error {
+	return s.sendCurrentLuckyCharacterStateChecked(session, false)
+}
+
+func (s *Service) sendCurrentLuckyCharacterStateForSelect(session *gameSession) error {
+	return s.sendCurrentLuckyCharacterStateChecked(session, true)
+}
+
+func (s *Service) sendCurrentLuckyCharacterStateChecked(session *gameSession, allowPendingPromotion bool) error {
 	if session == nil || session.selectedCharacterID == 0 {
 		return nil
 	}
@@ -465,7 +473,8 @@ func (s *Service) sendCurrentLuckyCharacterState(session *gameSession) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), currentSpendTimeWriteTimeout)
 	defer cancel()
-	ch, _, err := s.currentLuckyFatigueCharacter(ctx, session)
+	id, generation := session.selectedCharacterID, session.characterGeneration
+	ch, _, err := s.currentLuckyFatigueCharacterChecked(ctx, session, allowPendingPromotion)
 	if err != nil {
 		return err
 	}
@@ -473,15 +482,22 @@ func (s *Service) sendCurrentLuckyCharacterState(session *gameSession) error {
 	if !active {
 		c = nil
 	}
-	if session.luckyPreparedCharacter != session.selectedCharacterID || session.luckyPreparedGeneration != session.characterGeneration || session.luckyPreparedActorGeneration != session.sceneBootstrapActorGeneration || session.luckyPreparedActive.Load() != active {
+	if session.luckyPreparedCharacter != id || session.luckyPreparedGeneration != generation || session.luckyPreparedActorGeneration != session.sceneBootstrapActorGeneration || session.luckyPreparedActive.Load() != active {
+		stillValid := s.currentPortedSessionCurrent(session, id)
+		if allowPendingPromotion {
+			stillValid = s.currentPortedSelectProjectionSessionCurrent(session, id) && session.characterGeneration == generation
+		}
+		if !stillValid {
+			return fmt.Errorf("幸运角色会话已失效")
+		}
 		if err := s.sendGameUpperRawClass(session, currentLuckyCharacterStateID, buildCurrentLuckyCharacterBody(c), 0); err != nil {
 			return err
 		}
-		session.luckyPreparedCharacter, session.luckyPreparedGeneration = session.selectedCharacterID, session.characterGeneration
+		session.luckyPreparedCharacter, session.luckyPreparedGeneration = id, generation
 		session.luckyPreparedActorGeneration = session.sceneBootstrapActorGeneration
 		session.luckyPreparedActive.Store(active)
 	}
-	return s.sendCurrentLuckyFatigueState(session, false)
+	return s.sendCurrentLuckyFatigueStateChecked(session, false, allowPendingPromotion)
 }
 
 func (s *Service) handleCurrentReturneeCommand(session *gameSession, opcode uint16, body []byte) error {

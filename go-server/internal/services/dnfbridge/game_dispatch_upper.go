@@ -23,6 +23,10 @@ func (s *Service) handleGameUpper(session *gameSession, raw []byte) (resultErr e
 	}()
 	if s.gmEditProtectionEnabled() && !session.accountFromToken {
 		if packet.Header.MsgID != 1 || packet.Header.Classification != dnfproto.DefaultChannelClassification {
+			s.logPlayerAuthenticationRejected(session, "upper_non_login_first_packet",
+				"msg_id", packet.Header.MsgID,
+				"classification", packet.Header.Classification,
+				"body_len", len(packet.Body))
 			return errPlayerAuthentication
 		}
 		if s.options.playerStrict {
@@ -32,6 +36,9 @@ func (s *Service) handleGameUpper(session *gameSession, raw []byte) (resultErr e
 		}
 		s.bindGameSessionAccountFromLoginToken(session, packet.Header.Classification, packet.Body)
 		if !session.accountFromToken {
+			s.logPlayerAuthenticationRejected(session, "remote_login_bind_failed",
+				"token_present", clientLoginTokenFromBody(packet.Body) != "",
+				"login_revoked", session.loginRevoked.Load())
 			return errPlayerAuthentication
 		}
 	}
