@@ -88,8 +88,8 @@ func (s *Service) sendCurrentLevelChallengeSelectedState(session *gameSession) e
 	if !s.currentPortedActivityEnabled(288) || session == nil || session.selectedCharacterID == 0 {
 		return nil
 	}
-	id := session.selectedCharacterID
-	if !s.currentPortedSessionCurrent(session, id) {
+	id, generation := session.selectedCharacterID, session.characterGeneration
+	if !s.currentPortedSelectProjectionSessionCurrent(session, id) {
 		return onlineevent.ErrOwnerUnavailable
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), currentSpendTimeWriteTimeout)
@@ -125,7 +125,7 @@ func (s *Service) sendCurrentLevelChallengeSelectedState(session *gameSession) e
 	if err != nil {
 		return err
 	}
-	if !s.currentPortedSessionCurrent(session, id) {
+	if !s.currentPortedSelectProjectionSessionCurrent(session, id) || session.characterGeneration != generation {
 		return onlineevent.ErrOwnerUnavailable
 	}
 	return s.sendGameUpperRawClass(session, 816, body, 0)

@@ -317,7 +317,7 @@ func (s *Service) sendUpperCSharpSelectInit(session *gameSession, request []byte
 		if packet.kind == "select_ack" {
 			// Clear an old/full-level role before constructing its scene; do not
 			// wait for the one-minute activity clock or reuse the previous role.
-			if err := timing.measureProjection(selectProjectionLucky, func() error { return s.sendCurrentLuckyCharacterState(session) }); err != nil {
+			if err := timing.measureProjection(selectProjectionLucky, func() error { return s.sendCurrentLuckyCharacterStateForSelect(session) }); err != nil {
 				return err
 			}
 			if err := timing.measureProjection(selectProjectionFatiguePotion, func() error {

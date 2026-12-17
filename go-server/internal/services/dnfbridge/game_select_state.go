@@ -58,7 +58,7 @@ func (s *Service) sendSelectCharacterState(session *gameSession, body []byte) er
 		return err
 	}
 	if hasCharacter {
-		return s.sendCurrentLuckyCharacterState(session)
+		return s.sendCurrentLuckyCharacterStateForSelect(session)
 	}
 	return nil
 }

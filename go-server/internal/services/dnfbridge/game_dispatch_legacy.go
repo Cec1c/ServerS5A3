@@ -160,6 +160,10 @@ func (s *Service) handleGameCommand(session *gameSession, cmd byte, typ uint16, 
 func (s *Service) handleGameCommandRequest(session *gameSession, request gameplayRequest) error {
 	cmd, typ, body := request.Classification, request.Opcode, request.Body
 	if s.gmEditProtectionEnabled() && (session == nil || !session.accountFromToken) {
+		s.logPlayerAuthenticationRejected(session, "legacy_before_login",
+			"cmd", cmd,
+			"type", typ,
+			"body_len", len(body))
 		return errPlayerAuthentication
 	}
 	if dnfenum.GameCmd(cmd) != dnfenum.GameCmdCommand {

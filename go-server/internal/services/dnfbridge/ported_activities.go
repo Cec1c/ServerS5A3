@@ -101,6 +101,32 @@ func (s *Service) currentPortedSessionCurrent(session *gameSession, id uint16) b
 	return ok && identity.character == id && s.boundGameSessionCharacterCurrent(identity)
 }
 
+// 换频道/重连选角时，若旧连接仍在城镇在线表里驻留，bindGameSessionCharacter 会刻意保留
+// s.gameSessions[id] 指向旧 resident，直到新连接入镇 promoteResidentGameSession。
+// 选角阶段的只读状态投影（幸运角色、升级大挑战）放行这种同账号更高代次、未撤销且仍在活连接表中的
+// 待交接选角会话；被登录替换、已被更新代次取代或已解绑的旧会话仍一律拒绝。
+func (s *Service) currentPortedSelectProjectionSessionCurrent(session *gameSession, id uint16) bool {
+	if s.currentPortedSessionCurrent(session, id) {
+		return true
+	}
+	if s == nil || session == nil || id == 0 || session.selectedCharacterID != id || session.loginRevoked.Load() || !session.loginPacketSeen || !session.accountFromToken || strings.TrimSpace(session.accountID) == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if session.selectedCharacterID != id || session.characterGeneration == 0 {
+		return false
+	}
+	if session.connID != "" && s.liveGameSessions != nil && s.liveGameSessions[session.connID] != session {
+		return false
+	}
+	current := s.gameSessions[id]
+	if current == nil || current == session {
+		return true
+	}
+	return current.accountID == session.accountID && current.characterGeneration < session.characterGeneration
+}
+
 func (s *Service) currentPortedReservationSessionCurrent(session *gameSession, id uint16) bool {
 	if session == nil || session.loginRevoked.Load() || !session.loginPacketSeen || !session.accountFromToken || strings.TrimSpace(session.accountID) == "" {
 		return false
