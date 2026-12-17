@@ -19,7 +19,7 @@ func cargoTransferFixture(t *testing.T) (*Service, *gameSession, r.Group) {
 	t.Helper()
 	s, p, repos, src := cargoQueryFixture(t)
 	for _, path := range []string{"stackable/cargo.stk", "stackable/feed.stk", "equipment/artifact.equ"} {
-		src[path] += "\n[attach type]\n`[trade]`"
+		src[path] += "\n[attach type]\n`[free]`"
 	}
 	var err error
 	s.pvfItemCatalog, err = newPVFDungeonDropCatalog(src)

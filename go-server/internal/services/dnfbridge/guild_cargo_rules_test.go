@@ -16,19 +16,24 @@ func TestGuildCargoRulesPVFAndInstanceRestrictions(t *testing.T) {
 		extra                  map[string]string
 		expired                bool
 	}{
-		{name: "ordinary", text: "[attach type]\n`[trade]`", allow: true},
-		{name: "packagable zero", text: "[attach type]\n`[trade]`\n[packagable]\n0"},
-		{name: "packagable category", text: "[attach type]\n`[trade]`\n[item category]\n`[packagable]`"},
+		{name: "ordinary", text: "[attach type]\n`[free]`", allow: true},
+		{name: "trade bound", text: "[attach type]\n`[trade]`"},
+		{name: "equipment locked", text: "[attach type]\n`[free]`", extra: map[string]string{"equipment_lock_state": "1"}},
+		{name: "instance account", text: "[attach type]\n`[free]`", extra: map[string]string{"attach_type": "account"}},
+		{name: "instance cannot loosen", text: "[attach type]\n`[account]`", extra: map[string]string{"attach_type": "free"}},
+		{name: "seal removed", equipment: true, text: "[attach type]\n`[sealing]`", extra: map[string]string{"seal_flag": "1", "seal_removed_by_first_equip": "1"}},
+		{name: "packagable zero", text: "[attach type]\n`[free]`\n[packagable]\n0"},
+		{name: "packagable category", text: "[attach type]\n`[free]`\n[item category]\n`[packagable]`"},
 		{name: "account", text: "[attach type]\n`[account]`"},
 		{name: "missing attach"},
 		{name: "bound ordinary", text: "[attach type]\n`[free]`", bind: true},
-		{name: "trade locked", text: "[attach type]\n`[trade]`", extra: map[string]string{"trade_restriction": "1"}},
-		{name: "expired", text: "[attach type]\n`[trade]`", expired: true},
+		{name: "trade locked", text: "[attach type]\n`[free]`", extra: map[string]string{"trade_restriction": "1"}},
+		{name: "expired", text: "[attach type]\n`[free]`", expired: true},
 		{name: "sealed", equipment: true, bind: true, text: "[attach type]\n`[sealing]`", extra: map[string]string{"seal_flag": "1", "enhance": "7"}, allow: true},
 		{name: "bind alone", equipment: true, bind: true, text: "[attach type]\n`[sealing]`"},
 		{name: "unsealed", equipment: true, text: "[attach type]\n`[sealing]`", extra: map[string]string{"seal_flag": "0"}},
 		{name: "first equipped", equipment: true, text: "[attach type]\n`[sealing]`", extra: map[string]string{"seal_flag": "1", "trade_locked_by_first_equip": "1"}},
-		{name: "cash equipment", equipment: true, text: "[attach type]\n`[trade]`\n[cash]\n1"},
+		{name: "cash equipment", equipment: true, text: "[attach type]\n`[free]`\n[cash]\n1"},
 		{name: "free equipment", equipment: true, text: "[attach type]\n`[free]`", allow: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -76,7 +81,7 @@ func TestGuildCargoRulesRealPVF(t *testing.T) {
 	for _, tc := range []struct {
 		id    int64
 		allow bool
-	}{{3175, true}, {3161, true}, {90000, false}, {490001384, false}} {
+	}{{3175, false}, {3161, false}, {90000, false}, {490001384, false}} {
 		def, err := items.ResolveItem(uint32(tc.id))
 		if err != nil {
 			t.Fatal(err)

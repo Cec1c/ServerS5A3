@@ -170,7 +170,7 @@ func attachmentUpgradeProjectionRoundTrip(
 		if resolvedItemID != itemID {
 			return alignedcmd.MailboxItemResolution{}, fmt.Errorf("unexpected item %d", resolvedItemID)
 		}
-		return alignedcmd.MailboxItemResolution{
+		return alignedcmd.MailboxItemResolution{AttachType: "[free]",
 			Kind:          "equipment",
 			Price:         100,
 			SlotStart:     9,

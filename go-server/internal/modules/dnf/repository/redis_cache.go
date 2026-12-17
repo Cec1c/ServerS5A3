@@ -168,6 +168,20 @@ func (s *RedisCachedCharStore) FindIDByName(ctx context.Context, name string) (s
 	return id, true, nil
 }
 
+// FindIdentityByName preserves the authoritative unique-identity capability.
+// The name cache stores only an ID and cannot prove account ownership or
+// uniqueness across active read shards, so it must not serve this lookup.
+func (s *RedisCachedCharStore) FindIdentityByName(ctx context.Context, name string) (string, string, bool, error) {
+	if s == nil {
+		return "", "", false, ErrCharacterIdentityUnavailable
+	}
+	directory, ok := s.backing.(CharacterIdentityByNameReader)
+	if !ok {
+		return "", "", false, ErrCharacterIdentityUnavailable
+	}
+	return directory.FindIdentityByName(ctx, name)
+}
+
 // NextNumericID 用 Redis 原子游标分配数字角色 ID，并用 MySQL 最大值作为游标种子。
 // Redis 不可用时回退 MySQL 分配；该兜底只保证单进程重建链路可用。
 func (s *RedisCachedCharStore) NextNumericID(ctx context.Context) (int, error) {

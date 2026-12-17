@@ -63,13 +63,28 @@ func (u *mysqlMailboxAssetUnitOfWork) WithinMailboxAssets(
 		characterID: mailboxCharacterID,
 		base:        base.Mailbox,
 	}
-	if err := apply(characters, inventories, mailboxes); err != nil {
+	scoped := &mailboxAssetCharacterRepository{characterSettlementScopedCharacterRepository: characters, recipientID: mailboxCharacterID}
+	if err := apply(scoped, inventories, mailboxes); err != nil {
 		return errors.Join(err, tx.Rollback())
 	}
 	if err := ctx.Err(); err != nil {
 		return errors.Join(err, tx.Rollback())
 	}
 	return tx.Commit()
+}
+
+// Reads of the mailbox owner use the same locked writer as the sender.
+// All mutations, including activity, keep the embedded sender scope.
+type mailboxAssetCharacterRepository struct {
+	*characterSettlementScopedCharacterRepository
+	recipientID string
+}
+
+func (r *mailboxAssetCharacterRepository) Load(ctx context.Context, id string) (repository.CharacterRecord, bool, error) {
+	if strings.TrimSpace(id) == r.recipientID && r.recipientID != r.characterID {
+		return r.base.Load(ctx, r.recipientID)
+	}
+	return r.characterSettlementScopedCharacterRepository.Load(ctx, id)
 }
 
 type mailboxAssetScopedMailboxRepository struct {

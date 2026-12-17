@@ -3709,6 +3709,9 @@ func canStack(source dnfrepo.ItemStack, destination dnfrepo.ItemStack, moveCount
 	if !dnfrepo.MonsterCardUpgradeIdentityCompatible(source, destination) {
 		return false
 	}
+	if !dnfrepo.ItemStackRestrictionIdentityCompatible(source, destination) {
+		return false
+	}
 	if moveCount <= 0 || source.Count < moveCount || destination.Count <= 0 {
 		return false
 	}

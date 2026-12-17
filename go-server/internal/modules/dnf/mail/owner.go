@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -220,13 +219,23 @@ func (o Owner) Open(ctx context.Context, characterID string) (OpenResult, error)
 }
 
 func findSendRecipient(ctx context.Context, characters dnfrepo.CharacterRepository, name string, checkAccount bool) (string, string, error) {
-	if directory, ok := characters.(dnfrepo.CharacterIdentityByNameReader); checkAccount && ok {
+	if checkAccount {
+		directory, ok := characters.(dnfrepo.CharacterIdentityByNameReader)
+		if !ok {
+			return "", "", ErrMailboxAssetMismatch
+		}
 		id, accountID, found, err := directory.FindIdentityByName(ctx, name)
+		if errors.Is(err, dnfrepo.ErrCharacterNameAmbiguous) || errors.Is(err, dnfrepo.ErrCharacterIdentityUnavailable) {
+			return "", "", ErrMailboxAssetMismatch
+		}
 		if err != nil {
 			return "", "", err
 		}
-		if !found || id == "" || accountID == "" {
+		if !found || id == "" {
 			return "", "", ErrMailboxRecipientMissing
+		}
+		if strings.TrimSpace(accountID) == "" {
+			return "", "", ErrMailboxAssetMismatch
 		}
 		return id, accountID, nil
 	}
@@ -237,18 +246,7 @@ func findSendRecipient(ctx context.Context, characters dnfrepo.CharacterReposito
 	if !found {
 		return "", "", ErrMailboxRecipientMissing
 	}
-	if !checkAccount {
-		return id, "", nil
-	}
-	// Keep compatibility with repositories that only expose FindIDByName.
-	record, found, err := characters.Load(ctx, id)
-	if err != nil {
-		return "", "", err
-	}
-	if !found || record.CharacterID != id || record.AccountID == "" {
-		return "", "", ErrMailboxRecipientMissing
-	}
-	return id, record.AccountID, nil
+	return id, "", nil
 }
 
 func (o Owner) Send(ctx context.Context, senderCharacterID string, req SendRequest) (SendResult, error) {
@@ -275,11 +273,7 @@ func (o Owner) Send(ctx context.Context, senderCharacterID string, req SendReque
 		return SendResult{}, ErrMailboxAssetsUOW
 	}
 
-	checkRecipientAccount := slices.ContainsFunc(req.Attachments, func(attachment SendAttachment) bool {
-		recipe, product := weaponskin.ProductRecipe(int64(attachment.ItemID))
-		return product && recipe == weaponskin.SecretRecipe
-	})
-	recipientID, recipientAccount, err := findSendRecipient(ctx, o.repos.Character, req.RecipientName, checkRecipientAccount)
+	recipientID, recipientAccount, err := findSendRecipient(ctx, o.repos.Character, req.RecipientName, len(req.Attachments) > 0)
 	if err != nil {
 		return SendResult{}, err
 	}
@@ -296,12 +290,36 @@ func (o Owner) Send(ctx context.Context, senderCharacterID string, req SendReque
 			inventories dnfrepo.InventoryRepository,
 			mailboxes dnfrepo.MailboxRepository,
 		) error {
+			// Lock both rows in lexical ID order to avoid opposing sends
+			// waiting for one another. Only the sender is writable.
+			hasAttachments := len(req.Attachments) != 0
+			verifyRecipient := func() error {
+				recipient, found, err := characters.Load(ctx, recipientID)
+				if err != nil {
+					return err
+				}
+				if !found || recipient.CharacterID != recipientID || recipient.Stats["delete_flag"] != 0 ||
+					strings.TrimSpace(recipient.AccountID) == "" || recipient.AccountID != recipientAccount {
+					return ErrMailboxAssetMismatch
+				}
+				return nil
+			}
+			if hasAttachments && recipientID < senderCharacterID {
+				if err := verifyRecipient(); err != nil {
+					return err
+				}
+			}
 			sender, senderFound, loadErr := characters.Load(ctx, senderCharacterID)
 			if loadErr != nil {
 				return loadErr
 			}
 			if !senderFound {
 				return ErrMailboxCharacterMissing
+			}
+			if hasAttachments && recipientID > senderCharacterID {
+				if err := verifyRecipient(); err != nil {
+					return err
+				}
 			}
 			if sender.Stats == nil {
 				sender.Stats = make(map[string]int64)
@@ -310,7 +328,7 @@ func (o Owner) Send(ctx context.Context, senderCharacterID string, req SendReque
 
 			var inventory dnfrepo.InventoryRecord
 			var inventoryFound bool
-			if len(req.Attachments) > 0 {
+			if hasAttachments {
 				inventory, inventoryFound, loadErr = inventories.Load(ctx, senderCharacterID)
 				if loadErr != nil {
 					return loadErr
@@ -320,6 +338,8 @@ func (o Owner) Send(ctx context.Context, senderCharacterID string, req SendReque
 				}
 			}
 			attachments := make([]dnfrepo.MailAttachment, 0, len(req.Attachments))
+			deductions := make(map[string]int64, len(req.Attachments))
+			now := o.clock()
 			var attachmentValue int64
 			for idx, requested := range req.Attachments {
 				if requested.Count > math.MaxInt32 {
@@ -327,7 +347,7 @@ func (o Owner) Send(ctx context.Context, senderCharacterID string, req SendReque
 				}
 				key := fmt.Sprintf("%d:%d", requested.ListType, requested.SlotIndex)
 				stack, ok := inventory.Slots[key]
-				if !ok || stack.ItemID != int64(requested.ItemID) || stack.Count < int64(requested.Count) {
+				if !ok || stack.ItemID != int64(requested.ItemID) || stack.Count-deductions[key] < int64(requested.Count) {
 					return fmt.Errorf("%w: attachment=%d list=%d slot=%d", ErrMailboxAssetMismatch, idx, requested.ListType, requested.SlotIndex)
 				}
 				if recipe, product := weaponskin.ProductRecipe(stack.ItemID); product &&
@@ -335,11 +355,14 @@ func (o Owner) Send(ctx context.Context, senderCharacterID string, req SendReque
 					return fmt.Errorf("%w: 武器外观成品绑定规则禁止邮寄", ErrMailboxAssetMismatch)
 				}
 				if o.itemResolver == nil {
-					return ErrMailboxItemResolverMissing
+					return ErrMailboxAssetMismatch
 				}
 				resolution, resolveErr := o.itemResolver(requested.ItemID)
 				if resolveErr != nil || resolution.Price < 0 {
 					return fmt.Errorf("%w: attachment=%d item=%d resolve=%v", ErrMailboxAssetMismatch, idx, requested.ItemID, resolveErr)
+				}
+				if err := validateSendAttachment(sender.AccountID, recipientAccount, requested, stack, resolution, now); err != nil {
+					return err
 				}
 				count := int64(requested.Count)
 				if resolution.Price > 0 && count > math.MaxInt64/resolution.Price {
@@ -365,6 +388,10 @@ func (o Owner) Send(ctx context.Context, senderCharacterID string, req SendReque
 				attachment.Extra["mailbox_equipment_type"] = resolution.EquipmentType
 				attachment.Extra["mailbox_pvf_path"] = resolution.PVFPath
 				attachments = append(attachments, attachment)
+				deductions[key] += count
+			}
+			for key, count := range deductions {
+				stack := inventory.Slots[key]
 				if stack.Count == count {
 					delete(inventory.Slots, key)
 				} else {
@@ -395,7 +422,6 @@ func (o Owner) Send(ctx context.Context, senderCharacterID string, req SendReque
 			if loadErr != nil {
 				return loadErr
 			}
-			now := o.clock()
 			record.Mails[mailID] = dnfrepo.MailRecord{
 				MailID:               mailID,
 				SenderCharacterID:    senderCharacterID,

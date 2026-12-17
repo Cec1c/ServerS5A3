@@ -32,6 +32,8 @@ func TestEquipmentFollowupResealReleasesBindingAndPreservesInstance(t *testing.T
 			target.Extra["avatar_socket_data"] = "0100020089130000030090130000"
 			target.Extra["enchant_card"] = "777"
 			target.Extra["forge"] = "8"
+			// 夹具用 0x19 填充原始记录，永久装备的到期时间应为零。
+			binary.LittleEndian.PutUint32(target.RawEntry[0x38:0x3c], 0)
 			target.RawEntry[60] = 2
 			binary.LittleEndian.PutUint32(target.RawEntry[61:], 5001)
 			binary.LittleEndian.PutUint32(target.RawEntry[65:], 5002)

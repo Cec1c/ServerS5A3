@@ -18,6 +18,8 @@ const DefaultCharacterSlotLimit = 32
 var (
 	ErrCharacterIDExists            = errors.New("dnf character id already exists")
 	ErrCharacterNameExists          = errors.New("dnf character name already exists or is reserved")
+	ErrCharacterNameAmbiguous       = errors.New("dnf character name matches multiple active identities")
+	ErrCharacterIdentityUnavailable = errors.New("dnf unique character identity lookup is unavailable")
 	ErrCharacterSlotOccupied        = errors.New("dnf character slot is occupied")
 	ErrCharacterCreateMissing       = errors.New("dnf character create repository is missing")
 	ErrCharacterSlotMissing         = errors.New("dnf character slot is missing")
@@ -33,7 +35,8 @@ type CharacterRepository interface {
 }
 
 // CharacterIdentityByNameReader looks up a character ID and owning account
-// without hydrating the character record.
+// without hydrating the character record. Ambiguous active identities must
+// return ErrCharacterNameAmbiguous, including matches across read shards.
 type CharacterIdentityByNameReader interface {
 	FindIdentityByName(context.Context, string) (characterID string, accountID string, found bool, err error)
 }

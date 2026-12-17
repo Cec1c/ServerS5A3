@@ -13,6 +13,8 @@ package inventory
 
 import (
 	"context"
+	"errors"
+	"reflect"
 	"strconv"
 	"testing"
 
@@ -183,15 +185,29 @@ func TestAccountVault532DifferentMetadataDoesNotMerge(t *testing.T) {
 		{key: "stackable_type", existingValue: "[waste]", incomingValue: "[material]"},
 		{key: "expire_time", existingValue: "1900000001", incomingValue: "1900000002"},
 		{key: "expire_unix", existingValue: "1900000001", incomingValue: "1900000002"},
+		{key: "attach_type", existingValue: "account"},
+		{key: "attach_type", incomingValue: "account"},
+		{key: "trade_restriction", existingValue: "1"},
+		{key: "trade_restriction", incomingValue: "1"},
 	}
 	for _, testCase := range cases {
-		t.Run(testCase.key, func(t *testing.T) {
+		name := testCase.key
+		if testCase.incomingValue == "" {
+			name += "/restricted_destination"
+		} else if testCase.existingValue == "" {
+			name += "/restricted_source"
+		}
+		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
 			repos, owner := accountVault532Group(t)
 			source := accountVault532Stack(t, 5, 1000)
-			source.Extra[testCase.key] = testCase.incomingValue
+			if testCase.incomingValue != "" {
+				source.Extra[testCase.key] = testCase.incomingValue
+			}
 			existing := accountVault532Stack(t, 7, 1000)
-			existing.Extra[testCase.key] = testCase.existingValue
+			if testCase.existingValue != "" {
+				existing.Extra[testCase.key] = testCase.existingValue
+			}
 			saveTestInventory(t, ctx, repos, dnfrepo.InventoryRecord{
 				CharacterID: "77",
 				Slots:       map[string]dnfrepo.ItemStack{slotKey(listTypeMain, 65): source},
@@ -227,6 +243,50 @@ func TestAccountVault532DifferentMetadataDoesNotMerge(t *testing.T) {
 			}
 			if got := cargo.Slots[slotKey(listTypeAccountCargo, 1)]; got.Count != 5 || got.Extra[testCase.key] != testCase.incomingValue {
 				t.Fatalf("incoming row lost its identity: %+v", got)
+			}
+		})
+	}
+}
+
+func TestBagMovePreservesStackRestrictions(t *testing.T) {
+	for _, tc := range []struct{ key, source, destination string }{
+		{"attach_type", "account", ""},
+		{"attach_type", "", "account"},
+		{"trade_restriction", "1", ""},
+		{"trade_restriction", "", "1"},
+	} {
+		direction := "restricted_source"
+		if tc.source == "" {
+			direction = "restricted_destination"
+		}
+		t.Run(tc.key+"/"+direction, func(t *testing.T) {
+			ctx := context.Background()
+			repos, owner := accountVault532Group(t)
+			source, destination := accountVault532Stack(t, 5, 1000), accountVault532Stack(t, 7, 1000)
+			if tc.source != "" {
+				source.Extra[tc.key] = tc.source
+			}
+			if tc.destination != "" {
+				destination.Extra[tc.key] = tc.destination
+			}
+			if canStack(source, destination, source.Count) {
+				t.Fatal("canStack allowed incompatible restrictions")
+			}
+			saveTestInventory(t, ctx, repos, dnfrepo.InventoryRecord{CharacterID: "77", Slots: map[string]dnfrepo.ItemStack{
+				"0:65": source, "0:66": destination,
+			}})
+			before := loadTestInventory(t, ctx, repos, "77")
+			_, err := owner.Move(ctx, Command{
+				AccountID: accountVault532AccountID, SelectedCharacterID: accountVault532CharacterID,
+				SourceListType: listTypeMain, SourceSlotIndex: 65, MoveCount: 5,
+				DestinationListType: listTypeMain, DestinationSlotIndex: 66,
+			})
+			if !errors.Is(err, ErrMoveCannotStack) {
+				t.Fatalf("move error=%v, want ErrMoveCannotStack", err)
+			}
+			after := loadTestInventory(t, ctx, repos, "77")
+			if !reflect.DeepEqual(before, after) {
+				t.Fatalf("inventory changed after rejected merge: %+v", after.Slots)
 			}
 		})
 	}

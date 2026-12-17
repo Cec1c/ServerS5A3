@@ -213,7 +213,7 @@ func TestMailboxSendAllowsDurablePVFItemWithZeroPrice(t *testing.T) {
 			if itemID != 3166 {
 				t.Fatalf("resolver item = %d, want 3166", itemID)
 			}
-			return alignedcmd.MailboxItemResolution{
+			return alignedcmd.MailboxItemResolution{AttachType: "[free]",
 				Price:      0,
 				PVFPath:    "stackable/reproduced-item.stk",
 				Kind:       "stackable",
@@ -291,7 +291,7 @@ func TestMailboxSendThenRecipientOpenAndClaimCompletesSameAccountTransfer(t *tes
 			if itemID != 1001 {
 				t.Fatalf("sender resolver item = %d, want 1001", itemID)
 			}
-			return alignedcmd.MailboxItemResolution{Price: 100, SlotStart: 65, SlotEnd: 120, StackLimit: 99}, nil
+			return alignedcmd.MailboxItemResolution{AttachType: "[account]", Price: 100, SlotStart: 65, SlotEnd: 120, StackLimit: 99}, nil
 		},
 		Body: currentSendBody("receiver", 50, []SendAttachment{{ListType: 0, SlotIndex: 65, ItemID: 1001, Count: 2}}, "same-account transfer", 0, false, true),
 	})
@@ -362,7 +362,7 @@ func TestMailboxMultiAttachmentSendUsesDurableSlots(t *testing.T) {
 	if err := repos.Inventory.Save(ctx, dnfrepo.InventoryRecord{
 		CharacterID: "77",
 		Slots: map[string]dnfrepo.ItemStack{
-			"0:3": {ItemID: 1001, Count: 5, Bind: true},
+			"0:3": {ItemID: 1001, Count: 5},
 			"1:4": {ItemID: 2002, Count: 1, RawEntry: []byte{1, 2, 3}},
 		},
 	}); err != nil {
@@ -378,7 +378,7 @@ func TestMailboxMultiAttachmentSendUsesDurableSlots(t *testing.T) {
 		SelectedCharacterID: 77,
 		Repositories:        repos,
 		MailboxItemResolver: func(itemID uint32) (alignedcmd.MailboxItemResolution, error) {
-			return alignedcmd.MailboxItemResolution{Price: map[uint32]int64{1001: 100, 2002: 200}[itemID]}, nil
+			return alignedcmd.MailboxItemResolution{AttachType: "[free]", Price: map[uint32]int64{1001: 100, 2002: 200}[itemID]}, nil
 		},
 		Body: currentSendBody("receiver", 0, attachments, "two", 0, false, true),
 	})
@@ -1370,7 +1370,7 @@ func mustSaveCharacter(t *testing.T, repos dnfrepo.Group, record dnfrepo.Charact
 
 func mailboxClaimTestResolver(start int16, end int16, stackLimit int64) alignedcmd.MailboxItemResolver {
 	return func(uint32) (alignedcmd.MailboxItemResolution, error) {
-		return alignedcmd.MailboxItemResolution{
+		return alignedcmd.MailboxItemResolution{AttachType: "[free]",
 			Kind:            "stackable",
 			SlotStart:       start,
 			SlotEnd:         end,
