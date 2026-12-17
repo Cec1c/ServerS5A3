@@ -77,6 +77,7 @@ type EnemyRewardItemEntry struct {
 }
 
 type FinishRewardPlan struct {
+	TitleItemID         int64
 	TPBonus             int
 	QuestID             int64
 	PVFPath             string
@@ -692,6 +693,13 @@ func (c *Catalog) PlanFinishReward(character CharacterEligibility, questID int64
 		plan.Difficulty = difficulty
 	}
 	rewardType := normalizeQuestTag(definition.RewardType)
+	if rewardType == "title" {
+		if hasRewardSelect || len(definition.RewardIntData) != 2 || definition.RewardIntData[0] <= 0 || definition.RewardIntData[1] != 1 {
+			return FinishRewardPlan{}, ErrQuestRewardMalformed
+		}
+		plan.TitleItemID = definition.RewardIntData[0]
+		return plan, nil
+	}
 	if rewardType == "tp" {
 		bonus, valid := pvpTrainingTPReward(definition)
 		if !valid {

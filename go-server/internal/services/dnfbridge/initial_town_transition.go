@@ -116,6 +116,7 @@ func (s *Service) currentPersistedTownTransition(
 	if err != nil {
 		return dnfrepo.CharacterRecord{}, 0, 0, currentSceneTransitionRow{}, "", err
 	}
+	areaState = projectCharacterTownAreaState(int64(areaState), character.Stats)
 	area, found := s.townArea(int64(townID), int64(areaID))
 	if !found || area.MapPath == "" {
 		return dnfrepo.CharacterRecord{}, 0, 0, currentSceneTransitionRow{}, "", fmt.Errorf(

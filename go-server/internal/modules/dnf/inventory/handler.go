@@ -1303,10 +1303,11 @@ func ownerAppliedSortResult(ctx context.Context, settings dnfrepo.SettingsReposi
 		return ownerAppliedResult(cmd, fmt.Sprintf("sortMode=%s moved=%d range=%d-%d changed=%t; list=%d needs dedicated 0x000D body", result.Mode, result.MovedCount, result.StartSlot, result.EndSlot, result.Changed, result.ListType))
 	}
 	var authoritativeListRefreshes []byte
-	if result.ListType == listTypeMain {
-		// Sort uses the same replacing bag body as a cargo merge; its
-		// equipment instances also need the authoritative quality projection.
-		authoritativeListRefreshes = []byte{listTypeMain}
+	if result.ListType == listTypeMain || result.ListType == listTypeAvatar || result.ListType == listTypePersonalCargo {
+		// Sort replaces the entire container through op13. Main bag, avatar bag,
+		// and personal cargo all need the authoritative session projection so
+		// quality seeds, sort locks, and expiration fields stay intact.
+		authoritativeListRefreshes = []byte{result.ListType}
 	}
 	return alignedcmd.Result{
 		Handled:         true,

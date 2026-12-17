@@ -192,6 +192,7 @@ func (s *Service) sendSelectedIncrementalItemSlotRefreshes(
 	}
 
 	entriesByList := make(map[byte][]currentItemListEntry)
+	var changedItems []int64
 	listOrder := make([]byte, 0, len(refreshes))
 	seen := make(map[string]struct{}, len(refreshes))
 	for _, refresh := range refreshes {
@@ -222,6 +223,9 @@ func (s *Service) sendSelectedIncrementalItemSlotRefreshes(
 		}
 		var entry currentItemListEntry
 		if occupied && stack.ItemID > 0 && stack.Count >= 0 {
+			if refresh.ListType == dnfrepo.MainInventoryListType {
+				changedItems = append(changedItems, stack.ItemID)
+			}
 			entry = currentItemListEntryFromStack(refresh.ListType, refresh.SlotIndex, stack)
 		} else {
 			entry.patchCore(refresh.SlotIndex, math.MaxUint32, 0)
@@ -260,6 +264,9 @@ func (s *Service) sendSelectedIncrementalItemSlotRefreshes(
 		if err := s.sendGameUpperRawClass(session, uint16(dnfenum.CmdPacketWalkoutPartyMember), body, 0); err != nil {
 			return err
 		}
+	}
+	if len(changedItems) > 0 {
+		s.reconcileTitleHoldings(ctx, session, repos, changedItems)
 	}
 	return nil
 }

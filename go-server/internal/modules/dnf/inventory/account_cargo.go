@@ -235,12 +235,12 @@ func moveAccountCargoMaps(characterID string, cmd Command, srcItems, dstItems ma
 			destination.Count -= moveCount
 			updateStackRawAmount(&destination)
 			dstItems[dstKey] = destination
-			srcItems[srcKey] = moved
+			srcItems[srcKey] = applySortLockOnMove(moved, cmd.DestinationListType, cmd.DestinationSlotIndex, cmd.SourceListType, cmd.SourceSlotIndex)
 			result.MoveCount, result.Mode, result.Changed = moveCount, "reverse_split", true
 			return result, nil
 		}
 		delete(dstItems, dstKey)
-		srcItems[srcKey] = destination
+		srcItems[srcKey] = applySortLockOnMove(destination, cmd.DestinationListType, cmd.DestinationSlotIndex, cmd.SourceListType, cmd.SourceSlotIndex)
 		result.MoveCount, result.Mode, result.Changed = destination.Count, "reverse_move", true
 		return result, nil
 	}
@@ -285,12 +285,12 @@ func moveAccountCargoMaps(characterID string, cmd Command, srcItems, dstItems ma
 			source.Count -= moveCount
 			updateStackRawAmount(&source)
 			srcItems[srcKey] = source
-			dstItems[dstKey] = moved
+			dstItems[dstKey] = applySortLockOnMove(moved, cmd.SourceListType, cmd.SourceSlotIndex, cmd.DestinationListType, cmd.DestinationSlotIndex)
 			result.MoveCount, result.Mode, result.Changed = moveCount, "split", true
 			return result, nil
 		}
 		delete(srcItems, srcKey)
-		dstItems[dstKey] = source
+		dstItems[dstKey] = applySortLockOnMove(source, cmd.SourceListType, cmd.SourceSlotIndex, cmd.DestinationListType, cmd.DestinationSlotIndex)
 		result.MoveCount, result.Mode, result.Changed = source.Count, "move", true
 		return result, nil
 	}
@@ -309,8 +309,8 @@ func moveAccountCargoMaps(characterID string, cmd Command, srcItems, dstItems ma
 		result.MoveCount, result.Mode, result.Changed = moveCount, "stack", true
 		return result, nil
 	}
-	srcItems[srcKey] = destination
-	dstItems[dstKey] = source
+	srcItems[srcKey] = applySortLockOnMove(destination, cmd.DestinationListType, cmd.DestinationSlotIndex, cmd.SourceListType, cmd.SourceSlotIndex)
+	dstItems[dstKey] = applySortLockOnMove(source, cmd.SourceListType, cmd.SourceSlotIndex, cmd.DestinationListType, cmd.DestinationSlotIndex)
 	result.MoveCount, result.Mode, result.Changed = source.Count, "swap", true
 	return result, nil
 }

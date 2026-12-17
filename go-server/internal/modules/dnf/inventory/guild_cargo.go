@@ -239,12 +239,12 @@ func (o *Owner) transferGuildCargo(ctx context.Context, req GuildCargoRequest, r
 			}
 		}
 		if swap {
-			putGuildCargoStack(&inv, g.Cargo, req.Source, dest)
-			putGuildCargoStack(&inv, g.Cargo, req.Destination, source)
+			putGuildCargoStack(&inv, g.Cargo, req.Source, r.ClearSortLock(dest))
+			putGuildCargoStack(&inv, g.Cargo, req.Destination, r.ClearSortLock(source))
 			result = GuildCargoResult{GuildID: g.ID, Moved: uint32(source.Count), Remaining: uint32(dest.Count), Destination: req.Destination}
 		} else {
 			count := int64(req.Count)
-			historyItem := cloneStack(source)
+			historyItem := r.ClearSortLock(cloneStack(source))
 			historyItem.Count = count
 			if isStackable(historyItem) {
 				updateStackRawAmount(&historyItem)
@@ -256,7 +256,7 @@ func (o *Owner) transferGuildCargo(ctx context.Context, req GuildCargoRequest, r
 				preserveMergedStackLimit(&dest, source)
 				dest.Count += count
 			} else {
-				dest = cloneStack(source)
+				dest = r.ClearSortLock(cloneStack(source))
 				dest.Count = count
 			}
 			source.Count -= count

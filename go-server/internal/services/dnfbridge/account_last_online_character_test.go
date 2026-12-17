@@ -168,6 +168,7 @@ func TestLastOnlineCharacterPersistedOnLegacySelectCharacterState(t *testing.T) 
 		t.Fatalf("load character: found=%v err=%v", found, err)
 	}
 	character.Slot = 0
+	character.Name = "online29"
 	if err := repositories.Character.Save(ctx, character); err != nil {
 		t.Fatal(err)
 	}

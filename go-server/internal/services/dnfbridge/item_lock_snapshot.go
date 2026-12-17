@@ -80,3 +80,29 @@ func (s *Service) sendCurrentSelectedItemLockSnapshot(session *gameSession, sour
 	}
 	return s.sendCurrentSelectItemLockSnapshot(session, source, body)
 }
+
+func isItemLockSupportedListType(listType byte) bool {
+	switch listType {
+	case 0, 1, 2, 7:
+		return true
+	default:
+		return false
+	}
+}
+
+// sendCurrentSelectedItemLockSnapshotIfAny 在非登录的 op13 整容器重建后补发 op251 黄锁列表。
+// 客户端在收到 op13 时会销毁并重建容器内所有 CItem 对象，新建对象不带黄锁（黄锁不在 0x77 行里），
+// 若不补发 op251 则整理背包/仓库/时装或整表刷新后所有黄锁图标均会消失。
+// 仅在角色存在至少一条有效锁定时下发（len(body) > 2），无锁时不产生多余帧。
+func (s *Service) sendCurrentSelectedItemLockSnapshotIfAny(session *gameSession, source string) error {
+	if session == nil || session.selectedCharacterID == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), currentRepositorySnapshotTimeout)
+	defer cancel()
+	body, ok := s.buildCurrentItemLockSnapshotForSession(ctx, session)
+	if !ok || len(body) <= 2 {
+		return nil
+	}
+	return s.sendCurrentSelectItemLockSnapshot(session, source, body)
+}

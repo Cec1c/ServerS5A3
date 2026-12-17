@@ -48,7 +48,9 @@ func BuildLockListSnapshot(record dnfrepo.InventoryRecord) []byte {
 func appendLockSnapshotEntries(entries []lockSnapshotEntry, items map[string]dnfrepo.ItemStack, wantListType byte) []lockSnapshotEntry {
 	for key, stack := range items {
 		listType, slotIndex, ok := parseLockSnapshotSlotKey(key)
-		if !ok || listType != wantListType || stack.ItemID <= 0 || stack.Count <= 0 {
+		// 永久装扮（listTypeAvatar）有效占格可能为 ItemID > 0 且 Count == 0，
+		// 不能用 Count <= 0 过滤掉永久装扮的黄锁或解锁倒计时快照。
+		if !ok || listType != wantListType || stack.ItemID <= 0 || (listType != listTypeAvatar && stack.Count <= 0) {
 			continue
 		}
 		state, remainingSeconds, locked := lockSnapshotState(stack)

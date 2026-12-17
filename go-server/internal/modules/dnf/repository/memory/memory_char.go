@@ -12,7 +12,6 @@ import (
 
 	"golang.org/x/text/collate"
 	"golang.org/x/text/language"
-
 	"longheng.io/server/internal/platform/db"
 )
 
@@ -237,26 +236,19 @@ func (s *memoryCharStore) findIdentityByName(ctx context.Context, name string, u
 	if name == "" {
 		return "", "", false, nil
 	}
-	match := func(candidate string) bool { return candidate == name }
-	if unique {
-		// Approximate the name column's case, accent and width folding
-		// without changing the ordinary exact-name lookup.
-		c := collate.New(language.Und, collate.IgnoreCase, collate.IgnoreDiacritics, collate.IgnoreWidth)
-		match = func(candidate string) bool { return c.CompareString(candidate, name) == 0 }
-	}
+	comparison := collate.New(language.Und, collate.IgnoreCase, collate.IgnoreDiacritics, collate.IgnoreWidth)
 	var id, account string
 	found := false
 	for _, record := range s.Snapshot(nil) {
-		if characterDeleteFlag(record) != 0 || !match(record.Name) {
-			continue
+		if characterDeleteFlag(record) == 0 && comparison.CompareString(record.Name, name) == 0 {
+			if !unique {
+				return record.CharacterID, record.AccountID, true, nil
+			}
+			if found && (id != record.CharacterID || account != record.AccountID) {
+				return "", "", false, repository.ErrCharacterNameAmbiguous
+			}
+			id, account, found = record.CharacterID, record.AccountID, true
 		}
-		if !unique {
-			return record.CharacterID, record.AccountID, true, nil
-		}
-		if found && (id != record.CharacterID || account != record.AccountID) {
-			return "", "", false, repository.ErrCharacterNameAmbiguous
-		}
-		id, account, found = record.CharacterID, record.AccountID, true
 	}
 	return id, account, found, nil
 }

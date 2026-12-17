@@ -55,9 +55,18 @@ func currentEquipmentRecipeUpgradeDocument(entry equipmentRecipeEntry, source dn
 	if err != nil {
 		shopPrice, err = currentInfiniteDevourerOwnedUpgradeShopPrice(entry, document)
 		if err != nil {
-			shopPrice, guaranteedSuccess, err = currentTerraReconstructionOwnedUpgradeShopPrice(entry, document)
+			shopPrice, err = currentCosmosAccessoryOwnedUpgradeShopPrice(entry, document)
 			if err != nil {
-				return nil, err
+				shopPrice, err = currentSaviorTriumphOwnedUpgradeShopPrice(entry, document)
+				if err != nil {
+					shopPrice, err = currentAntonMedalOwnedUpgradeShopPrice(entry, document)
+					if err != nil {
+						shopPrice, guaranteedSuccess, err = currentTerraReconstructionOwnedUpgradeShopPrice(entry, document)
+						if err != nil {
+							return nil, err
+						}
+					}
+				}
 			}
 		}
 	}
@@ -194,6 +203,9 @@ func applyCurrentEquipmentRecipeUpgrade(inventory *dnfrepo.InventoryRecord, plan
 		seal = 1
 	}
 	stack.Bind = seal != 0
+	delete(stack.Extra, "seal_removed_by_first_equip")
+	delete(stack.Extra, "trade_locked_by_first_equip")
+	delete(stack.Extra, "sealed")
 	for _, key := range []string{"seal_flag", "seal", "bind_flag", "bind"} {
 		stack.Extra[key] = fmt.Sprint(seal)
 	}

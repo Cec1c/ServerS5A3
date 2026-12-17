@@ -293,6 +293,24 @@ func (m *OnlinePlayerManager) EnterArea(info *onlinePlayerInfo) []onlinePlayerIn
 	return others
 }
 
+// UpdateAreaState refreshes the in-memory town area_state byte for an online
+// character (for example when toggling ESC grow-type/awakening visual options)
+// so subsequent op24 area-user rosters do not replay a stale bit 1.
+func (m *OnlinePlayerManager) UpdateAreaState(characterID uint16, areaState byte) {
+	if m == nil || characterID == 0 {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key, ok := m.byChar[characterID]
+	if !ok {
+		return
+	}
+	if info := m.byArea[key][characterID]; info != nil {
+		info.AreaState = areaState
+	}
+}
+
 // LeaveArea removes a player from their current area and returns the list of
 // remaining players (for broadcasting the leave notification).
 func (m *OnlinePlayerManager) LeaveArea(characterID uint16) (areaKey, []onlinePlayerInfo) {
@@ -1171,7 +1189,7 @@ func (s *Service) rebindTownCopresenceAfterDungeonReturn(
 	session.townMu.Unlock()
 	areaState := byte(currentActorDefaultUserStateBits)
 	if value := numericCharacterStatValue(character, "area_state"); value >= 0 && value <= 0xff {
-		areaState = byte(value)
+		areaState = projectCharacterTownAreaState(value, character.Stats)
 	}
 	// 私有房间（赛丽亚的房间）在登录/出图重绑这条路径上同样要按角色隔离：
 	// 目标区域能解析出地图路径时套用同一条判据，解析不到就按共享区域处理（与城镇过图一致）。

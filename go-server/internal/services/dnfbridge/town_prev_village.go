@@ -367,7 +367,7 @@ func (s *Service) handleCurrentPrevVillage(session *gameSession, requestBody []b
 		Value1:              origin.PositionX,
 		Value2:              origin.PositionY,
 		Value3:              byte(direction),
-		Value4:              byte(areaState),
+		Value4:              projectCharacterTownAreaState(areaState, character.Stats),
 	}
 	response, err := buildCurrentSceneTransitionBody(origin.TownID, origin.AreaID, []currentSceneTransitionRow{row})
 	if err != nil {

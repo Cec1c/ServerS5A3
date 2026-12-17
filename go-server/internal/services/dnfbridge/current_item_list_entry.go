@@ -95,6 +95,25 @@ func currentItemListBindFlag(bind bool, extra map[string]string) byte {
 	return 0
 }
 
+func currentItemListHasExplicitSealState(extra map[string]string) bool {
+	if len(extra) == 0 {
+		return false
+	}
+	for _, key := range []string{"seal_flag", "seal"} {
+		if raw, found := extra[key]; found {
+			if _, err := strconv.ParseUint(strings.TrimSpace(raw), 10, 8); err == nil {
+				return true
+			}
+		}
+	}
+	for _, key := range []string{"seal_removed_by_first_equip", "trade_locked_by_first_equip"} {
+		if value := strings.TrimSpace(extra[key]); value != "" && value != "0" && !strings.EqualFold(value, "false") {
+			return true
+		}
+	}
+	return false
+}
+
 func currentItemListStackExpire(stack dnfrepo.ItemStack) uint32 {
 	if value := sceneInventoryExtraUint32(stack.Extra, "expire_time", "expire_unix"); value != 0 {
 		return value

@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -90,24 +91,9 @@ func setSortLockStack(stack dnfrepo.ItemStack, locked bool) dnfrepo.ItemStack {
 	return stack
 }
 
-// clearSortLockStack 去掉位置锁键；其余 Extra 键逐项保留。
+// clearSortLockStack 去掉位置锁键与 RawEntry[0x60]；其余 Extra 键与字节逐项保留。
 func clearSortLockStack(stack dnfrepo.ItemStack) dnfrepo.ItemStack {
-	if !IsSortLocked(stack) {
-		return stack
-	}
-	next := make(map[string]string, len(stack.Extra))
-	for key, value := range stack.Extra {
-		if key == SortLockExtraKey {
-			continue
-		}
-		next[key] = value
-	}
-	if len(next) == 0 {
-		stack.Extra = nil
-		return stack
-	}
-	stack.Extra = next
-	return stack
+	return dnfrepo.ClearSortLock(stack)
 }
 
 // SortLockCanApply 报告某列表/槽位是否允许位置锁。
@@ -189,11 +175,9 @@ func sortLockSurvivesMove(sourceList byte, sourceSlot int16, destinationList byt
 	return sourceKind != "" && sourceKind == destinationKind
 }
 
-// applySortLockOnMove 把被搬运的物品副本按上面的规则落地：不携带时清掉位置锁。
+// applySortLockOnMove 把被搬运的物品副本按上面的规则落地：不携带时清掉位置锁
+// （含历史残留的 RawEntry[0x60]=1 脏字节，ClearSortLock 在无锁时为零分配快路径）。
 func applySortLockOnMove(stack dnfrepo.ItemStack, sourceList byte, sourceSlot int16, destinationList byte, destinationSlot int16) dnfrepo.ItemStack {
-	if !IsSortLocked(stack) {
-		return stack
-	}
 	if sortLockSurvivesMove(sourceList, sourceSlot, destinationList, destinationSlot) {
 		return stack
 	}
@@ -359,7 +343,27 @@ func (o *Owner) ApplySortLock(ctx context.Context, cmd Command) (SortLockResult,
 // （currentAuthoritativeListRefreshListType 读 body 首字节）。被点名的列表一定由
 // 权威投影重建；建不出来时桥接**跳过**这条刷新而不发模块快照，因此占位包体
 // 永远不会上线（bridge 回归按 on-wire 包体逐字节钉住这一点）。
+// SortLockContainerRefreshEnv 控制 713/714 位置锁 ACK 后是否附发 class0/0x000D 整容器刷新。
+//
+// 2026-10-15 曾因旧客户端准入位图未放行 713/714 而用 op13 兜底；但当前客户端位图早已放行
+// 713/714（原生 0x1FAEE80/0x1FAEEE0 收到 class1 ACK 即就地修改 item+0x2aa），再发整容器
+// op13 反而会销毁重建整个容器里的 CItem 对象——抹掉所有黄锁显示，并在批量分解确认窗打开时
+// 触发悬空 CItem* 指针复用导致误分解。因此默认关闭，仅在显式配置 =1/true 时为老客户端开启。
+const SortLockContainerRefreshEnv = "DNFBRIDGE_SORT_LOCK_CONTAINER_REFRESH"
+
+func sortLockContainerRefreshEnabled() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(SortLockContainerRefreshEnv))) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
+
 func sortLockContainerRefresh(listType byte) ([]byte, bool) {
+	if !sortLockContainerRefreshEnabled() {
+		return nil, false
+	}
 	switch listType {
 	case listTypeMain, listTypeAvatar, listTypePersonalCargo:
 		return []byte{listType}, true

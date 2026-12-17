@@ -1355,7 +1355,12 @@ func (o *Owner) Sort(ctx context.Context, cmd Command) (SortResult, error) {
 		delete(items, slotKey(cmd.SourceListType, candidate.slot))
 	}
 	for index, candidate := range candidates {
-		items[slotKey(cmd.SourceListType, targets[index])] = candidate.stack
+		moved := candidate.stack
+		if moved.Extra != nil && strings.TrimSpace(moved.Extra["equipment_lock_slot"]) != "" {
+			moved = cloneStack(moved)
+			moved.Extra["equipment_lock_slot"] = strconv.Itoa(int(targets[index]))
+		}
+		items[slotKey(cmd.SourceListType, targets[index])] = moved
 	}
 
 	result.Refresh, err = o.sortRefreshSnapshot(ctx, cmd, items)

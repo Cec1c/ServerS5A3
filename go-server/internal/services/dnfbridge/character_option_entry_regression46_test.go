@@ -58,7 +58,7 @@ func scope44Fixture(t *testing.T) (*Service, *gameSession, dnfrepo.Group) {
 	}
 	b := dnfrepo.CloneCharacter(a)
 	b.CharacterID = "30"
-	b.Name = "controlled44-B"
+	b.Name = "control44-B"
 	b.Slot = 1
 	if e = r.Character.Save(context.Background(), b); e != nil {
 		t.Fatal(e)

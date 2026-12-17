@@ -268,6 +268,7 @@ func (o *Owner) Exchange(ctx context.Context, first Participant, second Particip
 					if err != nil {
 						return fmt.Errorf("character %s receiving trade slot %d: %w", recipient.CharacterID, row.offer.TradeSlot, err)
 					}
+					stack = dnfrepo.ClearSortLock(stack)
 					stack.Count = remaining
 					destinationKey := slotKey(row.offer.SourceList, destinationSlot)
 					record.Slots[destinationKey] = stack

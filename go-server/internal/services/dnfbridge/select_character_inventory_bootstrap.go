@@ -210,6 +210,8 @@ func (s *Service) sendCurrentSelectInventoryBootstrapWithMainPreserved(session *
 	if !fateKnown {
 		return fmt.Errorf("selected character %d raid currency snapshot unavailable", session.selectedCharacterID)
 	}
+	prevSuppressLock := session.suppressAutoItemLockSnapshot
+	session.suppressAutoItemLockSnapshot = true
 	for index, packet := range plan {
 		s.logPacketEvent("game-upper-select-inventory-bootstrap-send",
 			"conn_id", session.connID,
@@ -249,9 +251,11 @@ func (s *Service) sendCurrentSelectInventoryBootstrapWithMainPreserved(session *
 				"evidence", "equipment_list_never_sent_as_container_137_bootstraps_x_6_lists_without_list3")
 		}
 		if err := s.sendCurrentSceneItemList(session, uint16(dnfenum.CmdPacketLeaveParty), packet.body); err != nil {
+			session.suppressAutoItemLockSnapshot = prevSuppressLock
 			return err
 		}
 	}
+	session.suppressAutoItemLockSnapshot = prevSuppressLock
 	if err := s.sendCurrentSelectItemLockSnapshot(
 		session,
 		source+"_after_selected_containers_before_full_mode1",

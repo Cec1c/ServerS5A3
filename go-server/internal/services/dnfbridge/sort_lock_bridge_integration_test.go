@@ -35,8 +35,8 @@ func TestSortLockBridgePersistsAndProjectsLoginAndIncrementalRows(t *testing.T) 
 		t.Fatalf("legacy sort-lock dispatch: %v", err)
 	}
 	frames := splitSortLockFrames(t, f.buffer.write.Bytes())
-	if len(frames) != 2 {
-		t.Fatalf("lock reply frames = %d, want the class1 ACK plus the authoritative container refresh", len(frames))
+	if len(frames) != 1 {
+		t.Fatalf("lock reply frames = %d, want single class1 ACK (client bitmap admits 713/714)", len(frames))
 	}
 	ack := frames[0]
 	if ack.Header.MsgID != uint16(dnfenum.CmdPacketRequestItemSortLock) || ack.Header.Classification != 1 ||
@@ -71,7 +71,7 @@ func TestSortLockBridgePersistsAndProjectsLoginAndIncrementalRows(t *testing.T) 
 		t.Fatalf("unlock dispatch handled=%t err=%v", handled, err)
 	}
 	unlock := splitSortLockFrames(t, f.buffer.write.Bytes())
-	if len(unlock) != 2 || unlock[0].Header.MsgID != uint16(dnfenum.CmdPacketRequestItemSortUnlock) || unlock[0].Header.Classification != 1 {
+	if len(unlock) != 1 || unlock[0].Header.MsgID != uint16(dnfenum.CmdPacketRequestItemSortUnlock) || unlock[0].Header.Classification != 1 {
 		t.Fatalf("unlock reply = %+v", unlock)
 	}
 	inventory, _, err = f.group.Inventory.Load(ctx, "19")

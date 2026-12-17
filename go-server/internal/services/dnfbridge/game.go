@@ -177,6 +177,7 @@ type gameSession struct {
 	currentAdventureExpeditionView          currentAdventureExpeditionSentView
 	rosterRequested                         bool
 	currentRenameRoster                     []dnfrepo.CharacterRecord
+	currentRenamePriorNames                 map[string]string
 	tagTournamentLobbyDay                   int64
 	tagTournamentBattle                     *currentTagTournamentBattle // 当前会话事件循环独占；Tag不改登录角色身份。
 	tagTournamentReturnRoster               *currentTagTournamentBattle // 真实城镇请求确认后恢复，不能紧随24销毁战斗对象。
@@ -343,6 +344,8 @@ type gameSession struct {
 	// 成功写出主背包容器的角色。场景门重置不销毁客户端的全局主背包；
 	// 7142转职窗口在体验期间保留其中的物品指针，不能随入图重新创建。
 	selectedMainInventoryCharacterID uint16
+	// 选角容器引导批量发多个 op13 后会统一补发一次完整 op251，期间避免每个 op13 重复补发。
+	suppressAutoItemLockSnapshot bool
 	// dungeonPartySlotTableSentOnStartMap 记录"本次 start-map（op29）提交里，class0/op9
 	// kind0 槽位表已经发过一条"（厂商形状的房间槽位表，见 dungeon_party_room_slot_table.go）。
 	// 进图那一次提交里既有的 `…_post_start_map` 名册帧据此让位

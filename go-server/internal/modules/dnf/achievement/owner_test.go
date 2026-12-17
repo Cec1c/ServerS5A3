@@ -2,6 +2,7 @@ package achievement
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
@@ -9,6 +10,34 @@ import (
 )
 
 type definitionStub Definition
+
+func TestTitleFullBookPermitsRetry(t *testing.T) {
+	ctx := context.Background()
+	stores := dnfrepomemory.NewMemoryGroup()
+	inventory := dnfrepo.InventoryRecord{CharacterID: "19", Slots: map[string]dnfrepo.ItemStack{}}
+	for index := int16(0); index < 200; index++ {
+		inventory.Slots[titleSlotKey(index)] = dnfrepo.ItemStack{ItemID: 9000 + int64(index), Count: 1}
+	}
+	if err := stores.Inventory.Save(ctx, inventory); err != nil {
+		t.Fatal(err)
+	}
+	owner, err := NewOwner(stores, definitionStub{QuestID: 6501, Target1: 1, Reward: TitleReward{ItemID: 26596}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := Command{SelectedCharacterID: 19, QuestID: 6501, Delta1: 1}
+	if _, err := owner.Trigger(ctx, cmd); !errors.Is(err, ErrTitleBookFull) {
+		t.Fatal(err)
+	}
+	delete(inventory.Slots, titleSlotKey(1))
+	if err := stores.Inventory.Save(ctx, inventory); err != nil {
+		t.Fatal(err)
+	}
+	result, err := owner.Trigger(ctx, cmd)
+	if err != nil || !result.TitleGranted || result.TitleSlot != 1 {
+		t.Fatalf("retry: %+v %v", result, err)
+	}
+}
 
 func (r definitionStub) ResolveAchievementDefinition(context.Context, int32) (Definition, error) {
 	return Definition(r), nil

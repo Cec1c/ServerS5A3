@@ -329,7 +329,7 @@ func (o *Owner) Transfer(ctx context.Context, catalog Catalog, config TransferCo
 			} else {
 				i.Slots[slotKey(c.MaterialSlot)] = material
 			}
-			a.Slots[fmt.Sprintf("12:%d", dest)] = target
+			a.Slots[fmt.Sprintf("12:%d", dest)] = repository.ClearSortLock(target)
 			r.CargoSlot = dest
 			r.MaterialRemaining = material.Count
 			changed(c, i.Slots, 0, c.MaterialSlot, r)
@@ -429,7 +429,8 @@ func (o *Owner) Transfer(ctx context.Context, catalog Catalog, config TransferCo
 		}
 		delete(i.Slots, slotKey(c.TargetSlot))
 		changed(c, i.Slots, 0, c.TargetSlot, r)
-		_, e = repository.AppendSystemMail(ctx, g.Mailbox, repository.SystemMailDelivery{RecipientCharacterID: destination.CharacterID, Title: "装备跨界", Body: source.Name + "通过歌兰蒂斯寄送了一件装备，请领取附件。", Source: "grandi_equipment_transport", Attachments: []repository.MailAttachment{{ItemID: target.ItemID, Count: 1, Bind: target.Bind, ExpireAt: target.ExpireAt, RawEntry: append([]byte(nil), target.RawEntry...), Extra: target.Extra}}, CreatedAt: timeFor(c)})
+		cleanedTarget := repository.ClearSortLock(target)
+		_, e = repository.AppendSystemMail(ctx, g.Mailbox, repository.SystemMailDelivery{RecipientCharacterID: destination.CharacterID, Title: "装备跨界", Body: source.Name + "通过歌兰蒂斯寄送了一件装备，请领取附件。", Source: "grandi_equipment_transport", Attachments: []repository.MailAttachment{{ItemID: cleanedTarget.ItemID, Count: 1, Bind: cleanedTarget.Bind, ExpireAt: cleanedTarget.ExpireAt, RawEntry: append([]byte(nil), cleanedTarget.RawEntry...), Extra: cleanedTarget.Extra}}, CreatedAt: timeFor(c)})
 		if e != nil {
 			return e
 		}
@@ -470,19 +471,21 @@ func allows(r TransferRule, d Definition, s repository.ItemStack) bool {
 }
 
 func SealFlag(s repository.ItemStack) byte {
-	if len(s.RawEntry) == 119 {
-		return s.RawEntry[13]
+	for _, k := range []string{"seal_removed_by_first_equip", "trade_locked_by_first_equip"} {
+		if v := strings.TrimSpace(s.Extra[k]); v != "" && v != "0" && !strings.EqualFold(v, "false") {
+			return 0
+		}
 	}
 	for _, k := range []string{"seal_flag", "seal", "sealed"} {
 		if v, ok := s.Extra[k]; ok {
-			n, e := strconv.ParseUint(v, 10, 8)
+			n, e := strconv.ParseUint(strings.TrimSpace(v), 10, 8)
 			if e == nil {
 				return byte(n)
 			}
 		}
 	}
-	if s.Bind {
-		return 1
+	if len(s.RawEntry) == 119 {
+		return s.RawEntry[13]
 	}
 	return 0
 }

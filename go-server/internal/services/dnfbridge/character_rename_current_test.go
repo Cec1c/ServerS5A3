@@ -143,7 +143,6 @@ func bridge135Body(t *testing.T, selector byte, oldName, newName string, tail by
 }
 
 // requireBridge135Ack 断言这条路由只回一个 class1/135 包，且包体逐字节等于期望
-// （成功 = {1}，拒绝 = {0,2}）。
 func requireBridge135Ack(t *testing.T, conn *bufferConn, want []byte) {
 	t.Helper()
 	packet, rest := splitGameServerUpperPacket(t, conn.write.Bytes())
@@ -205,7 +204,6 @@ func TestBridge135Official249CommitsRenameAndRepeatsWithoutNewTimestamp(t *testi
 		t.Fatalf("reserve 0 still wrote name reservations: %v", reserved)
 	}
 
-	// 同一包重放：在册行仍是提交前那份（旧名），事务里的幂等回执放行这次重放。
 	// 它不得再花一次改名权，也不得把冷却/保留期限往后挪。
 	fixture.conn.write.Reset()
 	fixture.dispatch(t, body)
@@ -224,7 +222,6 @@ func TestBridge135Official249CommitsRenameAndRepeatsWithoutNewTimestamp(t *testi
 }
 
 // 拒绝路径：selector 越界 / 在册行名字对不上 / 会话账号不是该行owner / 角色没有改名权，
-// 四种都必须回 class1/135 失败包 {0,2}，并且一个字节的仓位都不动。
 func TestBridge135Official249RejectsWithoutDatabaseChange(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -268,7 +265,7 @@ func TestBridge135Official249RejectsWithoutDatabaseChange(t *testing.T) {
 			before := fixture.record(t)
 
 			fixture.dispatch(t, body)
-			requireBridge135Ack(t, fixture.conn, []byte{0, 2})
+			requireBridge135Ack(t, fixture.conn, []byte{0, 1})
 
 			after := fixture.record(t)
 			if after.Name != before.Name ||

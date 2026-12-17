@@ -433,6 +433,7 @@ func currentDungeonTownTransitionRow(
 	if areaState < 0 || areaState > int64(^byte(0)) {
 		return currentSceneTransitionRow{}, 0, 0, 0, 0, fmt.Errorf("selected character area_state %d is outside u8", areaState)
 	}
+	projectedAreaState := projectCharacterTownAreaState(areaState, characterStats)
 	positionX16 := int16(positionX)
 	positionY16 := int16(positionY)
 	return currentSceneTransitionRow{
@@ -440,8 +441,8 @@ func currentDungeonTownTransitionRow(
 		Value1:              uint16(positionX16),
 		Value2:              uint16(positionY16),
 		Value3:              byte(direction),
-		Value4:              byte(areaState),
-	}, positionX16, positionY16, byte(direction), byte(areaState), nil
+		Value4:              projectedAreaState,
+	}, positionX16, positionY16, byte(direction), projectedAreaState, nil
 }
 
 // sendCurrentDungeonReturnToTownLocked starts the typed current-EXE town

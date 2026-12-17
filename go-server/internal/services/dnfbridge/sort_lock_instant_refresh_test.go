@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"longheng.io/server/internal/modules/dnf/dnfenum"
+	dnfinventory "longheng.io/server/internal/modules/dnf/inventory"
 	dnfproto "longheng.io/server/internal/modules/dnf/protocol"
 	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 )
@@ -22,6 +23,7 @@ import (
 //
 // 旧代码（只回 ACK、不排任何容器刷新）在本用例上 RED：第一次切帧后就没有第二条了。
 func TestSortLockReplyCarriesAuthoritativeContainerRefresh(t *testing.T) {
+	t.Setenv(dnfinventory.SortLockContainerRefreshEnv, "1")
 	ctx := context.Background()
 	f := newRefreshCostFixture(t)
 	f.warmUp(t)

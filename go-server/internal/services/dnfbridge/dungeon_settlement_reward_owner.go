@@ -179,6 +179,7 @@ func (s *Service) produceCurrentDungeonSettlementPlanWithResourcesLocked(
 	if err != nil {
 		return err
 	}
+	s.advanceDimensionTitles(ctx, session, runtime.Dungeon.ID, presentation.ClearTimeMS, result.Replayed)
 	runtime.settlementClearWelcomeBonus = &welcomeBonus
 	runtime.settlementClearLuckyBonus = &luckyBonus
 	runtime.settlementClearFatigueBurnBonus = &fatigueBurnBonus

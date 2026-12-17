@@ -62,6 +62,8 @@ type runtimeRaidBattle struct {
 	PhaseDeaths          [2]uint32
 	PhaseCoins           [2]uint32
 	RunCoins             map[string]uint32
+	BuffSpecs            map[byte]raid.RaidBuffSpec
+	ActiveBuffs          map[byte]raid.RaidBuffEntry
 	ProgressVersion      uint64
 	fiendWarClockVersion uint64 // last progress revision published by the periodic clock
 	PhaseCompleted       bool
@@ -128,6 +130,14 @@ func cloneRuntimeRaidBattle(b *runtimeRaidBattle) *runtimeRaidBattle {
 	v.RunCoins = make(map[string]uint32, len(b.RunCoins))
 	for k, n := range b.RunCoins {
 		v.RunCoins[k] = n
+	}
+	v.BuffSpecs = make(map[byte]raid.RaidBuffSpec, len(b.BuffSpecs))
+	for k, spec := range b.BuffSpecs {
+		v.BuffSpecs[k] = spec
+	}
+	v.ActiveBuffs = make(map[byte]raid.RaidBuffEntry, len(b.ActiveBuffs))
+	for k, entry := range b.ActiveBuffs {
+		v.ActiveBuffs[k] = entry
 	}
 	v.Participation = make(map[uint16]currentRaidParticipation, len(b.Participation))
 	for id, entry := range b.Participation {
@@ -343,6 +353,15 @@ func (s *Service) prepareCurrentRaidBattle(session *gameSession, state runtimeRa
 		return nil, err
 	}
 	b.InstanceID = hex.EncodeToString(instance[:])
+	buffPath := "etc/raid/anton.etc.buff"
+	if mode == 2 {
+		buffPath = "etc/raid/luke/luke.etc.buff"
+	}
+	if specs, buffErr := raid.LoadRaidBuffSpecs(archive, buffPath); buffErr == nil {
+		b.BuffSpecs = specs
+	} else {
+		b.BuffSpecs = raid.DefaultRaidBuffSpecs()
+	}
 	if single && mode == 1 {
 		flow, err := raid.LoadAntonFlowConfiguration(archive)
 		if err != nil {
@@ -522,6 +541,35 @@ func (s *Service) sendCurrentRaidBattleState(session *gameSession, state runtime
 			return err
 		}
 	} else {
+		positions, err := currentRaidParticipationPositions(b, state.Members)
+		if err != nil {
+			return err
+		}
+		if pkt, sig, ok, err := currentRaidPartyStatusPacket(state, positions); err != nil {
+			return err
+		} else if ok {
+			if err := s.sendGameUpperRawClassCodec(session, pkt.opcode, pkt.body, 0, true); err != nil {
+				session.raidProjection.failed = true
+				if session.conn != nil {
+					_ = session.conn.Close()
+				}
+				return err
+			}
+			session.raidProjection.partyStatusSignature, session.raidProjection.partyStatusSent = sig, true
+		}
+		if pkt, sig, ok, err := currentRaidBuffStatusPacket(state); err != nil {
+			return err
+		} else if ok {
+			if err := s.sendGameUpperRawClassCodec(session, pkt.opcode, pkt.body, 0, true); err != nil {
+				session.raidProjection.failed = true
+				if session.conn != nil {
+					_ = session.conn.Close()
+				}
+				return err
+			}
+			session.raidProjection.buffStatusSignature, session.raidProjection.buffStatusSent = sig, true
+		}
+		session.raidProjection.phaseDeadline = b.Deadline
 		session.raidProjection.identity, session.raidProjection.version, session.raidProjection.initialized = identity, b.ProgressVersion, true
 	}
 	session.raidProjection.startTransitionSent = true

@@ -17,7 +17,7 @@ import (
 
 func onlineRaidCommandKnown(op uint16) bool {
 	switch dnfenum.CmdPacket(op) {
-	case dnfenum.CmdPacketRaidMovieSkip, dnfenum.CmdPacketSelectRaidRewardCard:
+	case dnfenum.CmdPacketRaidMovieSkip, dnfenum.CmdPacketSelectRaidRewardCard, dnfenum.CmdPacketRaidBuffSystem:
 		return true
 	case dnfenum.CmdPacketRaidEntryCostInfo, dnfenum.CmdPacketCreateRaid, dnfenum.CmdPacketRequestRaidInfo, dnfenum.CmdPacketModifyRaidInfo, dnfenum.CmdPacketLeaveRaid, dnfenum.CmdPacketStartRaid, dnfenum.CmdPacketRejoinRaid, dnfenum.CmdPacketRaidManagerWork, dnfenum.CmdPacketRaidMemberChangeState, dnfenum.CmdPacketRaidOtherChannelList:
 		return true

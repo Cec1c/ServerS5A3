@@ -96,7 +96,7 @@ func (s *Service) refreshCurrentTownQuestGateScene(session *gameSession, result 
 		ObjectOrResourceKey: currentSceneActorObjectKey(snapshot.CharacterID),
 		Value1:              snapshot.PositionX, Value2: snapshot.PositionY,
 		Value3: snapshot.MovementCode,
-		Value4: byte(areaState),
+		Value4: projectCharacterTownAreaState(areaState, result.PostCommitCharacter.Stats),
 	}
 	rows := make([]currentSceneTransitionRow, 0, 1)
 	instance, battle, admitted, release := s.lockCurrentAntonWaitingAreaScope(session, snapshot.TownID, snapshot.AreaID)

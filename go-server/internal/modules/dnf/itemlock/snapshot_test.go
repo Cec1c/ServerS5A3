@@ -51,3 +51,38 @@ func TestBuildLockListSnapshotWritesExplicitEmptyList(t *testing.T) {
 		t.Fatalf("snapshot=%x want=%x", got, want)
 	}
 }
+
+func TestBuildLockListSnapshotIncludesPermanentAvatarZeroCount(t *testing.T) {
+	record := dnfrepo.InventoryRecord{
+		Slots: map[string]dnfrepo.ItemStack{
+			"1:4": {
+				ItemID: 500001,
+				Count:  0,
+				Extra:  map[string]string{"equipment_lock_state": "1"},
+			},
+			"1:7": {
+				ItemID: 500002,
+				Count:  0,
+				Extra: map[string]string{
+					"equipment_lock_state":             "2",
+					"equipment_lock_remaining_seconds": "300",
+				},
+			},
+			"0:9": {
+				ItemID: 1001,
+				Count:  0,
+				Extra:  map[string]string{"equipment_lock_state": "1"},
+			},
+		},
+	}
+
+	got := BuildLockListSnapshot(record)
+	want := []byte{
+		2, 0,
+		1, 4, 0, itemLockStateActive,
+		1, 7, 0, itemLockStatePending, 0x2c, 0x01, 0, 0,
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("snapshot=%x want=%x", got, want)
+	}
+}

@@ -3,6 +3,7 @@ package dnfbridge
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"math"
 	"os"
 	"strconv"
@@ -121,7 +122,41 @@ func (s *Service) buildCharacterFameInput(
 	eq repo.EquipmentRecord,
 	now time.Time,
 ) dnffame.CharacterInput {
+	b, _ := s.loadFameExtras(ctx, characterID)
 	catalog, _ := s.currentPVFItemCatalog()
+	return s.buildCharacterFameInputFromBundle(catalog, eq, b.EquippedPet, b.PetArtifacts, b.CollectBoxSlots, now)
+}
+
+// The live packet path can use partial extras; a full scan must abort on
+// any read error rather than publish artificially reduced scores.
+func (s *Service) loadFameExtras(ctx context.Context, id string) (repo.FameCharacterInputs, error) {
+	var b repo.FameCharacterInputs
+	g, ok := s.repositoryGroup()
+	if !ok {
+		return b, nil
+	}
+	var readErr error
+	if g.Pet != nil {
+		pet, found, err := g.Pet.Load(ctx, id)
+		readErr = err
+		if err == nil && found {
+			if e, ok := pet.Entries[pet.EquippedKey]; ok && pet.EquippedKey != "" {
+				b.EquippedPet = &e
+			}
+			b.PetArtifacts = pet.Artifacts
+		}
+	}
+	if g.Inventory != nil {
+		inv, found, err := g.Inventory.Load(ctx, id)
+		readErr = errors.Join(readErr, err)
+		if err == nil && found {
+			b.CollectBoxSlots = inv.Slots
+		}
+	}
+	return b, readErr
+}
+
+func (s *Service) buildCharacterFameInputFromBundle(catalog *pvfDungeonDropCatalog, eq repo.EquipmentRecord, equippedPet *repo.PetEntry, petArtifacts, collectBoxSlots map[string]repo.ItemStack, now time.Time) dnffame.CharacterInput {
 	var input dnffame.CharacterInput
 
 	if catalog != nil {
@@ -270,48 +305,39 @@ func (s *Service) buildCharacterFameInput(
 		}
 	}
 
-	g, hasGroup := s.repositoryGroup()
-
-	// Equipped Pet + Pet Artifacts + Pet Enchant
-	if hasGroup && g.Pet != nil {
-		if petRec, found, err := g.Pet.Load(ctx, characterID); err == nil && found {
-			if petRec.EquippedKey != "" {
-				if pe, ok := petRec.Entries[petRec.EquippedKey]; ok && pe.ItemID > 0 {
-					petID := uint32(pe.ItemID)
-					petRarity, _, _, _, _, _ := s.fameResolveMeta(catalog, petID, 3)
-					petEnchantID := sceneInventoryExtraUint32(pe.Extra, "pet_enchant_card_item_id", "enchant_card_id", "value_a")
-					petEnchantUp := int(sceneInventoryExtraByte(pe.Extra, "pet_enchant_upgrade_count", "byte_12", "value_12"))
-					petEnchantRarity := 0
-					var petEnchantStats dnffame.EnchantStats
-					if petEnchantID != 0 {
-						petEnchantRarity, _, _, _, _, _ = s.fameResolveMeta(catalog, petEnchantID, 2)
-						petEnchantStats = s.fameResolveEnchantStats(catalog, petEnchantID, petEnchantUp)
-					}
-					input.Pet = dnffame.PetInput{
-						Equipped:       true,
-						ItemID:         petID,
-						Rarity:         petRarity,
-						Level:          int(pe.Level),
-						EnchantCardID:  petEnchantID,
-						EnchantRarity:  petEnchantRarity,
-						EnchantUpgrade: petEnchantUp,
-						EnchantStats:   petEnchantStats,
-					}
-				}
-			}
-			for kind, art := range petRec.Artifacts {
-				if art.ItemID <= 0 || (!art.ExpireAt.IsZero() && !art.ExpireAt.After(now)) {
-					continue
-				}
-				artID := uint32(art.ItemID)
-				artRarity, _, _, _, _, _ := s.fameResolveMeta(catalog, artID, 3)
-				input.Pet.Artifacts = append(input.Pet.Artifacts, dnffame.PetArtifactInput{
-					Kind:   kind,
-					ItemID: artID,
-					Rarity: artRarity,
-				})
-			}
+	if pe := equippedPet; pe != nil && pe.ItemID > 0 {
+		petID := uint32(pe.ItemID)
+		petRarity, _, _, _, _, _ := s.fameResolveMeta(catalog, petID, 3)
+		petEnchantID := sceneInventoryExtraUint32(pe.Extra, "pet_enchant_card_item_id", "enchant_card_id", "value_a")
+		petEnchantUp := int(sceneInventoryExtraByte(pe.Extra, "pet_enchant_upgrade_count", "byte_12", "value_12"))
+		petEnchantRarity := 0
+		var petEnchantStats dnffame.EnchantStats
+		if petEnchantID != 0 {
+			petEnchantRarity, _, _, _, _, _ = s.fameResolveMeta(catalog, petEnchantID, 2)
+			petEnchantStats = s.fameResolveEnchantStats(catalog, petEnchantID, petEnchantUp)
 		}
+		input.Pet = dnffame.PetInput{
+			Equipped:       true,
+			ItemID:         petID,
+			Rarity:         petRarity,
+			Level:          int(pe.Level),
+			EnchantCardID:  petEnchantID,
+			EnchantRarity:  petEnchantRarity,
+			EnchantUpgrade: petEnchantUp,
+			EnchantStats:   petEnchantStats,
+		}
+	}
+	for kind, art := range petArtifacts {
+		if art.ItemID <= 0 || (!art.ExpireAt.IsZero() && !art.ExpireAt.After(now)) {
+			continue
+		}
+		artID := uint32(art.ItemID)
+		artRarity, _, _, _, _, _ := s.fameResolveMeta(catalog, artID, 3)
+		input.Pet.Artifacts = append(input.Pet.Artifacts, dnffame.PetArtifactInput{
+			Kind:   kind,
+			ItemID: artID,
+			Rarity: artRarity,
+		})
 	}
 	if !input.Pet.Equipped && slot26Pet != nil && slot26Pet.ItemID > 0 {
 		petID := uint32(slot26Pet.ItemID)
@@ -336,40 +362,35 @@ func (s *Service) buildCharacterFameInput(
 	}
 
 	// CollectBox registered beads
-	if hasGroup && g.Inventory != nil {
-		if inv, found, err := g.Inventory.Load(ctx, characterID); err == nil && found {
-			registered := dnfcollectbox.RegisteredItemIDsByBox(inv)
-			if len(registered) > 0 {
-				cbCatalog, hasCBCatalog := s.currentCollectboxCatalog()
-				for boxIdx, itemIDs := range registered {
-					if len(itemIDs) == 0 {
-						continue
-					}
-					if hasCBCatalog {
-						if box, ok := cbCatalog.Box(boxIdx); ok && box.HasBaseExpiration && !box.BaseExpiration.After(now) {
-							continue
-						}
-					}
-					cb := dnffame.CollectBoxInput{BoxIndex: boxIdx}
-					for _, rawID := range itemIDs {
-						if rawID <= 0 {
-							continue
-						}
-						bid := uint32(rawID)
-						beadRarity, _, _, _, _, _ := s.fameResolveMeta(catalog, bid, 2)
-						cb.Beads = append(cb.Beads, dnffame.CollectBeadInput{
-							ItemID: bid,
-							Rarity: beadRarity,
-						})
-					}
-					if len(cb.Beads) > 0 {
-						input.CollectBoxes = append(input.CollectBoxes, cb)
-					}
+	registered := dnfcollectbox.RegisteredItemIDsByBox(repo.InventoryRecord{Slots: collectBoxSlots})
+	if len(registered) > 0 {
+		cbCatalog, hasCBCatalog := s.currentCollectboxCatalog()
+		for boxIdx, itemIDs := range registered {
+			if len(itemIDs) == 0 {
+				continue
+			}
+			if hasCBCatalog {
+				if box, ok := cbCatalog.Box(boxIdx); ok && box.HasBaseExpiration && !box.BaseExpiration.After(now) {
+					continue
 				}
+			}
+			cb := dnffame.CollectBoxInput{BoxIndex: boxIdx}
+			for _, rawID := range itemIDs {
+				if rawID <= 0 {
+					continue
+				}
+				bid := uint32(rawID)
+				beadRarity, _, _, _, _, _ := s.fameResolveMeta(catalog, bid, 2)
+				cb.Beads = append(cb.Beads, dnffame.CollectBeadInput{
+					ItemID: bid,
+					Rarity: beadRarity,
+				})
+			}
+			if len(cb.Beads) > 0 {
+				input.CollectBoxes = append(input.CollectBoxes, cb)
 			}
 		}
 	}
-
 	return input
 }
 
@@ -397,7 +418,6 @@ func writePrivateFameToCFR1(b []byte, breakdown dnffame.Breakdown) {
 		put16(cfr1FameCatsOffset+i*2, cats[i])
 	}
 	put32(cfr1FameCoreOffset, core)
-
 }
 
 func (s *Service) fillPrivateFameSnapshot(

@@ -1444,22 +1444,40 @@ func (o *Owner) equip(ctx context.Context, cmd MoveCommand) (MoveResult, error) 
 	)
 }
 
+func sourceEquipmentSealed(source dnfrepo.ItemStack) bool {
+	for _, key := range []string{"seal_removed_by_first_equip", "trade_locked_by_first_equip"} {
+		if value := strings.TrimSpace(source.Extra[key]); value != "" && value != "0" && !strings.EqualFold(value, "false") {
+			return false
+		}
+	}
+	for _, key := range []string{"seal_flag", "seal", "sealed"} {
+		if value, found := source.Extra[key]; found {
+			flag, err := strconv.ParseUint(strings.TrimSpace(value), 10, 8)
+			return err == nil && flag != 0
+		}
+	}
+	return len(source.RawEntry) == 119 && source.RawEntry[0x0D] == 1
+}
+
 func removeSealOnFirstEquipmentUse(entry dnfrepo.EquipmentEntry, source dnfrepo.ItemStack) dnfrepo.EquipmentEntry {
 	// The current 0x77 item row's byte +0x0D is the visible sealed-state
 	// byte. Runtime-PVF [attach type] [sealing] grants persist it as the
-	// explicit seal_flag extra. The first successful equip consumes that
-	// state permanently; otherwise unequipping copies the old flag back and
-	// the client asks to remove the seal every time.
-	if firstExtraInt(source.Extra, 0, "seal_flag", "seal") == 0 {
+	// explicit seal_flag extra, while legacy rows may only carry RawEntry[0x0D]=1.
+	// The first successful equip consumes that state permanently; otherwise
+	// unequipping copies the old flag back and the client asks to remove the
+	// seal every time.
+	if !sourceEquipmentSealed(source) {
 		return entry
 	}
 	if len(entry.RawEntry) > 0x0D {
-		entry.RawEntry[0x0D] = 0
+		raw := append([]byte(nil), entry.RawEntry...)
+		raw[0x0D] = 0
+		entry.RawEntry = raw
 	}
 	if entry.Extra == nil {
 		entry.Extra = make(map[string]string, 4)
 	}
-	for _, key := range []string{"seal_flag", "seal", "equipment_update_seal_flag", "update_seal_flag"} {
+	for _, key := range []string{"seal_flag", "seal", "sealed", "equipment_update_seal_flag", "update_seal_flag"} {
 		delete(entry.Extra, key)
 	}
 	entry.Extra["seal_removed_by_first_equip"] = "1"

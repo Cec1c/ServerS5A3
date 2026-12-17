@@ -2055,13 +2055,14 @@ func (s *Service) deliverCurrentAuctionItemMailLocked(ctx context.Context, owner
 		return dnfauction.ErrUnavailable
 	}
 	itemName := s.currentAuctionItemDisplayName(delivery.Item.ItemID)
+	cleanedItem := dnfrepo.ClearSortLock(delivery.Item)
 	attachment := dnfrepo.MailAttachment{
-		ItemID:   delivery.Item.ItemID,
-		Count:    delivery.Item.Count,
-		Bind:     delivery.Item.Bind,
-		ExpireAt: delivery.Item.ExpireAt,
-		RawEntry: append([]byte(nil), delivery.Item.RawEntry...),
-		Extra:    cloneCurrentAuctionAttachmentExtra(delivery.Item.Extra),
+		ItemID:   cleanedItem.ItemID,
+		Count:    cleanedItem.Count,
+		Bind:     cleanedItem.Bind,
+		ExpireAt: cleanedItem.ExpireAt,
+		RawEntry: append([]byte(nil), cleanedItem.RawEntry...),
+		Extra:    cloneCurrentAuctionAttachmentExtra(cleanedItem.Extra),
 	}
 	mailDelivery := dnfrepo.SystemMailDelivery{RecipientCharacterID: delivery.BuyerID, Title: kind.title, Body: kind.body(itemName), Gold: delivery.Gold, Attachments: []dnfrepo.MailAttachment{attachment}, Source: kind.source, CreatedAt: s.gameplayNow()}
 	err := owner.DeliverItemMail(ctx, dnfauction.ConfirmDeliveryCommand{DeliveryID: delivery.ID, BuyerID: delivery.BuyerID, ListingID: delivery.ListingID, ItemID: delivery.Item.ItemID, Count: delivery.Item.Count, Gold: delivery.Gold}, mailDelivery)

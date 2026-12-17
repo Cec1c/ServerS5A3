@@ -472,7 +472,7 @@ func writeCommonItemListEntry(writer *packetWriter, slot int16, stack dnfrepo.It
 	)
 	entry[0x0A] = clampByte(firstExtraInt(extra, 0, "ext_data0", "ext0", "packed_flag_byte", "packed_flag", "packed"))
 	binary.LittleEndian.PutUint16(entry[0x0B:0x0D], clampUint16(firstExtraInt(extra, 0, "durability", "max_durability")))
-	entry[0x0D] = clampByte(firstExtraInt(extra, boolInt64(stack.Bind), "seal_flag", "seal", "bind_flag", "bind"))
+	entry[0x0D] = commonItemListSealFlag(stack.Bind, extra)
 	binary.LittleEndian.PutUint32(entry[0x0E:0x12], uint32(clampInt32(commonItemListStackValueA(stack))))
 	entry[0x12] = clampByte(firstExtraInt(extra, 0, "byte_12", "value_12"))
 	entry[0x13] = clampByte(firstExtraInt(extra, 0, "byte_13", "value_13", "value_c"))
@@ -486,9 +486,37 @@ func writeCommonItemListEntry(writer *packetWriter, slot int16, stack dnfrepo.It
 	entry[0x57] = clampByte(firstExtraInt(extra, 0, "byte_57", "value_57"))
 	entry[0x58] = clampByte(firstExtraInt(extra, 0, "byte_58", "value_58"))
 	entry[0x59] = clampByte(firstExtraInt(extra, 0, "byte_59", "value_59"))
+	// 显式投影位置锁字节（0x60）：强化/增幅/附魔 op14 及非主包整理 op13 均走此编码器，
+	// 漏写会导致蓝锁在强化/附魔/整理后从客户端消失，或残留历史脏字节。
+	entry[SortLockRowOffset] = SortLockRowValue(stack)
 	copy(entry[0x65:0x6E], fixedExtraBytes(extra, 9, "raw_data_65", "raw65"))
 	copy(entry[0x72:0x77], fixedExtraBytes(extra, 5, "tail_data_72", "tail72"))
 	writer.writeBytes(entry)
+}
+
+// commonItemListSealFlag 与 dnfbridge.currentItemListBindFlag 保持一致：
+// 封装与绑定是不同状态。显式 seal_flag/seal（含 "0"）及首次穿戴解封标记
+// （seal_removed_by_first_equip / trade_locked_by_first_equip）优先于 Bind=true，
+// 防止已解封的封装装备在强化/增幅/附魔 op14 刷新后被错误投影成封装态（0x0D=1）。
+func commonItemListSealFlag(bind bool, extra map[string]string) byte {
+	for _, key := range []string{"seal_flag", "seal"} {
+		if raw, found := extra[key]; found {
+			if value, err := strconv.ParseUint(strings.TrimSpace(raw), 10, 8); err == nil {
+				return byte(value)
+			}
+		}
+	}
+	for _, key := range []string{"seal_removed_by_first_equip", "trade_locked_by_first_equip"} {
+		if value := strings.TrimSpace(extra[key]); value != "" && value != "0" && !strings.EqualFold(value, "false") {
+			return 0
+		}
+	}
+	if extra["source"] == "equipment_emancipate" {
+		if value, err := strconv.ParseUint(strings.TrimSpace(extra["emancipate_seal_flag"]), 10, 8); err == nil {
+			return byte(value)
+		}
+	}
+	return clampByte(firstExtraInt(extra, boolInt64(bind), "bind_flag", "bind"))
 }
 
 func commonItemListStackValueA(stack dnfrepo.ItemStack) int64 {
@@ -522,7 +550,7 @@ func writePetItemListEntry(writer *packetWriter, slot int16, stack dnfrepo.ItemS
 	)
 	entry[0x0A] = clampByte(firstExtraInt(extra, 0, "ext_data0", "ext0", "packed_flag_byte", "packed_flag", "packed"))
 	binary.LittleEndian.PutUint16(entry[0x0B:0x0D], clampUint16(firstExtraInt(extra, 0, "durability", "max_durability")))
-	entry[0x0D] = clampByte(firstExtraInt(extra, boolInt64(stack.Bind), "seal_flag", "seal", "bind_flag", "bind"))
+	entry[0x0D] = commonItemListSealFlag(stack.Bind, extra)
 	binary.LittleEndian.PutUint32(entry[0x0E:0x12], uint32(clampInt32(firstExtraInt(extra, 0, "value_a"))))
 	copy(entry[0x12:0x77], fixedExtraBytes(extra, currentItemListEntrySize-0x12, "tail_data_12", "tail12", "pet_tail_12"))
 	entry[0x12] = clampByte(firstExtraInt(extra, 0, "byte_12", "value_12", "enchant_upgrade_count", "pet_enchant_upgrade_count"))

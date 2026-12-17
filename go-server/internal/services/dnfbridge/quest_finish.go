@@ -235,9 +235,11 @@ func (s *Service) handleCurrentFinishQuestTimed(
 			}
 		}
 	}
+	title := s.finishTitleDefinition(ctx, catalog, int64(request.QuestID))
 	timing.markTxStart()
 	// 与本次会话的玩法时钟一致：每日任务的完成日键按这个时间落库。
 	result, err := owner.ApplyFinishSettlement(ctx, catalog, dnfquest.FinishCommitInput{
+		TitleDefinition:               title,
 		AccountID:                     accountID,
 		CharacterID:                   characterID,
 		QuestID:                       int64(request.QuestID),
@@ -372,6 +374,11 @@ func (s *Service) handleCurrentFinishQuestTimed(
 	// reconnect. Mark only after the ACK write succeeds so a failed transport
 	// remains retryable.
 	session.markCurrentFinishQuestAnswered(replayKey)
+	if title != nil && !result.Replayed {
+		if err := s.sendSettledTitle(ctx, session, repositories, *title); err != nil {
+			return err
+		}
+	}
 	if result.PostCommitStoryBooks != nil {
 		if err := s.sendCurrentStoryBooks(session, result.PostCommitStoryBooks); err != nil {
 			return err

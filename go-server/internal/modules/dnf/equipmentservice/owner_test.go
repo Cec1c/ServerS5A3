@@ -40,6 +40,8 @@ func fixture(t *testing.T) (r.Group, *Owner, testCatalog, TransferConfig, Reseal
 	binary.LittleEndian.PutUint32(raw[2:], 1001)
 	raw[10] = 0x1b
 	raw[13] = 0
+	// 0x38..0x3c 是 119B 行里的期限时间戳，置 0 表示非期限装备（避免 0x19191919 误触发过期校验）。
+	binary.LittleEndian.PutUint32(raw[0x38:0x3c], 0)
 	i := r.InventoryRecord{CharacterID: "19", Slots: map[string]r.ItemStack{"0:9": {ItemID: 1001, Count: 1, RawEntry: raw, Extra: map[string]string{"item_kind": "equipment", "pvf_path": "equipment/test.equ", "reinforce": "12", "card": "123"}}, "0:65": {ItemID: 2000, Count: 30}, "0:66": {ItemID: 3000, Count: 2}, "0:121": {ItemID: 3167, Count: 2000}}}
 	if e := g.Inventory.Save(ctx, i); e != nil {
 		t.Fatal(e)
@@ -136,6 +138,54 @@ func TestStoneTransferUsesAccountCargoAndConsumesOneStone(t *testing.T) {
 	}
 	if m, _, _ := g.Mailbox.Load(ctx, "42"); len(m.Mails) != 0 {
 		t.Fatal("跨界石错误邮寄")
+	}
+}
+func TestStoneTransferClearsSortLockIntoAccountCargo(t *testing.T) {
+	g, o, c, rules, _, cmd := fixture(t)
+	cmd.Mode = 0
+	cmd.RecipientID = ""
+	ctx := context.Background()
+	i, _, _ := g.Inventory.Load(ctx, "19")
+	locked := i.Slots["0:9"]
+	locked.Extra[r.SortLockExtraKey] = "1"
+	locked.RawEntry[r.SortLockRowOffset] = 1
+	i.Slots["0:9"] = locked
+	if e := g.Inventory.Save(ctx, i); e != nil {
+		t.Fatal(e)
+	}
+	x, e := o.Transfer(ctx, c, rules, cmd)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if x.CargoSlot != 0 || x.MaterialRemaining != 1 {
+		t.Fatalf("unexpected stone transfer result: %+v", x)
+	}
+	a, _, _ := g.AccountInventory.Load(ctx, "a")
+	got := a.Slots["12:0"]
+	if r.IsSortLocked(got) || got.Extra[r.SortLockExtraKey] != "" {
+		t.Fatalf("跨界石入账号金库未清除 Extra 蓝锁: %+v", got.Extra)
+	}
+	if len(got.RawEntry) <= r.SortLockRowOffset || got.RawEntry[r.SortLockRowOffset] != 0 {
+		t.Fatalf("跨界石入账号金库未清除 RawEntry[0x60] 蓝锁: %d", got.RawEntry[r.SortLockRowOffset])
+	}
+	if got.Extra["reinforce"] != "12" || got.Extra["card"] != "123" {
+		t.Fatalf("跨界石清蓝锁破坏了原有装备属性: %+v", got.Extra)
+	}
+}
+func TestSealFlagConsistentWithFirstEquipAndExplicitExtra(t *testing.T) {
+	rawSealed := make([]byte, 119)
+	rawSealed[13] = 1
+	if SealFlag(r.ItemStack{ItemID: 1001, Count: 1, RawEntry: rawSealed, Extra: map[string]string{"seal_removed_by_first_equip": "1"}}) != 0 {
+		t.Fatal("首次穿戴解封后即使 RawEntry[13]==1 也应返回未封装")
+	}
+	if SealFlag(r.ItemStack{ItemID: 1001, Count: 1, RawEntry: rawSealed, Extra: map[string]string{"seal_flag": "0"}}) != 0 {
+		t.Fatal("显式 seal_flag=0 应优先于旧 RawEntry[13]==1")
+	}
+	if SealFlag(r.ItemStack{ItemID: 1001, Count: 1, Bind: true}) != 0 {
+		t.Fatal("仅有角色绑定 Bind=true 不应被解释为已封装")
+	}
+	if SealFlag(r.ItemStack{ItemID: 1001, Count: 1, RawEntry: rawSealed}) != 1 {
+		t.Fatal("历史纯 RawEntry[13]==1 实例应识别为已封装")
 	}
 }
 func TestEquipmentServicesRejectionsLeaveEveryAssetUntouched(t *testing.T) {

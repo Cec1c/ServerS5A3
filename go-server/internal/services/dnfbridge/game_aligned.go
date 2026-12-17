@@ -1004,6 +1004,7 @@ func (s *Service) sendAlignedUpperResponses(session *gameSession, result aligned
 	authoritativeLists := currentAuthoritativeListRefreshSet(result.AuthoritativeListRefreshes)
 	handledLists := make(map[byte]bool, len(authoritativeLists))
 	sortedMainBagReplaced := false
+	replacedLockableContainer := false
 	for _, response := range result.UpperResponses {
 		if listType, ok := currentAuthoritativeListRefreshListType(response, authoritativeLists); ok {
 			handledLists[listType] = true
@@ -1034,6 +1035,9 @@ func (s *Service) sendAlignedUpperResponses(session *gameSession, result aligned
 			if err := s.sendGameUpperRawClassCodec(session, response.MsgID, body, response.Classification, response.AllowCodec); err != nil {
 				return err
 			}
+			if isItemLockSupportedListType(listType) {
+				replacedLockableContainer = true
+			}
 			if result.Operation == "sort_item" && listType == 0 {
 				sortedMainBagReplaced = true
 			}
@@ -1044,6 +1048,14 @@ func (s *Service) sendAlignedUpperResponses(session *gameSession, result aligned
 			return err
 		}
 		if err := s.sendGameUpperRawClassCodec(session, response.MsgID, wireBody, response.Classification, response.AllowCodec); err != nil {
+			return err
+		}
+		if response.Classification == 0 && response.MsgID == uint16(dnfenum.CmdPacketLeaveParty) && len(wireBody) > 0 && isItemLockSupportedListType(wireBody[0]) {
+			replacedLockableContainer = true
+		}
+	}
+	if replacedLockableContainer {
+		if err := s.sendCurrentSelectedItemLockSnapshotIfAny(session, "aligned_"+result.Operation+"_after_op13_container_refresh"); err != nil {
 			return err
 		}
 	}

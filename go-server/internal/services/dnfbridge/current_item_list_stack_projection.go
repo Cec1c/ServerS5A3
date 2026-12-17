@@ -71,11 +71,11 @@ func currentItemListEntryFromStack(listType byte, slot int16, stack dnfrepo.Item
 			}
 		}
 	}
-	entry.setByte(0x0D, currentItemListBindFlag(stack.Bind, extra))
-	if extra["source"] == "equipment_emancipate" {
-		// Conversion has an explicit seal state; zero must clear the newly
-		// created output template's default seal rather than being skipped.
-		entry.data[0x0D] = currentItemListBindFlag(stack.Bind, extra)
+	bindFlag := currentItemListBindFlag(stack.Bind, extra)
+	entry.setByte(0x0D, bindFlag)
+	if extra["source"] == "equipment_emancipate" || currentItemListHasExplicitSealState(extra) {
+		// 显式封装/解封语义必须直接覆盖 RawEntry[0x0D]，防止历史脏值 1 因 setByte 跳过 0 而残留。
+		entry.data[0x0D] = bindFlag
 	}
 	valueA := currentItemListStackValueA(listType, stack)
 	if listType == currentPetInventoryListType {

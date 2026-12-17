@@ -365,7 +365,7 @@ func (s *Service) currentPersistedTownLoginLocation(
 		PositionX:      positionX,
 		PositionY:      positionY,
 		Direction:      byte(direction),
-		AreaState:      byte(areaState),
+		AreaState:      projectCharacterTownAreaState(areaState, character.Stats),
 		MapPath:        area.MapPath,
 		Source:         currentTownLoginLocationPersistedSource,
 		Branch:         currentTownLoginBranchPersistedPosition,

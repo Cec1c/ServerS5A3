@@ -327,7 +327,7 @@ func (s *Service) handleTownSetUserAreaWithCommit(session *gameSession, body []b
 		Value1:              uint16(request.PositionX),
 		Value2:              uint16(request.PositionY),
 		Value3:              request.Direction,
-		Value4:              byte(areaState),
+		Value4:              projectCharacterTownAreaState(areaState, character.Stats),
 	}
 	var visibleRoster []onlinePlayerInfo
 	transitionRows := make([]currentSceneTransitionRow, 0, 1)
