@@ -46,7 +46,7 @@ func (s *Service) handleCurrentReviveCoinItemUse(ctx context.Context, repositori
 		"slot_index", slot, "item_id", result.ItemID, "remaining", result.RemainingCount,
 		"wallet_total", result.ReviveCoinWalletTotal,
 		"sequence", "op30_ack_then_op14_source_and_wallet")
-	if err := s.sendGameUpperSuccess(session, 30, successExperienceItemBody(session.selectedCharacterID)); err != nil {
+	if err := s.sendGameUpperSuccess(session, 30, successExperienceItemBody(slot)); err != nil {
 		return err
 	}
 	return s.sendSelectedIncrementalItemSlotRefreshes(session, "increase_status_revive_coin_use", []alignedcmd.ItemSlotRefresh{

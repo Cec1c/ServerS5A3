@@ -53,6 +53,7 @@ func TestCurrentDuelBookCommitsAndRefreshesDuelGrade(t *testing.T) {
 		if len(packets) != 3 || packets[0].Header.MsgID != 30 || packets[1].Header.MsgID != 14 || packets[2].Header.MsgID != 48 || packets[2].Header.Classification != 0 {
 			t.Fatalf("duel book sequence %v", experienceCapsuleBridgeOpIDs(packets))
 		}
+		assertExperienceItemSourceAck(t, packets[0].Body, experienceCapsuleBridgeSlot)
 		body := packets[2].Body
 		if len(body) != 51 || binary.LittleEndian.Uint32(body[8:]) != 50000 || binary.LittleEndian.Uint32(body[12:]) != 47000 || binary.LittleEndian.Uint32(body[16:]) != 77000 || body[20] != 3 || binary.LittleEndian.Uint32(body[22:]) != 0 {
 			t.Fatalf("duel certification %x", body)

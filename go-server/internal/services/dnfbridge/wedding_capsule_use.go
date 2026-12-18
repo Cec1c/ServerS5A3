@@ -178,7 +178,7 @@ func (s *Service) publishCurrentWeddingCapsuleExperience(actor boundGameSessionC
 	if !s.boundGameSessionCharacterCurrent(actor) {
 		return nil
 	}
-	if e = s.sendGameUpperSuccess(actor.session, 30, successExperienceItemBody(actor.character)); e != nil {
+	if e = s.sendGameUpperSuccess(actor.session, 30, successExperienceItemBody(slot)); e != nil {
 		return e
 	}
 	if e = s.sendSelectedIncrementalItemSlotRefreshes(actor.session, "wedding_capsule_experience", []alignedcmd.ItemSlotRefresh{{ListType: r.MainInventoryListType, SlotIndex: slot}}); e != nil {

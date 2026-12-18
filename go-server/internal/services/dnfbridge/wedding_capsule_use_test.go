@@ -68,9 +68,16 @@ func TestWeddingCapsuleExperiencePVFUseAndEmptySourceReplay(t *testing.T) {
 	}
 	sequence := uint64(10)
 	request := gameplayRequest{Opcode: 30, Body: currentExperienceItemTestBody(slot), Sequence: &sequence}
+	conn := peers[0].conn.(*bufferConn)
+	conn.write.Reset()
 	if e = currentWeddingCapsuleUseOrExperienceItemHandler(s, peers[0], request); e != nil {
 		t.Fatal(e)
 	}
+	packets := experienceCapsuleBridgePackets(t, conn)
+	if len(packets) == 0 || packets[0].Header.MsgID != 30 {
+		t.Fatalf("missing wedding capsule ACK: %+v", packets)
+	}
+	assertExperienceItemSourceAck(t, packets[0].Body, slot)
 	c, _, _ = repos.Character.Load(ctx, id)
 	bag, _, _ := repos.Inventory.Load(ctx, id)
 	if c.Stats["exp"] != 30100 || bag.Slots[experienceItemMainSlotKey(slot)].Count != 0 {

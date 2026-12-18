@@ -53,7 +53,7 @@ func currentExperienceItemUseDisabled() bool {
 // prefixes with its success byte, i.e. the 12-byte class1/op30 success record:
 //
 //	+0x00 [u8]  0x01 success (written by sendGameUpperSuccess)
-//	+0x01 [u16] target user id
+//	+0x01 [u16] source slot in the main inventory
 //	+0x03 [u8]  0xFF no status change (the absolute EXP/SP state travels on op37)
 //	+0x04 [u32] 0
 //	+0x08 [u16] 0
@@ -61,9 +61,11 @@ func currentExperienceItemUseDisabled() bool {
 //
 // The record deliberately reports "no status change": ordinary EXP and the
 // SP/TP ledger are published by the following class0/op37 character state.
-func successExperienceItemBody(userID uint16) []byte {
+// The client debits one item at this slot before op14 applies absolute counts.
+// Sending a character ID here leaves an unrelated stack visibly short.
+func successExperienceItemBody(sourceSlot int16) []byte {
 	var writer packetWriter
-	writer.writeUint16(userID)
+	writer.writeUint16(uint16(sourceSlot))
 	writer.writeByte(0xff)
 	writer.writeUint32(0)
 	writer.writeUint16(0)
@@ -181,7 +183,7 @@ func (s *Service) handleCurrentExperienceItemUse(session *gameSession, body []by
 		return s.answerRejectedExperienceItem(session, slotIndex, stack.ItemID, "domain_rejected", err)
 	}
 
-	if err := s.sendGameUpperSuccess(session, opcode, successExperienceItemBody(session.selectedCharacterID)); err != nil {
+	if err := s.sendGameUpperSuccess(session, opcode, successExperienceItemBody(slotIndex)); err != nil {
 		return err
 	}
 	s.logGameEvent(session, "game-increase-status-committed",
