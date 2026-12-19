@@ -126,7 +126,7 @@ func (s *Service) tryCurrentExperienceCapsule(ctx context.Context, p *gameSessio
 	if err != nil {
 		return reject(err)
 	}
-	if err = s.sendGameUpperSuccess(p, 30, successExperienceItemBody(identity.character)); err != nil {
+	if err = s.sendGameUpperSuccess(p, 30, successExperienceItemBody(slot)); err != nil {
 		return true, err
 	}
 	if err = s.sendSelectedIncrementalItemSlotRefreshes(p, "experience_capsule", []alignedcmd.ItemSlotRefresh{{ListType: 0, SlotIndex: slot}}); err != nil {

@@ -72,7 +72,7 @@ func (s *Service) tryCurrentGuildExperienceBook(ctx context.Context, p *gameSess
 	if err != nil {
 		return reject(err)
 	}
-	if err = s.sendGameUpperSuccess(p, 30, successExperienceItemBody(identity.character)); err != nil {
+	if err = s.sendGameUpperSuccess(p, 30, successExperienceItemBody(slot)); err != nil {
 		return true, err
 	}
 	if err = s.sendSelectedIncrementalItemSlotRefreshes(p, "guild_experience_book", []alignedcmd.ItemSlotRefresh{{

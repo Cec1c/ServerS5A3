@@ -252,10 +252,7 @@ func experienceCapsuleBridgeAssertSuccess(
 		ack.Header.MsgID != uint16(dnfenum.CmdPacketIncreaseStatus) {
 		t.Fatalf("success ack header = %+v", ack.Header)
 	}
-	wantAck := []byte{0x01, 29, 0x00, 0xff, 0, 0, 0, 0, 0, 0, 0, 0}
-	if !bytes.Equal(ack.Body, wantAck) {
-		t.Fatalf("success ack body = %x, want %x", ack.Body, wantAck)
-	}
+	assertExperienceItemSourceAck(t, ack.Body, experienceCapsuleBridgeSlot)
 	if refresh.Header.Classification != 0 ||
 		refresh.Header.MsgID != uint16(dnfenum.CmdPacketWalkoutPartyMember) {
 		t.Fatalf("source refresh header = %+v, want class0/op14", refresh.Header)

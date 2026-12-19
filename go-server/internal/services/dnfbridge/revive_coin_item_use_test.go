@@ -46,7 +46,7 @@ func TestCurrentReviveCoinItemUseOp30ConsumesOneAndRefreshesWallet(t *testing.T)
 				t.Fatal(err)
 			}
 			packets := currentExperienceItemWirePackets(t, conn)
-			wantAck := []byte{1, 19, 0, 0xff, 0, 0, 0, 0, 0, 0, 0, 0}
+			wantAck := []byte{1, 68, 0, 0xff, 0, 0, 0, 0, 0, 0, 0, 0}
 			if len(packets) != 2 || packets[0].Header.MsgID != 30 || packets[0].Header.Classification != 1 || !bytes.Equal(packets[0].Body, wantAck) {
 				t.Fatalf("物品42应成功并只刷新库存: count=%d trailer=%t packets=%+v", count, trailer, packets)
 			}
@@ -77,6 +77,45 @@ func TestCurrentReviveCoinItemUseOp30ConsumesOneAndRefreshesWallet(t *testing.T)
 				t.Fatal("使用复活币不应修改等级、经验或技能加点")
 			}
 		}
+	}
+}
+
+// The client debits the slot in the ACK before op14 replaces the source and
+// wallet counts. An unrelated slot matching the character ID gets no refresh.
+func TestCurrentReviveCoinItemUseOp30DoesNotDebitCharacterNumberedSlot(t *testing.T) {
+	service, repos, session, conn := reviveCoinItemUseFixture(t, 1)
+	ctx := context.Background()
+	session.selectedCharacterID = 85
+	if err := repos.Character.Save(ctx, dnfrepo.CharacterRecord{
+		CharacterID: "85", AccountID: "account-1", Level: 50,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repos.Inventory.Save(ctx, dnfrepo.InventoryRecord{
+		CharacterID: "85",
+		Slots: map[string]dnfrepo.ItemStack{
+			"0:1":  {ItemID: 1, Count: 382},
+			"0:85": {ItemID: 1117, Count: 81},
+			"0:87": {ItemID: 42, Count: 6},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.handleCurrentExperienceItemUse(session, currentExperienceItemTestBody(87)); err != nil {
+		t.Fatal(err)
+	}
+	packets := currentExperienceItemWirePackets(t, conn)
+	if len(packets) != 2 || packets[0].Header.MsgID != 30 || packets[1].Header.MsgID != 14 {
+		t.Fatalf("unexpected coin replies: %+v", packets)
+	}
+	assertExperienceItemSourceAck(t, packets[0].Body, 87)
+	bag, found, err := repos.Inventory.Load(ctx, "85")
+	if err != nil || !found {
+		t.Fatalf("inventory found=%t err=%v", found, err)
+	}
+	if mp := bag.Slots["0:85"]; mp.ItemID != 1117 || mp.Count != 81 ||
+		bag.Slots["0:87"].Count != 5 || bag.Slots["0:1"].Count != 383 {
+		t.Fatalf("unexpected inventory after coin: %+v", bag.Slots)
 	}
 }
 

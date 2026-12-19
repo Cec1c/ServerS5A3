@@ -26,7 +26,7 @@ import (
 //
 // 参考实现（ServerS4A21 ExperienceItemUseService / InventoryHandler.Experience）
 // 正是用 INCREASE_STATUS 承载技能书：请求体只有 `[i16] 主背包槽位`，成功体是
-// `01 u16 目标用户ID FF u32 0 u16 0 u16 0`，随后由 NOTI 0x25（本客户端是
+// `01 u16 源格 FF u32 0 u16 0 u16 0`，随后由 NOTI 0x25（本客户端是
 // class0/op37 绝对角色状态）下发等级/EXP/剩余 SP/TP。
 //
 // 真档 PVF 证据（runtime/data/dnf/Script.pvf，5 件带 `[use wav] SP_UP_ITEM`）：
@@ -117,6 +117,14 @@ func currentExperienceItemTestBody(slot int16) []byte {
 	return body
 }
 
+func assertExperienceItemSourceAck(t *testing.T, body []byte, slot int16) {
+	t.Helper()
+	want := []byte{1, byte(slot), byte(slot >> 8), 0xff, 0, 0, 0, 0, 0, 0, 0, 0}
+	if !bytes.Equal(body, want) {
+		t.Fatalf("op30 success for source slot %d = %x, want %x", slot, body, want)
+	}
+}
+
 func currentExperienceItemTestPoints() dnfrepo.SkillPointState {
 	return dnfrepo.SkillPointState{
 		TotalSP:     1000,
@@ -168,11 +176,7 @@ func TestCurrentExperienceItemUseConsumesSkillBookAndPublishesAbsoluteSP(t *test
 		t.Fatalf("op30 ack header = class %d msg %d, want class %d/op30",
 			ack.Header.Classification, ack.Header.MsgID, dnfproto.DefaultChannelClassification)
 	}
-	// 12-byte reference success record: 01 | u16 user id | FF | u32 0 | u16 0 | u16 0.
-	wantAck := []byte{0x01, 19, 0x00, 0xff, 0, 0, 0, 0, 0, 0, 0, 0}
-	if !bytes.Equal(ack.Body, wantAck) {
-		t.Fatalf("op30 ack body = %x, want %x", ack.Body, wantAck)
-	}
+	assertExperienceItemSourceAck(t, ack.Body, 9)
 
 	state := packets[len(packets)-1]
 	if state.Header.Classification != 0 || state.Header.MsgID != currentDungeonCharacterStateMsgID {
