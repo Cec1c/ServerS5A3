@@ -774,6 +774,14 @@ func (s *Service) sendCurrentCompletedDungeonReturnToTown(
 		"runtime_detached", detached,
 		"scene_tail_deferred", session.sceneBootstrapTailDeferred,
 		"next_owner", "real_client_scene_callback_then_deferred_town_player_state")
+	// 通关回城后客户端会在 op24 之后重建城镇角色，op24 之前的配对 Buff 回放
+	// 会被这次重建清空；路线提交后补发一次已登记的 Buff 投影，让原生 Buff
+	// 窗口继续保持"已设置"（幂等，仅多一组 1367 帧）。
+	if err := s.sendBuffSwapReapply(session, "completed_dungeon_return_town_route_committed"); err != nil {
+		s.logGameEvent(session, "game-buff-swap-completed-return-reapply-failed",
+			"source", "completed_dungeon_return_town_route_committed",
+			"error", err)
+	}
 	return nil
 }
 

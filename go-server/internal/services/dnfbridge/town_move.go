@@ -648,7 +648,18 @@ func (s *Service) handleTownSetUserAreaWithCommit(session *gameSession, body []b
 			s.logGameEvent(session, "战令公会大厅入场计数失败", "error", err)
 		}
 	}
+	townReturnAreaLanded := completedTailOwner != nil
 	finishCurrentCompletedTownSceneTailAfterAreaCommitLocked(session, completedTailOwner)
+	if townReturnAreaLanded {
+		// 通关回城后的第一次区域提交：客户端已真正进入城镇区域，补发 Buff
+		// 配对回放，修复回城后原生 Buff 窗口显示"未设置"（op24 之前那组
+		// 会被 op24 之后的角色重建清空）。
+		if err := s.sendBuffSwapReapply(session, "completed_dungeon_return_town_area_commit"); err != nil {
+			s.logGameEvent(session, "game-buff-swap-completed-return-reapply-failed",
+				"source", "completed_dungeon_return_town_area_commit",
+				"error", err)
+		}
+	}
 	return s.queueCurrentWeddingCeremonyRecovery(session)
 }
 

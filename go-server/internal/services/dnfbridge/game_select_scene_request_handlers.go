@@ -91,7 +91,7 @@ func (s *Service) sendFinishLoadingStatus(session *gameSession, request []byte) 
 			return err
 		}
 		if !sessionHasActiveDungeonRuntime(session) {
-			markCurrentCompletedTownReturnSettled(session)
+			markCurrentCompletedTownReturnSettled(s, session)
 		}
 		s.logGameEvent(session, "game-upper-finish-loading-return-town-ack-only",
 			"request_body_len", len(request),

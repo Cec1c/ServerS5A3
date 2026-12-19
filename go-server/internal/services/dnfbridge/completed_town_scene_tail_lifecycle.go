@@ -71,20 +71,31 @@ func currentCompletedTownReturnPendingSettlement(s *gameSession) bool {
 	return currentCompletedTownReturnPendingSettlementLocked(s)
 }
 
-func markCurrentCompletedTownReturnSettledLocked(s *gameSession) {
-	if s == nil {
+func markCurrentCompletedTownReturnSettledLocked(s *Service, session *gameSession) {
+	if s == nil || session == nil {
 		return
 	}
-	if o := s.completedTownSceneTailOwner; o != nil && currentCompletedTownSceneTailOwnerMatchesLocked(s, o) {
-		o.clientSettled = true
+	o := session.completedTownSceneTailOwner
+	if o == nil || o.clientSettled || !currentCompletedTownSceneTailOwnerMatchesLocked(session, o) {
+		return
+	}
+	o.clientSettled = true
+	// 客户端以 op35/op37/SET_USER_AREA 等信号证明已真正落在城镇；回城路线在
+	// op24 之前的配对 Buff 回放会被 op24 后的角色重建清空，这里补发一次已登记
+	// 的 Buff 投影，让原生 Buff 窗口继续保持"已设置"。sendBuffSwapReapply 不取
+	// townMu（initial_town_route_packets.go 的配对回放同样在 townMu 内调用）。
+	if err := s.sendBuffSwapReapply(session, "completed_dungeon_return_town_landing_settled"); err != nil {
+		s.logGameEvent(session, "game-buff-swap-completed-return-reapply-failed",
+			"source", "completed_dungeon_return_town_landing_settled",
+			"error", err)
 	}
 }
 
-func markCurrentCompletedTownReturnSettled(s *gameSession) {
-	if s == nil {
+func markCurrentCompletedTownReturnSettled(s *Service, session *gameSession) {
+	if s == nil || session == nil {
 		return
 	}
-	s.townMu.Lock()
-	markCurrentCompletedTownReturnSettledLocked(s)
-	s.townMu.Unlock()
+	session.townMu.Lock()
+	markCurrentCompletedTownReturnSettledLocked(s, session)
+	session.townMu.Unlock()
 }

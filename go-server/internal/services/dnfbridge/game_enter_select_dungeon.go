@@ -247,7 +247,7 @@ func (s *Service) sendEnterSelectDungeonState(
 	// direct op16 fenced until that client-side evidence arrives.
 	if !transport && requestDriven && source == currentTownEnterSelectUpperRequestSource &&
 		!s.sessionHasActiveDungeonRuntime(session) {
-		markCurrentCompletedTownReturnSettled(session)
+		markCurrentCompletedTownReturnSettled(s, session)
 	}
 
 	contextReady := false

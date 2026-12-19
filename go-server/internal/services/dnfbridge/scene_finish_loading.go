@@ -30,7 +30,7 @@ func (s *Service) sendCurrentFinishLoadingCharacterState(session *gameSession, s
 		return nil
 	}
 	if !sessionHasActiveDungeonRuntime(session) {
-		markCurrentCompletedTownReturnSettled(session)
+		markCurrentCompletedTownReturnSettled(s, session)
 	}
 	gates := session.finishLoadingGateSnapshot()
 	if err := s.restoreCurrentRaidSessionProjection(session, source+"_raid_session_restore"); err != nil {
