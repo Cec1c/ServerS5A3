@@ -50,6 +50,13 @@ type PickupItemPlacement struct {
 	// ItemID 为 0 表示调用方没有身份证据（例如纯装备/旧调用），退回
 	// "同 item + 未绑定 + 上限"的旧判定。
 	MergeIdentity dnfrepo.ItemStack
+	// ExcludeSlots 列出本次放置不得落入的槽位（合并与占新格都跳过）。
+	// 史诗制作器合成会在同一请求里先扣光材料格、再发放产物；产物若落回刚
+	// 空的材料格，下发给客户端的物品更新只剩"同一格直接换物品"的一行，
+	// 客户端不会刷新那一格（现场 2026-12-19：凯丽的杂物×800 → 普通催化剂×1
+	// 同落 0:151，背包一直显示旧物品）。把刚扣空的格排除后，空位选择会落到
+	// 别的空格，更新变成"材料格空行 + 产物新行"两行，客户端立即刷新。
+	ExcludeSlots map[int16]struct{}
 }
 
 type PickupItemCommand struct {
@@ -168,6 +175,9 @@ func PlacePickupItem(record *dnfrepo.InventoryRecord, placement PickupItemPlacem
 	}
 	policy = policy.ForInventory(record)
 	for _, slot := range policy.MergeSlots() {
+		if _, excluded := placement.ExcludeSlots[slot]; excluded {
+			continue
+		}
 		if destination, stack, ok, err := stackPickupInRange(record, placement, slot, slot); err != nil {
 			return 0, dnfrepo.ItemStack{}, err
 		} else if ok {
@@ -175,6 +185,9 @@ func PlacePickupItem(record *dnfrepo.InventoryRecord, placement PickupItemPlacem
 		}
 	}
 	for _, slot := range policy.EmptySlots() {
+		if _, excluded := placement.ExcludeSlots[slot]; excluded {
+			continue
+		}
 		if _, occupied := record.Slots[pickupSlotKey(definition.ListType, uint16(slot))]; !occupied {
 			return insertPickup(record, placement, slot)
 		}

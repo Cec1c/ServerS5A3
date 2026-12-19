@@ -74,8 +74,10 @@ var stackGrantRoutes = []stackGrantRoute{
 	// —— 点券商城 / 礼包 / booster / NPC 商店 / 分解 / 史诗制作 / 副职业 / 竞猜 / 冒险团 ——
 	{name: "cera_shop_product", file: "internal/services/dnfbridge/cera_shop_grant.go",
 		fn: "grantCurrentCeraShopProduct", token: "grantCurrentCeraShopProductAt"},
+	{name: "cera_shop_product_excluding", file: "internal/services/dnfbridge/cera_shop_grant.go",
+		fn: "grantCurrentCeraShopProductExcluding", token: "grantCurrentCeraShopProductAtExcluding"},
 	{name: "cera_shop_product_at", file: "internal/services/dnfbridge/cera_shop_grant.go",
-		fn: "grantCurrentCeraShopProductAt", token: "CanMergeItemStack"},
+		fn: "grantCurrentCeraShopProductAtExcluding", token: "CanMergeItemStack"},
 	{name: "cera_shop_pet_consumable", file: "internal/services/dnfbridge/cera_shop_grant.go",
 		fn: "grantCurrentCeraShopPetConsumable", token: "CanMergeItemStack"},
 	{name: "cera_shop_guild_medal", file: "internal/services/dnfbridge/cera_shop_grant.go",

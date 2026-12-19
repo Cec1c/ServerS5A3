@@ -416,7 +416,29 @@ func grantCurrentCeraShopProduct(
 	return grantCurrentCeraShopProductAt(inventory, definition, count, time.Now().UTC())
 }
 
+// grantCurrentCeraShopProductExcluding 同 grantCurrentCeraShopProduct，但新行不会
+// 落入 excluded 槽位（史诗制作器合成排除刚扣空的材料格，见
+// PickupItemPlacement.ExcludeSlots）。
+func grantCurrentCeraShopProductExcluding(
+	inventory *dnfrepo.InventoryRecord,
+	definition dungeonDropItemDefinition,
+	count uint32,
+	excluded map[int16]struct{},
+) ([]uint16, error) {
+	return grantCurrentCeraShopProductAtExcluding(inventory, definition, count, time.Now().UTC(), excluded)
+}
+
 func grantCurrentCeraShopProductAt(inventory *dnfrepo.InventoryRecord, definition dungeonDropItemDefinition, count uint32, now time.Time) ([]uint16, error) {
+	return grantCurrentCeraShopProductAtExcluding(inventory, definition, count, now, nil)
+}
+
+func grantCurrentCeraShopProductAtExcluding(
+	inventory *dnfrepo.InventoryRecord,
+	definition dungeonDropItemDefinition,
+	count uint32,
+	now time.Time,
+	excluded map[int16]struct{},
+) ([]uint16, error) {
 	if definition.DailyDeleteItem {
 		var err error
 		definition, err = currentPVFItemDefinitionForGrantAt(definition, now)
@@ -527,7 +549,7 @@ func grantCurrentCeraShopProductAt(inventory *dnfrepo.InventoryRecord, definitio
 		default:
 			return nil, errCurrentCeraShopProductUnavailable
 		}
-		slot, err := addCurrentDungeonPickupToInventory(inventory, definition, chunk)
+		slot, err := addCurrentDungeonPickupToInventoryExcluding(inventory, definition, chunk, excluded)
 		if err != nil {
 			return nil, err
 		}

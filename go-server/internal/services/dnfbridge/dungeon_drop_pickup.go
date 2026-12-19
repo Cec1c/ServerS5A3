@@ -861,10 +861,21 @@ func addCurrentDungeonPickupToInventory(
 	amount uint32,
 	qualitySeed ...uint32,
 ) (uint16, error) {
-	result, _, err := dnfdungeon.PlacePickupItem(
-		record,
-		currentDungeonPickupPlacement(definition, amount, qualitySeed...),
-	)
+	return addCurrentDungeonPickupToInventoryExcluding(record, definition, amount, nil, qualitySeed...)
+}
+
+// addCurrentDungeonPickupToInventoryExcluding 同 addCurrentDungeonPickupToInventory，
+// 但放置新行时跳过 excluded 槽位（见 PickupItemPlacement.ExcludeSlots）。
+func addCurrentDungeonPickupToInventoryExcluding(
+	record *dnfrepo.InventoryRecord,
+	definition dungeonDropItemDefinition,
+	amount uint32,
+	excluded map[int16]struct{},
+	qualitySeed ...uint32,
+) (uint16, error) {
+	placement := currentDungeonPickupPlacement(definition, amount, qualitySeed...)
+	placement.ExcludeSlots = excluded
+	result, _, err := dnfdungeon.PlacePickupItem(record, placement)
 	if err != nil {
 		return 0, mapCurrentDungeonPickupOwnerError(err)
 	}
