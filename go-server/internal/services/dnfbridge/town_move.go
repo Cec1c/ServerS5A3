@@ -155,8 +155,20 @@ func (s *Service) handleTownSetUserAreaWithCommit(session *gameSession, body []b
 	completedTailOwner := captureCurrentCompletedTownSceneTailOwnerLocked(session)
 	returnRaidGateAfterScopeLoss := false
 	cancelPVPMatchingAfterMove := false
+	completedReturnAreaCommitReapply := false
 	defer func() {
 		session.townMu.Unlock()
+		// 通关回城后的首次区域提交：客户端在 area 提交的 op24 之后重建城镇
+		// 角色，op24 之前那组配对回放会被清空。回放含数据库读取与发包，必须在
+		// 释放 townMu 之后执行；在锁内只记录标记（与上面的 PVP/团本延迟动作
+		// 同一把 defer 模式）。
+		if completedReturnAreaCommitReapply {
+			if err := s.sendBuffSwapReapply(session, "completed_dungeon_return_town_area_commit"); err != nil {
+				s.logGameEvent(session, "game-buff-swap-completed-return-reapply-failed",
+					"source", "completed_dungeon_return_town_area_commit",
+					"error", err)
+			}
+		}
 		if cancelPVPMatchingAfterMove {
 			s.cancelCurrentPVPMatchingOnAreaMove(session)
 		}
@@ -655,6 +667,9 @@ func (s *Service) handleTownSetUserAreaWithCommit(session *gameSession, body []b
 			s.logGameEvent(session, "战令公会大厅入场计数失败", "error", err)
 		}
 	}
+	// 通关回城后的第一次区域提交：锁内只登记标记，配对 Buff 回放在 defer
+	// 释放 townMu 之后执行（见函数开头 defer）。
+	completedReturnAreaCommitReapply = completedTailOwner != nil
 	finishCurrentCompletedTownSceneTailAfterAreaCommitLocked(session, completedTailOwner)
 	return s.queueCurrentWeddingCeremonyRecovery(session)
 }

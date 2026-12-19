@@ -89,7 +89,7 @@ func TestBuffPairedInitialActorBindingRestoresBothGroups(t *testing.T) {
 	session.initialTownRouteCharacterID = 1
 	session.initialTownRouteStage = currentInitialTownRouteObjectSent
 	mode1 := buildCurrentActorBindingMode1Body(currentSceneActorObjectKey(1), 0)
-	if err := s.sendCurrentTownActorPrerequisitesLocked(session, 1, nil, mode1); err != nil {
+	if err := s.sendCurrentTownActorPrerequisitesLocked(session, 1, nil, mode1, true); err != nil {
 		t.Fatal(err)
 	}
 	packets := drainUpperPackets(t, conn)
