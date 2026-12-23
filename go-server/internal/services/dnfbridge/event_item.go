@@ -13,6 +13,7 @@ import (
 )
 
 const currentPermanentWeaponAction uint32 = 88
+const currentPermanentArmorAction uint32 = 135
 const currentNPCFavorItemAction uint32 = 159
 
 func eventItemGameplayModule() gameplayModuleDefinition {
@@ -21,7 +22,7 @@ func eventItemGameplayModule() gameplayModuleDefinition {
 	return gameplayModuleDefinition{Name: "event-container-item", LegacyHandlers: map[uint16]gameplayHandler{op: func(s *Service, p *gameSession, r gameplayRequest) error { return handler(s, p, r.Body) }}, UpperHandlers: map[uint16]gameplayHandler{op: defaultClassGameplayHandler("event-item-class-rejected", "op430_requires_class1", handler)}, LegacyNormalizers: map[uint16]gameplayLegacyNormalizer{op: func(b []byte) []byte { return stripLegacyTransportTrailer(b, 2) }}}
 }
 
-// Matching native writers: op430=u16 slot; action88's two u32 arguments are
+// Matching native writers: op430=u16 slot; permanent equipment actions' two u32 arguments are
 // target list and slot. They are not reserved zeros as in the quest coupons.
 func parseCurrentEventItemRequest(op uint16, body []byte) (inventory.EventItemKind, int16, int16, error) {
 	if op == 515 && len(body) == 19 && body[2] == 0 && binary.LittleEndian.Uint16(body) <= math.MaxInt16 && binary.LittleEndian.Uint32(body[3:7]) == 0 && binary.LittleEndian.Uint32(body[7:11]) == currentNPCFavorItemAction && binary.LittleEndian.Uint32(body[11:15]) != 0 && binary.LittleEndian.Uint32(body[15:]) == 0 {
@@ -34,17 +35,32 @@ func parseCurrentEventItemRequest(op uint16, body []byte) (inventory.EventItemKi
 		}
 		return kind, int16(binary.LittleEndian.Uint16(body)), 0, nil
 	}
-	if op == 515 && len(body) == 19 && body[2] == 0 && binary.LittleEndian.Uint32(body[3:7]) == 0 && binary.LittleEndian.Uint32(body[7:11]) == currentPermanentWeaponAction && binary.LittleEndian.Uint32(body[11:15]) == 0 && binary.LittleEndian.Uint16(body) <= math.MaxInt16 && binary.LittleEndian.Uint32(body[15:]) <= math.MaxInt16 {
-		return inventory.EventPermanentWeapon, int16(binary.LittleEndian.Uint16(body)), int16(binary.LittleEndian.Uint32(body[15:])), nil
+	if op == 515 && len(body) == 19 && body[2] == 0 && binary.LittleEndian.Uint32(body[3:7]) == 0 && binary.LittleEndian.Uint32(body[11:15]) == 0 {
+		src, dst := binary.LittleEndian.Uint16(body), binary.LittleEndian.Uint32(body[15:])
+		if src > math.MaxInt16 || dst > math.MaxInt16 {
+			return 0, 0, 0, inventory.ErrEventItem
+		}
+		switch binary.LittleEndian.Uint32(body[7:11]) {
+		case currentPermanentWeaponAction:
+			return inventory.EventPermanentWeapon, int16(src), int16(dst), nil
+		case currentPermanentArmorAction:
+			return inventory.EventPermanentArmor, int16(src), int16(dst), nil
+		}
 	}
 	return 0, 0, 0, inventory.ErrEventItem
 }
 
-func (s *Service) handleCurrentPermanentWeapon(session *gameSession, body []byte) (bool, error) {
-	if len(body) < 11 || binary.LittleEndian.Uint32(body[7:11]) != currentPermanentWeaponAction {
+// Compatibility entry for the aligned fallback: it claims the growth weapon
+// (88) and the limited armor period change (135) on op515.
+func (s *Service) handleCurrentPermanentEquipment(session *gameSession, body []byte) (bool, error) {
+	if len(body) < 11 {
 		return false, nil
 	}
-	return true, s.handleCurrentEventItem(session, 515, body)
+	switch binary.LittleEndian.Uint32(body[7:11]) {
+	case currentPermanentWeaponAction, currentPermanentArmorAction:
+		return true, s.handleCurrentEventItem(session, 515, body)
+	}
+	return false, nil
 }
 
 func (s *Service) handleCurrentNPCFavorItem(session *gameSession, body []byte) (bool, error) {
@@ -62,12 +78,15 @@ func (s *Service) handleCurrentEventItem(p *gameSession, op uint16, body []byte)
 		return err
 	}
 	kind, slot, targetSlot, err := parseCurrentEventItemRequest(op, body)
-	action := currentPermanentWeaponAction
+	var action uint32
 	if op == 515 && len(body) >= 11 {
 		action = binary.LittleEndian.Uint32(body[7:11])
 	}
 	reject := func(reason any) error {
-		s.logGameEvent(p, "game-event-item-rejected", "opcode", op, "reason", reason)
+		s.logGameEvent(p, "game-event-item-rejected", "opcode", op, "action", action, "reason", reason)
+		if action == currentPermanentArmorAction {
+			s.logInfo("dnfbridge armor exchange rejected", "action", action, "source_slot", slot, "target_slot", targetSlot, "body_len", len(body))
+		}
 		if op == 515 && len(body) >= 3 {
 			return s.sendGameUpperRawClass(p, op, inventory.BuildStackableActionFailure(int16(binary.LittleEndian.Uint16(body)), body[2], byte(action), 17), 1)
 		}
@@ -124,7 +143,10 @@ func (s *Service) handleCurrentEventItem(p *gameSession, op uint16, body []byte)
 	if err != nil {
 		return reject(err)
 	}
-	s.logGameEvent(p, "game-event-item-committed", "opcode", op, "source_item", r.SourceItemID, "source_slot", slot, "remaining", r.Remaining, "target_item", r.Target.ItemID, "target_slot", targetSlot, "main_expansion", r.MainExpansion, "cargo_slots", r.CargoSlots)
+	s.logGameEvent(p, "game-event-item-committed", "opcode", op, "action", action, "source_item", r.SourceItemID, "source_slot", slot, "remaining", r.Remaining, "target_item", r.Target.ItemID, "target_slot", targetSlot, "main_expansion", r.MainExpansion, "cargo_slots", r.CargoSlots)
+	if kind == inventory.EventPermanentArmor {
+		s.logInfo("dnfbridge armor exchange committed", "action", action, "source_item", r.SourceItemID, "target_item", r.Target.ItemID, "remaining", r.Remaining)
+	}
 	switch kind {
 	case inventory.EventNPCFavor:
 		// The client resolves the source slot before dispatching action159.
@@ -135,8 +157,8 @@ func (s *Service) handleCurrentEventItem(p *gameSession, op uint16, body []byte)
 		if err := s.sendCurrentNPCFavorState(p, r.Character); err != nil {
 			return err
 		}
-	case inventory.EventPermanentWeapon:
-		if err := s.sendGameUpperRawClass(p, op, inventory.BuildStackableActionAck(slot, 0, currentPermanentWeaponAction), 1); err != nil {
+	case inventory.EventPermanentWeapon, inventory.EventPermanentArmor:
+		if err := s.sendGameUpperRawClass(p, op, inventory.BuildStackableActionAck(slot, 0, action), 1); err != nil {
 			return err
 		}
 		var removed currentItemListEntry
@@ -166,7 +188,7 @@ func (s *Service) handleCurrentEventItem(p *gameSession, op uint16, body []byte)
 		return s.sendCurrentSceneItemList(p, 13, b)
 	}
 	slots := []alignedcmd.ItemSlotRefresh{{ListType: 0, SlotIndex: slot}}
-	if kind == inventory.EventPermanentWeapon {
+	if kind == inventory.EventPermanentWeapon || kind == inventory.EventPermanentArmor {
 		slots = append(slots, alignedcmd.ItemSlotRefresh{ListType: 0, SlotIndex: targetSlot})
 	}
 	return s.sendSelectedIncrementalItemSlotRefreshes(p, "event_item", slots)
