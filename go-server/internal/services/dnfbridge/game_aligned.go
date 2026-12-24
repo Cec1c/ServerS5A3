@@ -4,6 +4,7 @@ package dnfbridge
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -130,9 +131,9 @@ func (s *Service) handleAlignedGameCommand(session *gameSession, cmd byte, typ u
 			if handled, err := s.handleCurrentNPCFavorItem(session, body); handled || err != nil {
 				return handled, err
 			}
-		}
-		if handled, err := s.handleCurrentPermanentWeapon(session, body); handled || err != nil {
-			return handled, err
+			if handled, err := s.handleCurrentPermanentEquipment(session, body); handled || err != nil {
+				return handled, err
+			}
 		}
 		if handled, err := s.handlePrivateQuestExperiencePotion(session, body); handled || err != nil {
 			return handled, err
@@ -900,6 +901,12 @@ func (s *Service) handleAlignedGameCommand(session *gameSession, cmd byte, typ u
 			"response_allowed", result.ResponseAllowed,
 			"reason", result.Reason,
 			"body_len", len(body))
+		// op515 的失败回调仍读取源槽、列表和动作低字节。只处理未产生应答的
+		// 命令，不能给专用处理器已经确认的交易再发一次失败。
+		if cmd == byte(dnfenum.GameCmdCommand) && typ == uint16(dnfenum.CmdPacketUseStackableAction) && len(body) >= 11 {
+			slot := int16(binary.LittleEndian.Uint16(body))
+			return true, s.sendGameUpperRawClass(session, typ, inventory.BuildStackableActionFailure(slot, body[2], body[7], 1), dnfproto.DefaultChannelClassification)
+		}
 		// op44/op251 是个例外：客户端点了"使用"就在等结果，不回包会把界面卡住
 		// （"使用无效，之后任何操作都点不动"）。回一个失败 ACK，让客户端恢复。
 		// op251 是带共享特效的消耗品（爆竹族）在当前客户端走的那条 opcode。

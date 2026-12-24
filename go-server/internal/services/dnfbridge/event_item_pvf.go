@@ -12,6 +12,12 @@ import (
 	repo "longheng.io/server/internal/modules/dnf/repository"
 )
 
+// The action135 exchange only accepts the five armor equipment types; growth
+// weapons keep their dedicated action88 path.
+var eventPermanentArmorTypes = map[string]bool{
+	"[coat]": true, "[pants]": true, "[waist]": true, "[shoulder]": true, "[shoes]": true,
+}
+
 func currentEventItemPolicy(catalog *pvfDungeonDropCatalog, kind inventory.EventItemKind, source, target repo.ItemStack, now time.Time, place string) (inventory.EventItemPolicy, repo.ItemStack, repo.ItemStack, error) {
 	p := inventory.EventItemPolicy{Kind: kind}
 	reject := func() (inventory.EventItemPolicy, repo.ItemStack, repo.ItemStack, error) {
@@ -117,6 +123,29 @@ func currentEventItemPolicy(catalog *pvfDungeonDropCatalog, kind inventory.Event
 			return reject()
 		}
 		p.OutputPVFPath, p.TargetSlots = to.PVFPath, currentPVFItemPlacementPolicy(from)
+	case inventory.EventPermanentArmor:
+		if source.ItemID != inventory.PermanentArmorTicketID || d.StackableType != "[etc]" {
+			return reject()
+		}
+		p.OutputItemID = permanentArmorOutput(doc, target.ItemID)
+		if p.OutputItemID == 0 {
+			return reject()
+		}
+		from, e1 := catalog.ResolveItem(uint32(target.ItemID))
+		to, e2 := catalog.ResolveItem(uint32(p.OutputItemID))
+		if e1 != nil || e2 != nil || from.Kind != dungeonDropItemEquipment || to.Kind != dungeonDropItemEquipment || from.EquipmentType != to.EquipmentType || !eventPermanentArmorTypes[from.EquipmentType] || from.UsablePeriodDays <= 0 || to.UsablePeriodDays != 0 || !to.ExpirationDate.IsZero() || to.DailyDeleteItem {
+			return reject()
+		}
+		if v := target.Extra["pvf_path"]; v != "" && !strings.EqualFold(strings.ReplaceAll(v, "\\", "/"), from.PVFPath) {
+			return reject()
+		}
+		if v := target.Extra["item_kind"]; v != "" && v != "equipment" {
+			return reject()
+		}
+		if currentItemListStackExpire(target) == 0 {
+			return reject()
+		}
+		p.OutputPVFPath, p.TargetSlots = to.PVFPath, currentPVFItemPlacementPolicy(from)
 	default:
 		return reject()
 	}
@@ -194,4 +223,36 @@ func (s *Service) currentEventCargoSource(session *gameSession, slot int16) bool
 	}
 	d, err := catalog.ResolveItem(uint32(stack.ItemID))
 	return err == nil && d.Name == "银质金库升级工具" && d.Kind == dungeonDropItemStackable
+}
+
+// The action lists pairs while the limit section lists permitted inputs.
+// Both must describe the same single-item exchanges, with no chains or aliases.
+func permanentArmorOutput(doc *dnfpvf.Document, target int64) int64 {
+	action, _ := doc.Section("action type")
+	limits, _ := doc.Section("stackable action limit indexes")
+	if len(action) < 3 || len(action)%2 != 1 || action[0].Value != "[equipment item period change]" || len(limits) != len(action)-1 {
+		return 0
+	}
+	allowed := make(map[int64]bool, len(limits)/2)
+	for i := 0; i < len(limits); i += 2 {
+		id, count := limits[i], limits[i+1]
+		if id.Kind != dnfpvf.TokenInt || id.Int <= 0 || id.Int > math.MaxUint32 || count.Kind != dnfpvf.TokenInt || count.Int != 1 || allowed[id.Int] {
+			return 0
+		}
+		allowed[id.Int] = true
+	}
+	seen := make(map[int64]bool, len(limits))
+	var output int64
+	for i := 1; i < len(action); i += 2 {
+		from, to := action[i], action[i+1]
+		if from.Kind != dnfpvf.TokenInt || !allowed[from.Int] || to.Kind != dnfpvf.TokenInt || to.Int <= 0 || to.Int > math.MaxUint32 ||
+			allowed[to.Int] || seen[from.Int] || seen[to.Int] {
+			return 0
+		}
+		seen[from.Int], seen[to.Int] = true, true
+		if from.Int == target {
+			output = to.Int
+		}
+	}
+	return output
 }

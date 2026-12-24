@@ -494,3 +494,17 @@ func TestRealPVFStackableUseProvenanceSmoke(t *testing.T) {
 		t.Fatalf("%q must not enter the no-consume branch", expertType)
 	}
 }
+
+func TestPermanentArmorTicketCannotUseGenericWastePath(t *testing.T) {
+	stack := dnfrepo.ItemStack{
+		ItemID: 490009863, Count: 1,
+		Extra: map[string]string{
+			"item_kind":      "stackable",
+			"pvf_path":       "stackable/490009001/chn_490009863.stk",
+			"stackable_type": "[waste]",
+		},
+	}
+	if _, _, ok := stackableUseProvenance(stack, nil); ok {
+		t.Fatal("stale metadata allowed generic consumption of armor ticket")
+	}
+}
