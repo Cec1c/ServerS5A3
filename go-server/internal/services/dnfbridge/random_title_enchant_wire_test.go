@@ -256,6 +256,9 @@ func TestRealPVFRandomTitleEnchantPersistedRowProjectsBothContainers(t *testing.
 	const staleConfig = uint16(0x0bad)
 	const staleRow = uint16(0x0bee)
 	targetRaw := currentRandomTitleEnchantSentinelRow(currentRandomTitleEnchantRealTitleItemID, staleConfig, staleRow)
+	if err := repos.Character.Save(ctx, dnfrepo.CharacterRecord{CharacterID: characterID, AccountID: "acc"}); err != nil {
+		t.Fatal(err)
+	}
 	if err := repos.Inventory.Save(ctx, dnfrepo.InventoryRecord{
 		CharacterID: characterID,
 		Slots: map[string]dnfrepo.ItemStack{
