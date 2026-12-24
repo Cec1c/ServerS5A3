@@ -246,10 +246,21 @@ func (s *Service) loadDarkKnightComboPages(
 	if err != nil {
 		return nil, err
 	}
+	return s.seedMissingDarkKnightComboPages(ctx, repos, archive, character, catalog)
+}
+
+func (s *Service) seedMissingDarkKnightComboPages(
+	ctx context.Context,
+	repos dnfrepo.Group,
+	source darkcombo.TextSource,
+	character dnfrepo.CharacterRecord,
+	catalog *dnfskill.Table,
+) ([]darkcombo.Page, error) {
 	if repos.CharacterSettlement == nil {
 		return nil, fmt.Errorf("连招初始化缺少角色事务")
 	}
-	err = repos.CharacterSettlement.WithinCharacterSettlement(ctx, character.CharacterID, func(tx dnfrepo.Group) error {
+	var pages []darkcombo.Page
+	err := repos.CharacterSettlement.WithinCharacterSettlement(ctx, character.CharacterID, func(tx dnfrepo.Group) error {
 		if tx.Settings == nil || tx.Skill == nil {
 			return fmt.Errorf("连招初始化事务仓储缺失")
 		}
@@ -264,18 +275,22 @@ func (s *Service) loadDarkKnightComboPages(
 		if e != nil {
 			return e
 		}
-		defaults, e := darkcombo.BuildDefaultPages(archive, catalog, current)
-		if e != nil {
-			return e
-		}
-		indexes := make(map[byte]bool)
+		indexes := make(map[byte]bool, len(saved))
 		for _, page := range saved {
 			indexes[page.Index] = true
 		}
 		changed := false
-		for _, page := range defaults {
-			if !indexes[page.Index] {
+		for pageIndex := 0; pageIndex < darkcombo.MaximumPageCount; pageIndex++ {
+			if indexes[byte(pageIndex)] {
+				continue
+			}
+			page, ok, e := darkcombo.BuildDefaultPage(source, catalog, current, pageIndex)
+			if e != nil {
+				return e
+			}
+			if ok {
 				saved = append(saved, page)
+				indexes[page.Index] = true
 				changed = true
 			}
 		}
