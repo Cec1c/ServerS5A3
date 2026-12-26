@@ -221,4 +221,7 @@ func (s *Service) queueCurrentRaidDungeonProgress(state runtimeRaidState) {
 		}
 		s.requestCurrentRaidRefresh(identity, state, true)
 	}
+	if state.Battle.Mode == 1 && !state.Battle.Single && !state.Battle.TimedOut {
+		s.queueCurrentAntonClosedMapReturns(state.RaidKey)
+	}
 }

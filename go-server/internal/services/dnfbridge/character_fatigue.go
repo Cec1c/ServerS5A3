@@ -185,6 +185,13 @@ func (s *Service) armCurrentFatigueDailyRefresh(session *gameSession) {
 	}
 }
 
+func (s *Service) stopCurrentFatigueDailyRefresh(session *gameSession) {
+	if s == nil || session == nil {
+		return
+	}
+	s.ensureGameplayTimeQueue().Cancel("character-fatigue-day:" + session.connID)
+}
+
 // Coordinates own fatigue: revisits and layered maps in the same room do not
 // charge again. Each member owns a separate balance in the shared instance.
 func (s *Service) debitDungeonRoomFatigue(session *gameSession, runtime *runtimeDungeonState, scene worldmap.DungeonRoomScene) error {

@@ -150,9 +150,7 @@ func DecodeChangeAnotherSkillTreeRequest(body []byte) (ChangeAnotherSkillTreeReq
 // u8 record count, then exactly that many records until EOF: u16 skill ID,
 // u8 length, raw command bytes.
 //
-// The record count is validated after the records are read; a trailing byte the
-// current EXE adds (none observed) is tolerated so the records themselves are
-// still applied rather than dropped.
+// A partial batch cannot be acknowledged as a complete customization.
 func DecodeSkillCommandRequest(body []byte) (SkillCommandRequest, error) {
 	if len(body) < 1 {
 		return SkillCommandRequest{}, fmt.Errorf("body too short: got %d want >= 1", len(body))
@@ -174,8 +172,8 @@ func DecodeSkillCommandRequest(body []byte) (SkillCommandRequest, error) {
 		})
 		offset += commandLen
 	}
-	if len(req.Records) == 0 {
-		return SkillCommandRequest{}, fmt.Errorf("invalid body length: got %d with no records", len(body))
+	if len(req.Records) == 0 || int(req.DeclaredCount) != len(req.Records) {
+		return SkillCommandRequest{}, fmt.Errorf("invalid command count: got %d want %d", len(req.Records), req.DeclaredCount)
 	}
 	return req, nil
 }

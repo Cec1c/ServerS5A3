@@ -1130,7 +1130,7 @@ func (s *Service) currentDungeonCommittedDropReceiptsLocked(
 	room, roomType, mapID := "", "unknown", int64(0)
 	bossRoom, coordinateMatched := false, false
 	if runtime.Session != nil {
-		if scene, ok := runtime.Session.Scene(); ok {
+		if scene, ok := runtime.Session.RuntimeScene(); ok {
 			state := currentDungeonHellPartyClearState(runtime, scene)
 			room, roomType, mapID = state.Room, state.roomType(), state.RoomMapID
 			bossRoom, coordinateMatched = state.BossRoom, state.BossCoordinateMatched

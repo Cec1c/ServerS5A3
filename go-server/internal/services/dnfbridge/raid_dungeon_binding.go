@@ -121,6 +121,15 @@ func (s *Service) freezeCurrentRaidDungeonGroupEntry(session *gameSession, runti
 		}
 		session.townMu.Unlock()
 	}
+	targets := []*runtimePartyPreparedDungeonEntry{{session: session, runtime: runtime}}
+	targets = append(targets, followers...)
+	// Authenticate every prepared owner before acquiring global raidMu so
+	// repository latency never stalls other raid parties or the raid clock.
+	for _, target := range targets {
+		if target == nil || target.session == nil || target.runtime == nil || !s.currentRaidAuthenticated(target.session) {
+			return fmt.Errorf("raid entry prepared owner unavailable")
+		}
+	}
 	s.raidMu.Lock()
 	defer s.raidMu.Unlock()
 	state := s.runtimeRaidByMemberLocked(session.selectedCharacterID)
@@ -139,8 +148,6 @@ func (s *Service) freezeCurrentRaidDungeonGroupEntry(session *gameSession, runti
 	if memberIndex < 0 {
 		return fmt.Errorf("raid entry member unavailable")
 	}
-	targets := []*runtimePartyPreparedDungeonEntry{{session: session, runtime: runtime}}
-	targets = append(targets, followers...)
 	if b.Single && len(targets) != 1 {
 		return fmt.Errorf("single raid entry includes party followers")
 	}
@@ -150,9 +157,6 @@ func (s *Service) freezeCurrentRaidDungeonGroupEntry(session *gameSession, runti
 	}
 	seen := map[uint16]bool{}
 	for _, target := range targets {
-		if target == nil || target.session == nil || target.runtime == nil || !s.currentRaidAuthenticated(target.session) {
-			return fmt.Errorf("raid entry prepared owner unavailable")
-		}
 		peer, r := target.session, target.runtime
 		if err := validateCurrentLukeSanctumMazePreparation(state, r); err != nil {
 			return err
@@ -310,6 +314,17 @@ func (s *Service) validateCurrentRaidDungeonEntryLocked(session *gameSession, ru
 // entered Luke energy run may legitimately withdraw after a throne give-up
 // hides its map. Admission and other callers still require the open-map gate.
 func (s *Service) validateCurrentRaidDungeonEntryBindingLocked(session *gameSession, runtime *runtimeDungeonState) error {
+	return s.validateCurrentRaidDungeonBindingLocked(session, runtime, false)
+}
+
+// Validate ownership for withdrawing an already-entered Anton raid run after
+// another party clears and closes the same dungeon (e.g. Anton Leg) or finishes
+// the phase. Cross-phase, expired-attempt, timed-out, or foreign runs remain rejected.
+func (s *Service) validateCurrentRaidDungeonWithdrawBindingLocked(session *gameSession, runtime *runtimeDungeonState) error {
+	return s.validateCurrentRaidDungeonBindingLocked(session, runtime, true)
+}
+
+func (s *Service) validateCurrentRaidDungeonBindingLocked(session *gameSession, runtime *runtimeDungeonState, allowPhaseCompleted bool) error {
 	state := s.runtimeRaidByMemberLocked(session.selectedCharacterID)
 	entry := runtime.raidEntry
 	if state == nil || !state.Started || state.Battle == nil || state.RaidKey != entry.RaidKey {
@@ -326,7 +341,7 @@ func (s *Service) validateCurrentRaidDungeonEntryBindingLocked(session *gameSess
 		session.channel.ID != entry.ChannelID || session.channel.Type != entry.ChannelType ||
 		entry.RunID == "" || b.MemberAccounts[session.selectedCharacterID] == "" ||
 		b.MemberAccounts[session.selectedCharacterID] != runtime.AccountID || runtime.AccountID != s.accountIDForSession(session) ||
-		!dungeonRuntimeOwnsCharacter(runtime, session.selectedCharacterID) || b.PhaseCompleted || b.TimedOut || now.Before(b.EnterAfter) || !now.Before(b.Deadline) {
+		!dungeonRuntimeOwnsCharacter(runtime, session.selectedCharacterID) || (!allowPhaseCompleted && b.PhaseCompleted) || b.TimedOut || now.Before(b.EnterAfter) || !now.Before(b.Deadline) {
 		return fmt.Errorf("raid entry binding/account/attempt expired")
 	}
 	memberIndex := runtimeRaidMemberIndex(*state, session.selectedCharacterID)

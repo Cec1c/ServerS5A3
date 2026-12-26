@@ -46,20 +46,22 @@ func (s *Service) guildRosterCounter(kind int, n int64) {
 const (
 	guildPresenceCoalesceWindowEnv     = "DNFBRIDGE_GUILD_PRESENCE_COALESCE_MS"
 	defaultGuildPresenceCoalesceWindow = 2 * time.Second
+	largeGuildMemberThreshold          = 500
+	largeGuildPresenceWindow           = 5 * time.Second
 	maxGuildPresenceCoalesceWindowMs   = 5000
 	guildPresenceRosterPushEnv         = "DNFBRIDGE_GUILD_PRESENCE_ROSTER_PUSH"
 	// DNF90 客户端关闭公会窗口无关闭协议包；客户端主动打开/刷新公会窗后
-	// 仅在活跃窗口期内持续推送全量成员列表，超时后自动清理 memberListRequested，
-	// 避免城镇挂机玩家被迫整表重建。玩家再次打开公会窗时会重新发起 140 请求。
+	// 仅在活跃窗口期内按最近一次请求的名单模式推送，超时后自动清理 memberListRequested，
+	// 避免城镇挂机玩家被迫整表重建。玩家再次打开公会窗时会重新发起 67 或 140 请求。
 	defaultGuildMemberListActiveWindow = 60 * time.Second
 )
 
 // readGuildPresenceRosterPush controls whether pure online/offline presence
-// refreshes push full op140 member rosters to sessions with memberListRequested.
+// refreshes push the subscribed roster to sessions with memberListRequested.
 // Default is false: pure presence churn sends only lightweight NOTI70 online
 // counts without full roster hydration or op487/op488 buff rebuilds. Real
 // membership mutations and explicit client guild window opens still deliver
-// full rosters.
+// the requested roster.
 func readGuildPresenceRosterPush() bool {
 	raw := strings.ToLower(strings.TrimSpace(os.Getenv(guildPresenceRosterPushEnv)))
 	return raw == "1" || raw == "on" || raw == "true" || raw == "yes"
@@ -89,14 +91,30 @@ func (s *Service) guildMemberListActiveDuration() time.Duration {
 	return defaultGuildMemberListActiveWindow
 }
 
-func (s *Service) markCurrentGuildMemberListRequested(session *gameSession) {
+func (s *Service) markCurrentGuildMemberListRequested(session *gameSession, opcode uint16) {
 	if session == nil {
 		return
 	}
 	session.guild.mu.Lock()
+	// Continuation requests never change the subscribed mode.
+	switch opcode {
+	case uint16(dnfenum.CmdPacketGuildMemerList):
+		session.guild.memberListAll = false
+	case uint16(dnfenum.CmdPacketGuildAllMemberList):
+		session.guild.memberListAll = true
+	}
 	session.guild.memberListRequested = true
 	session.guild.memberListRequestedAt = s.guildRosterNow()
 	session.guild.mu.Unlock()
+}
+
+func currentGuildSubscribedOpcode(session *gameSession) uint16 {
+	session.guild.mu.Lock()
+	defer session.guild.mu.Unlock()
+	if session.guild.memberListAll {
+		return uint16(dnfenum.CmdPacketGuildAllMemberList)
+	}
+	return uint16(dnfenum.CmdPacketGuildMemerList)
 }
 
 func (s *Service) touchCurrentGuildMemberListIfRequested(session *gameSession) {
@@ -117,6 +135,7 @@ func (s *Service) guildMemberListActiveLocked(session *gameSession) bool {
 	if window := s.guildMemberListActiveDuration(); window > 0 && !session.guild.memberListRequestedAt.IsZero() {
 		if s.guildRosterNow().Sub(session.guild.memberListRequestedAt) >= window {
 			session.guild.memberListRequested = false
+			session.guild.memberListAll = false
 			session.guild.memberListRequestedAt = time.Time{}
 			return false
 		}
@@ -250,6 +269,23 @@ func (s *Service) guildPresenceCoalesceWindow() time.Duration {
 	return s.options.guildPresenceCoalesceWindow
 }
 
+// Only pure presence uses the longer default. Keep explicit overrides
+// (including disabled timers) and leave other refresh queues independent.
+func (s *Service) guildPresenceWindow(shared *guildPresenceReadCache) time.Duration {
+	window := s.guildPresenceCoalesceWindow()
+	if shared != nil && shared.memberCount > largeGuildMemberThreshold && window == defaultGuildPresenceCoalesceWindow {
+		return largeGuildPresenceWindow
+	}
+	return window
+}
+
+func (s *Service) guildMembershipWindow(shared *guildPresenceReadCache) time.Duration {
+	if shared != nil && shared.memberCount > largeGuildMemberThreshold {
+		return 0 // structural updates must not wait behind presence churn
+	}
+	return s.guildPresenceCoalesceWindow()
+}
+
 // One token belongs to one socket/character/generation/guild. All mutable
 // fields use guild.mu; no storage, socket write or queue submission holds it.
 type currentGuildPresenceRefresh struct {
@@ -290,6 +326,7 @@ func resetCurrentGuildPresenceRefresh(session *gameSession, closed bool) {
 	clearCurrentGuildDungeonRefreshLocked(session)
 	session.guild.presenceRefreshClosed = closed
 	session.guild.lastPresenceRefreshAt = time.Time{}
+	session.guild.lastManagement = guildManagementCounts{}
 	session.guild.lastMembershipRefreshAt = time.Time{}
 	session.guild.lastEssenceRefreshAt = time.Time{}
 	session.guild.lastDungeonRefreshAt = time.Time{}
@@ -357,7 +394,7 @@ func (s *Service) requestCurrentGuildPresenceRefresh(peer boundGameSessionCharac
 		s.guildRosterCounter(guildRefreshCoalesced, 1)
 		return
 	}
-	if window := s.guildPresenceCoalesceWindow(); window > 0 && session.events != nil && session.events.loop != nil && !session.guild.lastPresenceRefreshAt.IsZero() {
+	if window := s.guildPresenceWindow(p.shared); window > 0 && session.events != nil && session.events.loop != nil && !session.guild.lastPresenceRefreshAt.IsZero() {
 		if remaining := window - time.Since(session.guild.lastPresenceRefreshAt); remaining > 0 {
 			p.retries = 0
 			p.coalesceTimer = s.armCurrentGuildPresenceCoalesceTimerLocked(session, p, remaining)
@@ -496,7 +533,7 @@ func (s *Service) runCurrentGuildPresenceRefresh(p *currentGuildPresenceRefresh)
 		submitNow := false
 		if followup {
 			p.retries = 0
-			if window := s.guildPresenceCoalesceWindow(); executedRealRefresh && window > 0 && session.events != nil && session.events.loop != nil {
+			if window := s.guildPresenceWindow(p.shared); executedRealRefresh && window > 0 && session.events != nil && session.events.loop != nil {
 				p.coalesceTimer = s.armCurrentGuildPresenceCoalesceTimerLocked(session, p, window)
 			} else {
 				p.queued = true
@@ -554,10 +591,11 @@ func (s *Service) runCurrentGuildPresenceRefresh(p *currentGuildPresenceRefresh)
 	}
 	if rosterPush {
 		var build, write time.Duration
-		err = s.sendCurrentGuildRosterDisplayShared(ctx, p.peer, g, uint16(dnfenum.CmdPacketGuildAllMemberList), true, true, "presence", false, shared, &build, &write)
+		opcode := currentGuildSubscribedOpcode(session)
+		err = s.sendCurrentGuildRosterDisplayShared(ctx, p.peer, g, opcode, true, opcode == uint16(dnfenum.CmdPacketGuildAllMemberList), "presence", false, shared, &build, &write)
 	} else {
 		onlineCount, sampledAt := shared.sharedOnlineCount(s, g)
-		err = s.sendCurrentGuildManagementModelOnlyWithOnline(session, g, onlineCount, sampledAt)
+		err = s.sendCurrentGuildManagementModelOnlyWithOnline(session, g, onlineCount, sampledAt, true)
 	}
 	if err != nil {
 		s.guildRosterCounter(guildRefreshFailed, 1)
@@ -574,7 +612,7 @@ var (
 )
 
 // 成员变更广播令牌：每个会话/角色/世代最多保留一个在途或待重试的 membership 刷新，
-// 与 presence 一致纳入 250ms 防抖合并与副本战斗期延迟跳过，并在队列满时做有界异步重试；
+// 大公会即时投递，小公会保留防抖，副本战斗期延迟跳过，并在队列满时做有界异步重试；
 // 主动退避耗尽后保留待刷新标记，待事件循环释放队列槽位后自动恢复投递。
 type currentGuildMembershipRefresh struct {
 	peer            boundGameSessionCharacter
@@ -648,7 +686,7 @@ func (s *Service) requestCurrentGuildMembershipRefresh(peer boundGameSessionChar
 		s.guildRosterCounter(guildRefreshCoalesced, 1)
 		return
 	}
-	if window := s.guildPresenceCoalesceWindow(); window > 0 && session.events != nil && session.events.loop != nil && !session.guild.lastMembershipRefreshAt.IsZero() {
+	if window := s.guildMembershipWindow(p.shared); window > 0 && session.events != nil && session.events.loop != nil && !session.guild.lastMembershipRefreshAt.IsZero() {
 		if elapsed := s.guildRosterNow().Sub(session.guild.lastMembershipRefreshAt); elapsed >= 0 && elapsed < window {
 			p.exhausted = false
 			session.guild.membershipRefreshPending.Store(false)
@@ -847,7 +885,7 @@ func (s *Service) runCurrentGuildMembershipRefresh(p *currentGuildMembershipRefr
 			(session.events == nil || session.events.active.Load()) &&
 			(session.ctx == nil || session.ctx.Err() == nil) {
 			p.retries = 0
-			if window := s.guildPresenceCoalesceWindow(); executedRealRefresh && window > 0 && session.events != nil && session.events.loop != nil {
+			if window := s.guildMembershipWindow(p.shared); executedRealRefresh && window > 0 && session.events != nil && session.events.loop != nil {
 				p.coalesceTimer = s.armCurrentGuildMembershipCoalesceTimerLocked(session, p, window)
 			} else {
 				p.queued = true
@@ -872,7 +910,7 @@ func (s *Service) runCurrentGuildMembershipRefresh(p *currentGuildMembershipRefr
 		return nil
 	}
 	executedRealRefresh = true
-	if err := s.handleCurrentGuildMemberListObservedShared(session, uint16(dnfenum.CmdPacketGuildAllMemberList), "membership", shared); err != nil {
+	if err := s.handleCurrentGuildMemberListObservedShared(session, currentGuildSubscribedOpcode(session), "membership", shared); err != nil {
 		s.logGameEvent(session, "game-guild-member-refresh-failed", "error", err)
 	}
 	return nil

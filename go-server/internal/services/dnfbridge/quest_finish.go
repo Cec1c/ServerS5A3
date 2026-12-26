@@ -544,7 +544,12 @@ func (s *Service) sendCurrentFinishQuestPostCommitSnapshots(session *gameSession
 			if err := s.sendGameUpperRawClass(session, currentDungeonCharacterStateMsgID, characterBody, 0); err != nil {
 				return err
 			}
-			if err := s.sendCommittedDarkKnightSkillRefresh(session, result.PostCommitCharacter, result.PostCommitSkill, "quest_finish_after_committed_skills"); err != nil {
+			// 上方已根据本次结算快照判定为普通技能，不能再读旧任务状态重开道场。
+			ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
+			defer cancel()
+			repos, _ := s.repositoryGroup()
+			commands := s.loadSkillCommandProjection(ctx, repos, result.PostCommitCharacter.CharacterID)
+			if err := s.sendCommittedSkillBody(ctx, session, result.PostCommitCharacter, result.PostCommitSkill, commands, "quest_finish_after_committed_skills"); err != nil {
 				return err
 			}
 		}

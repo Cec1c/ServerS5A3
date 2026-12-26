@@ -39,11 +39,14 @@ func (s *Service) handleCheckPVPPrivateCharacter(session *gameSession, body []by
 		return nil
 	}
 	session.pvpPrivateCreate = nil
-	if len(body) != 8 || binary.LittleEndian.Uint32(body) > 255 || binary.LittleEndian.Uint32(body[4:]) > 5 {
+	if (len(body) != 8 && len(body) != 16) || binary.LittleEndian.Uint32(body) > 255 || binary.LittleEndian.Uint32(body[4:]) > 5 {
 		s.logGameEvent(session, "game-pvp-private-check-invalid", "body_len", len(body))
 		return s.sendGameUpperRawClass(session, opcode, response, dnfproto.DefaultChannelClassification)
 	}
 	job, grow := byte(binary.LittleEndian.Uint32(body)), byte(binary.LittleEndian.Uint32(body[4:]))
+	if job == 9 && grow == 1 {
+		grow = 0
+	}
 	plan, err := s.loadPVPPrivateCreation(job, grow)
 	rating := int64(0)
 	if err == nil {
@@ -138,6 +141,13 @@ func (s *Service) initializePVPPrivateCreation(ctx context.Context, creation *dn
 		}
 	}
 	equipment := initialEquipmentRecord(character.CharacterID, equipped, character.UpdatedAt)
+	for key, entry := range equipment.Entries {
+		if entry.Extra == nil {
+			entry.Extra = map[string]string{}
+		}
+		entry.Extra["source"] = "pvf_pvp_private_create_equipment_list"
+		equipment.Entries[key] = entry
+	}
 	creation.Equipment = &equipment
 	if seen[21] {
 		character.Stats["ex_equip_slot_stat"] |= int64(dnfquest.ExEquipSlotSupport)

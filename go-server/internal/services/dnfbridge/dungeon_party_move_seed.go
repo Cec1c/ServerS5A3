@@ -37,7 +37,7 @@ func runtimePartyMovePlanCommitted(runtime *runtimeDungeonState, plan runtimePar
 		runtime.partyInstance != plan.instance || runtime.Room != plan.room || runtime.Seed != plan.seed {
 		return false
 	}
-	scene, ok := runtime.Session.Scene()
+	scene, ok := runtime.Session.RuntimeScene()
 	if !ok || runtimeDungeonRoomKeyFromScene(scene) != plan.target {
 		return false
 	}

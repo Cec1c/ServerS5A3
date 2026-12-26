@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	dnfcharstat "longheng.io/server/internal/modules/dnf/charstat"
+	darkcombo "longheng.io/server/internal/modules/dnf/darkknightcombo"
 	dnfpvf "longheng.io/server/internal/modules/dnf/pvf"
 	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 	dnfrepomemory "longheng.io/server/internal/modules/dnf/repository/memory"
@@ -64,6 +65,18 @@ func TestRealScriptPVFAllJobsStarterSkillLayouts(t *testing.T) {
 					t.Fatalf("job %d passive skill %d entered primary slot %d", job, skillID, slot)
 				}
 			}
+		}
+		if byte(job) == darkcombo.Job {
+			// 黑暗武士的 ASDFGH 固定为六个 PVF 连招根，不能套用普通职业的三格规则。
+			for slot := 0; slot < 6; slot++ {
+				id, found := layout[slot]
+				def, ok := catalog.Find(byte(job), id)
+				path := strings.ToLower(strings.ReplaceAll(def.Path, "\\", "/"))
+				if !found || !ok || !strings.HasSuffix(path, "/comboset"+strconv.Itoa(slot)+".skl") {
+					t.Fatalf("combo root slot %d: skill=%d path=%q", slot, id, path)
+				}
+			}
+			continue
 		}
 		wantPrimary := activeCount
 		if wantPrimary > 3 {
@@ -141,19 +154,33 @@ func TestRealScriptPVFAllJobsStarterSkillsPersistAndRoundTripThroughOp19(t *test
 			wantWire := make(map[int]uint16, len(layout))
 			primaryCount := 0
 			for slot, skillID := range layout {
-				wantWire[slot] = skillID
+				// 存档的 198..203 是扩展快捷格。客户端将它们排在普通六格之后。
+				wire := slot
+				switch {
+				case slot < 0 || slot >= 204:
+					t.Fatalf("job %d invalid slot=%d", job, slot)
+				case slot >= 198:
+					wire = slot - 192
+				case slot >= 6:
+					wire = slot + 6
+				}
+				wantWire[wire] = skillID
 				definition, ok := catalog.Find(byte(job), skillID)
 				if !ok {
 					t.Fatalf("job %d persisted unknown skill=%d slot=%d", job, skillID, slot)
 				}
 				if slot >= 0 && slot < 6 {
 					primaryCount++
-					if slot > 2 || !definition.Active {
+					if byte(job) == darkcombo.Job {
+						if !definition.Active || skillID != uint16(118+slot) {
+							t.Fatalf("dark knight combo slot=%d skill=%d", slot, skillID)
+						}
+					} else if slot > 2 || !definition.Active {
 						t.Fatalf("job %d invalid primary slot=%d skill=%d active=%t", job, slot, skillID, definition.Active)
 					}
 				}
 			}
-			if primaryCount == 0 || primaryCount > 3 {
+			if byte(job) == darkcombo.Job && primaryCount != 6 || byte(job) != darkcombo.Job && (primaryCount == 0 || primaryCount > 3) {
 				t.Fatalf("job %d primary starter count=%d layout=%v", job, primaryCount, layout)
 			}
 			if got := currentSkillInfoFirstTreeSlots(t, packet.Body); !reflect.DeepEqual(got, wantWire) {

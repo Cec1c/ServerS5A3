@@ -684,12 +684,18 @@ func ownerAppliedPurifyItemResult(opcode uint16, cmd Command, result AmplifyMuta
 			},
 		}
 	}
+	var refresh []alignedcmd.ItemSlotRefresh
+	if result.Mode == "gold_clear" {
+		// op204 成功回包不带增幅等级。清零后只补发目标装备格。
+		refresh = []alignedcmd.ItemSlotRefresh{{ListType: listTypeMain, SlotIndex: result.TargetSlotIndex}}
+	}
 	return alignedcmd.Result{
-		Handled:         true,
-		ResponseAllowed: true,
-		Operation:       cmd.Operation,
+		Handled:           true,
+		ResponseAllowed:   true,
+		Operation:         cmd.Operation,
+		ItemSlotRefreshes: refresh,
 		Reason: fmt.Sprintf(
-			"inventory owner applied: %s mode=%s amplify=(%d,%d) materialLeft=%d; returned self-contained current-EXE op204 ACK without unproven item-list replay",
+			"inventory owner applied: %s mode=%s amplify=(%d,%d) materialLeft=%d; returned current-EXE op204 ACK",
 			cmd.String(), result.Mode, result.AmplifyType, result.AmplifyValue, result.MaterialRemainingCount,
 		),
 		UpperResponses: []alignedcmd.UpperResponse{

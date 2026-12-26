@@ -141,7 +141,7 @@ func TestRealPVFPrivateCharacterAllProfessions(t *testing.T) {
 					}
 				}
 			}
-			if len(equip.Entries) != wantEquip || len(bag.Slots) != wantBag+1 {
+			if len(equip.Entries) != wantEquip || len(bag.Slots) != wantBag+3 {
 				t.Fatalf("equipment=%d bag=%d", len(equip.Entries), len(bag.Slots))
 			}
 			owner, err := dnfequip.NewOwnerWithPlacementValidator(repos, dnfequip.PlacementValidatorFunc(func(context.Context, dnfequip.Placement) error { return nil }))

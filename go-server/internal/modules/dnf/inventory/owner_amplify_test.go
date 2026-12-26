@@ -82,7 +82,7 @@ func investAmplifyCommand(action byte, selected byte, materialItemID int32) Comm
 func TestOwnerPurifyUsesRawUnidentifiedFlagAndConsumesConfiguredCount(t *testing.T) {
 	ctx := context.Background()
 	repos := dnfrepomemory.NewMemoryGroup()
-	saveAmplifyFixture(t, ctx, repos, unidentifiedAmplifyFlag, 0, 0, 1183, 3)
+	saveAmplifyFixture(t, ctx, repos, UnidentifiedAmplifyFlag, 0, 0, 1183, 3)
 	resolution := validAmplifyResolution()
 	resolution.PurifyMaterialCount = 2
 	owner, err := NewOwner(repos)
@@ -113,7 +113,7 @@ func TestOwnerPurifyUsesRawUnidentifiedFlagAndConsumesConfiguredCount(t *testing
 func TestOwnerClearUnidentifiedAmplification(t *testing.T) {
 	ctx := context.Background()
 	repos := dnfrepomemory.NewMemoryGroup()
-	saveAmplifyFixture(t, ctx, repos, unidentifiedAmplifyFlag|3, 9, 0, 10000408, 1)
+	saveAmplifyFixture(t, ctx, repos, UnidentifiedAmplifyFlag|3, 9, 0, 10000408, 1)
 	resolution := validAmplifyResolution()
 	resolution.ClearMaterialCount = 1
 	owner, _ := NewOwner(repos)

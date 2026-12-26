@@ -591,7 +591,7 @@ func (s *Service) dispatchPartyDungeonPeerFinalRoomCompletionChecked(peer *gameS
 			runtime.partyInstance.id != instanceID {
 			return nil
 		}
-		scene, ok := runtime.Session.Scene()
+		scene, ok := runtime.Session.RuntimeScene()
 		if !ok || !scene.Cleared {
 			return nil
 		}

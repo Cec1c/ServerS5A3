@@ -69,7 +69,7 @@ func (s *Service) recordCurrentAntonConstructorDeathLocked(session *gameSession,
 	if _, cleared := b.ClearedRuns[e.RunID]; cleared {
 		return projections, fmt.Errorf("barrier constructor run already cleared")
 	}
-	scene, ok := runtime.Session.Scene()
+	scene, ok := runtime.Session.RuntimeScene()
 	if !ok || scene.Coordinate != runtime.Room.Snapshot().Coordinate {
 		return projections, fmt.Errorf("barrier constructor current room mismatch")
 	}

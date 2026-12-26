@@ -201,6 +201,7 @@ func (s *Service) handleCurrentCollectboxAdd(session *gameSession, body []byte) 
 			"error", err)
 		return s.sendCurrentCollectboxAddAck(session, nil, currentCollectboxAddErrorCode)
 	}
+	s.invalidatePrivateCombatSnapshot(session.selectedCharacterID)
 
 	// ① 背包那一格：宝珠必须先从背包消失，客户端才会跟着箱子走。
 	if err := s.sendSelectedIncrementalItemSlotRefreshes(session, "collectbox_add", []alignedcmd.ItemSlotRefresh{

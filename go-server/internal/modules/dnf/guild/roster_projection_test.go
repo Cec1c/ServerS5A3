@@ -155,3 +155,42 @@ func BenchmarkGuildRosterProjection(b *testing.B) {
 		})
 	}
 }
+
+func TestGuildRosterIdentityIgnoresPresenceButChecksMemberProfiles(t *testing.T) {
+	membership, owner := rosterProjectionFixture(t)
+	id := membership.RosterIdentity(owner)
+	fresh, err := membership.RosterProjection(owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := fresh.Members[owner.CharacterID]
+	m.LastOnlineAt = m.JoinedAt.Add(1)
+	m.RankingPresence = nil
+	fresh.Members[owner.CharacterID] = m
+	other := RosterIdentity{members: fresh.Members}
+	if !id.SameProfiles(other) {
+		t.Fatal("presence changed static profiles")
+	}
+	for field, change := range map[string]func(*Member){
+		"owner":     func(m *Member) { m.AccountID += "x" },
+		"character": func(m *Member) { m.CharacterID += "1" },
+		"name":      func(m *Member) { m.Name += "x" },
+		"level":     func(m *Member) { m.Level++ },
+		"job":       func(m *Member) { m.Job += "1" },
+		"growth":    func(m *Member) { m.GrowType += "1" },
+		"group":     func(m *Member) { m.ServerGroup++ },
+		"grade":     func(m *Member) { m.Grade++ },
+		"rejoin":    func(m *Member) { m.JoinedAt = m.JoinedAt.Add(1) },
+	} {
+		changed := m
+		change(&changed)
+		fresh.Members[owner.CharacterID] = changed
+		if id.SameProfiles(other) {
+			t.Errorf("%s change matched cached roster", field)
+		}
+	}
+	owner.AccountID += "x"
+	if id.SameProfiles(membership.RosterIdentity(owner)) {
+		t.Fatal("wrong owner obtained a roster")
+	}
+}

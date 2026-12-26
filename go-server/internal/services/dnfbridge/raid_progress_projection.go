@@ -431,15 +431,23 @@ func (s *Service) sendCurrentRaidProgressProjectionLocked(session *gameSession, 
 		packets = append(packets, buffStatusPkt)
 	}
 	memberClearCounts := currentRaidMemberClearCounters(state)
+	memberClearsSynced := true
 	if !sameCurrentRaidMemberClearCounters(o.memberClearCounts, memberClearCounts) {
-		// Accepted clears change the table's Field56 independently of map/584
-		// positions. Push it now instead of waiting for a manual info request,
-		// new member or manager action to rebuild the roster.
-		body, err := s.buildRuntimeRaidRosterBody(state)
-		if err != nil {
-			return err
+		if !fresh && !initial && !resubscribe && sessionInDungeon(session) {
+			// Defer full 20-member NOTI 591 roster rebuilds while this viewer is
+			// actively fighting inside a dungeon; keep the previous counter map so
+			// it syncs immediately on the first refresh after returning to town.
+			memberClearsSynced = false
+		} else {
+			// Accepted clears change the table's Field56 independently of map/584
+			// positions. Push it now instead of waiting for a manual info request,
+			// new member or manager action to rebuild the roster.
+			body, err := s.buildRuntimeRaidRosterBody(state)
+			if err != nil {
+				return err
+			}
+			packets = append(packets, currentRaidProjectionPacket{opcode: raid.RaidMemberRefreshMsgID, body: body})
 		}
-		packets = append(packets, currentRaidProjectionPacket{opcode: raid.RaidMemberRefreshMsgID, body: body})
 	}
 	for _, packet := range packets {
 		if err := s.sendGameUpperRawClassCodec(session, packet.opcode, packet.body, 0, true); err != nil {
@@ -456,7 +464,9 @@ func (s *Service) sendCurrentRaidProgressProjectionLocked(session *gameSession, 
 		}
 	}
 	o.participation, o.clearEvents = nextParticipation, clearEvents
-	o.memberClearCounts = memberClearCounts
+	if memberClearsSynced {
+		o.memberClearCounts = memberClearCounts
+	}
 	if hasPartyStatus {
 		o.partyStatusSignature, o.partyStatusSent = nextPartyStatusSig, true
 	}
@@ -524,14 +534,43 @@ func (s *Service) currentRaidLiveProjectionLocked(session *gameSession, expected
 	return live, nil
 }
 
+// Caller holds session.raidProjection.mu. Initial and resubscribe projections
+// perform a full repository authentication check; steady-state incremental
+// updates for an already initialized instance/phase/generation rely on the
+// frozen MemberAccounts binding and live session token state so 20-member raid
+// broadcasts do not hammer MySQL on every member's single-threaded event loop.
+func (s *Service) currentRaidProjectionAuthenticatedLocked(session *gameSession, state runtimeRaidState, initial, resubscribe bool) bool {
+	if session == nil || state.Battle == nil {
+		return false
+	}
+	b := state.Battle
+	if runtimeRaidMemberIndex(state, session.selectedCharacterID) < 0 ||
+		b.MemberAccounts[session.selectedCharacterID] == "" ||
+		b.MemberAccounts[session.selectedCharacterID] != s.accountIDForSession(session) {
+		return false
+	}
+	identity := currentRaidProjectionIdentity{
+		InstanceID: b.InstanceID,
+		Phase:      b.Phase,
+		CharID:     session.selectedCharacterID,
+		Generation: session.characterGeneration,
+	}
+	if !initial && !resubscribe && session.raidProjection.initialized && session.raidProjection.identity == identity {
+		bound, ok := s.boundGameSessionCharacterSnapshot(session)
+		return ok && bound.character == session.selectedCharacterID && bound.generation == session.characterGeneration &&
+			session.loginPacketSeen && session.accountFromToken && !session.loginRevoked.Load() &&
+			s.boundGameSessionCharacterCurrent(bound)
+	}
+	return s.currentRaidAuthenticated(session)
+}
+
 func (s *Service) sendCurrentRaidProgressProjection(session *gameSession, state runtimeRaidState, initial, resubscribe bool) error {
 	if session == nil || state.Battle == nil {
 		return fmt.Errorf("raid projection unavailable")
 	}
 	session.raidProjection.mu.Lock()
 	defer session.raidProjection.mu.Unlock()
-	if !s.currentRaidAuthenticated(session) || runtimeRaidMemberIndex(state, session.selectedCharacterID) < 0 ||
-		state.Battle.MemberAccounts[session.selectedCharacterID] != s.accountIDForSession(session) {
+	if !s.currentRaidProjectionAuthenticatedLocked(session, state, initial, resubscribe) {
 		return fmt.Errorf("raid projection frozen owner unavailable")
 	}
 	// Re-read after acquiring the subscriber mutex: a callback that waited

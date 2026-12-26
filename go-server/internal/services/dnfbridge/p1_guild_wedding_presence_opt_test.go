@@ -495,7 +495,7 @@ func TestP1GuildPresencePersistMinIntervalThrottlesSafelyAndRespectsBoundaries(t
 	repos.Guild = counter
 	s.repositoryProvider = func() (dnfrepo.Group, bool) { return repos, true }
 
-	peers[0].guild.memberListRequested = true
+	s.markCurrentGuildMemberListRequested(peers[0], 140)
 	peers[1].channel.ID = 12
 	peers[0].conn.(*bufferConn).write.Reset()
 	owner2 := dnfrepo.GuildOwner{CharacterID: "2", AccountID: "a2"}

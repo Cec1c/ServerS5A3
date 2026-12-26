@@ -144,19 +144,15 @@ func (s *Service) persistCurrentGuildPresence(observations ...currentGuildPresen
 			}
 			return nil
 		}
+		// ObserveMemberOnline only changes LastOnlineAt and ranking presence.
+		// The registry revision still refreshes every dynamic field. Retain the
+		// bounded character cache and leave structural mutation fences untouched.
 		var err error
-		func() {
-			endMutation := s.guildMutationGate.Begin()
-			defer endMutation()
-			if presenceUOW, ok := repos.Guild.(dnfrepo.GuildPresenceUnitOfWork); ok {
-				err = presenceUOW.WithinGuildPresence(ctx, observation.owner, applyPresence)
-			} else {
-				err = repos.Guild.WithinGuild(ctx, []dnfrepo.GuildOwner{observation.owner}, applyPresence)
-			}
-			if err == nil && guildID != 0 {
-				s.noteGuildStateMutated(guildID)
-			}
-		}()
+		if presenceUOW, ok := repos.Guild.(dnfrepo.GuildPresenceUnitOfWork); ok {
+			err = presenceUOW.WithinGuildPresence(ctx, observation.owner, applyPresence)
+		} else {
+			err = repos.Guild.WithinGuild(ctx, []dnfrepo.GuildOwner{observation.owner}, applyPresence)
+		}
 		if err != nil {
 			s.logPacketEvent("game-guild-presence-persist-failed", "char_id", observation.owner.CharacterID, "error", err)
 		} else if guildID != 0 {
@@ -176,8 +172,9 @@ func (s *Service) queueCurrentGuildPresenceRefresh(ctx context.Context, guildID 
 		s.logInfo("dnfbridge guild presence refresh unavailable", "error", err)
 		return
 	}
-	shared := &guildPresenceReadCache{}
-	for _, member := range registry.Members(guildID) {
+	members := registry.Members(guildID)
+	shared := &guildPresenceReadCache{memberCount: len(members)}
+	for _, member := range members {
 		id, err := strconv.ParseUint(member.CharacterID, 10, 16)
 		if err != nil || id == 0 {
 			continue

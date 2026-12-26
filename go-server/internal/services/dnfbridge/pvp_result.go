@@ -19,6 +19,8 @@ type currentPVPMatch struct {
 	ended             [currentPVPRoomSeatCount]bool
 	winner            byte
 	resultSent        bool
+	disconnected      [currentPVPRoomSeatCount]bool
+	closeAfterResult  bool
 	settlementPending bool
 	startedAt         time.Time
 	completedAt       time.Time
@@ -80,18 +82,17 @@ func (s *Service) handleCurrentPVPDeath(session *gameSession, body []byte) error
 	killer := byte(0xff)
 	if killerID != 0xffff {
 		for other, member := range room.members {
-			if room.combatant(other) && other != seat && member.characterID == killerID &&
-				(room.battleMode == 1 || room.battleMode == 4 || room.seatState[other] != room.seatState[seat]) {
-				killer = byte(other)
-				break
+			if member == nil || member.characterID != killerID {
+				continue
 			}
+			if !room.combatant(other) || other == seat || (room.battleMode != 1 && room.battleMode != 4 && room.seatState[other] == room.seatState[seat]) || (room.match.relay != nil && !room.relayFighter(other)) {
+				return nil
+			}
+			killer = byte(other)
+			break
 		}
-		if killer == 0xff {
-			return nil
-		}
-		if room.match.relay != nil && !room.relayFighter(int(killer)) {
-			return nil
-		}
+		// A summon or trap has no player seat. Accept the victim's own
+		// death, but never credit an unidentified attacker with a kill.
 	}
 	room.match.dead[seat] = true
 	if killer != 0xff {
@@ -158,6 +159,10 @@ func (s *Service) sendCurrentPVPResultLocked(room *currentPVPRoom, session *game
 		})
 	}
 	room.match.resultSent = true
+	if room.match.closeAfterResult {
+		s.finishCurrentPVPForfeitLocked(room)
+		return nil
+	}
 	match := room.match
 	queue := s.ensureGameplayTimeQueue()
 	if err := queue.ScheduleAfter(currentPVPResultTimerName(room, match), 30*time.Second, func(time.Time) {
@@ -209,7 +214,10 @@ func (s *Service) settleCurrentPVPWinQuests(room *currentPVPRoom) error {
 	if err != nil {
 		return err
 	}
-	if result.SnapshotRequired {
+	// On promotion the post-op48 snapshot includes this win as well.
+	settled := room.match.settled[room.match.winner]
+	gradeChanged := settled != nil && settled.BeforeGrade != nil && int64(*settled.BeforeGrade) != settled.Character.Stats[dnfpvp.GradeKey]
+	if result.SnapshotRequired && !room.match.disconnected[room.match.winner] && !gradeChanged {
 		if err := s.sendCurrentActiveQuestSnapshotFromCommittedQuest(member.session, result.Quest, "pvp_win"); err != nil {
 			return err
 		}
@@ -261,6 +269,9 @@ func buildCurrentPVPResultBody(room *currentPVPRoom, recipient *currentPVPMember
 		w.writeByte(grade)
 		w.writeUint32(0)
 		beforeRP, afterRP := member.rankPoint, member.rankPoint
+		if state := room.match.settled[seat]; state != nil {
+			afterRP = uint32(state.Character.Stats[dnfpvp.RankPointKey])
+		}
 		if room.match.total != nil && member.total != nil {
 			beforeRP, afterRP = member.total.rankPoint, member.total.rankPoint
 			if state := room.match.total.settled[seat]; state != nil {
@@ -319,6 +330,18 @@ func (s *Service) finishCurrentPVPResultLocked(room *currentPVPRoom) {
 		s.closeCurrentPVPMatchingLocked(room, nil)
 		return
 	}
+	if room.isAPC() {
+		room.started = false
+		room.match = nil
+		for _, member := range room.members {
+			if member == nil {
+				continue
+			}
+			_ = s.returnCurrentPVPMemberToTown(member)
+			s.removeCurrentPVPMemberLocked(member.session, true)
+		}
+		return
+	}
 	room.started = false
 	room.match = nil
 	room.ready = [currentPVPRoomSeatCount]byte{}
@@ -336,4 +359,68 @@ func (s *Service) finishCurrentPVPResultLocked(room *currentPVPRoom) {
 	}
 	s.broadcastCurrentPVPPacketLocked(room, nil, currentPVPRoomStateMsgID,
 		buildCurrentPVPRoomStateBody(room.id, room.state(), room.manager, room.request.mapIndex, room.battleMode, 0))
+}
+
+// Retain the roster until both ledgers and the remaining sockets have
+// completed publication. A nil return from sendCurrentPVPResultLocked can
+// mean that a retry is scheduled, so teardown belongs to its success path.
+func (s *Service) forfeitCurrentPVPLocked(room *currentPVPRoom, leaver *gameSession, disconnected bool) bool {
+	if room == nil || leaver == nil || !room.started || room.match == nil || room.match.resultSent || room.isPractice() {
+		return false
+	}
+	seat := room.seatFor(leaver)
+	if !room.combatant(seat) {
+		return false
+	}
+	match := room.match
+	if disconnected {
+		match.disconnected[seat] = true
+	}
+	winner := byte(0xff)
+	if !match.settlementPending {
+		personal := room.battleMode == 1 || room.battleMode == 4
+		for other := range room.members {
+			if !room.combatant(other) || other == seat || !personal && room.seatState[other] == room.seatState[seat] {
+				continue
+			}
+			if match.dead[other] && match.total == nil {
+				continue
+			}
+			// Several independent survivors have no unique winner.
+			if winner != 0xff && (personal || room.seatState[other] != room.seatState[winner]) {
+				winner = 0xff
+				break
+			}
+			winner = byte(other)
+		}
+	}
+	match.closeAfterResult = true
+	if err := s.sendCurrentPVPResultLocked(room, leaver, winner); err != nil {
+		s.logGameEvent(leaver, "game-pvp-forfeit-settlement-error", "error", err)
+	}
+	return true
+}
+
+func (s *Service) finishCurrentPVPForfeitLocked(room *currentPVPRoom) {
+	match := room.match
+	s.ensureGameplayTimeQueue().Cancel(currentPVPResultTimerName(room, match))
+	if room.matchingToken != 0 {
+		s.closeCurrentPVPMatchingLocked(room, nil)
+		return
+	}
+	// Reset the combat flag before invoking ordinary seat removal so it cannot
+	// recursively abort a settled match or return a disconnected peer to town.
+	room.started, room.match = false, nil
+	room.ready = [currentPVPRoomSeatCount]byte{}
+	for seat, member := range room.members {
+		if member == nil {
+			continue
+		}
+		if !match.disconnected[seat] {
+			if err := s.returnCurrentPVPMemberToTown(member); err != nil {
+				s.logGameEvent(member.session, "game-pvp-forfeit-return-failed", "error", err)
+			}
+		}
+		s.removeCurrentPVPMemberLocked(member.session, !match.disconnected[seat])
+	}
 }

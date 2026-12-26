@@ -230,6 +230,9 @@ func (o *Owner) PlanMoney(ctx context.Context, cmd MoneyCommand) (PlanResult, er
 			return PlanResult{}, fmt.Errorf("%w: character=%d amount=%d", ErrGoldInsufficient, characterGold, cmd.Amount)
 		}
 	case MoneyWithdraw:
+		if dnfrepo.IsPVPPrivateCharacter(character) {
+			return PlanResult{}, fmt.Errorf("private character cannot withdraw account cargo gold")
+		}
 		if cargoGold < cmd.Amount {
 			return PlanResult{}, fmt.Errorf("%w: cargo=%d amount=%d", ErrGoldInsufficient, cargoGold, cmd.Amount)
 		}
@@ -301,6 +304,9 @@ func (o *Owner) ApplyMoney(ctx context.Context, cmd MoneyCommand) (PlanResult, e
 			characterGold -= cmd.Amount
 			cargoGold += cmd.Amount
 		case MoneyWithdraw:
+			if dnfrepo.IsPVPPrivateCharacter(character) {
+				return fmt.Errorf("private character cannot withdraw account cargo gold")
+			}
 			if cargoGold < cmd.Amount {
 				return fmt.Errorf("%w: cargo=%d amount=%d", ErrGoldInsufficient, cargoGold, cmd.Amount)
 			}

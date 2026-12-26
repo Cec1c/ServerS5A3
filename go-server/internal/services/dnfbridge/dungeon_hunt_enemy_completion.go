@@ -46,7 +46,7 @@ func (s *Service) persistCurrentDungeonHuntMonsterDeathWithContext(parent contex
 	if !ok {
 		return nil
 	}
-	scene, ok := runtime.Session.Scene()
+	scene, ok := runtime.Session.RuntimeScene()
 	if !ok {
 		return nil
 	}

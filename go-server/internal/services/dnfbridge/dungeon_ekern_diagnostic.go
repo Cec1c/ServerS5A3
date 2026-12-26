@@ -63,7 +63,7 @@ func (s *Service) beginEkernDiagnosticLocked(rt *runtimeDungeonState, event stri
 }
 
 func (d *ekernDiagnosticTrace) addDeathRequest(s *Service, p *gameSession, rt *runtimeDungeonState, request dungeoncmd.DieMonsterRequest) {
-	scene, _ := rt.Session.Scene()
+	scene, _ := rt.Session.RuntimeScene()
 	d.targetKey = request.RuntimeObjectKey
 	d.fields = append(d.fields,
 		"object_key", request.RuntimeObjectKey, "owner_key", request.OwnerObjectKey,
@@ -151,7 +151,7 @@ func (s *Service) logEkernRejectedRequestDiagnostic(p *gameSession, body []byte,
 }
 
 func ekernDiagnosticRoomState(rt *runtimeDungeonState, prefix string) []any {
-	scene, ok := rt.Session.Scene()
+	scene, ok := rt.Session.RuntimeScene()
 	if !ok {
 		return []any{prefix + "_scene_present", false}
 	}

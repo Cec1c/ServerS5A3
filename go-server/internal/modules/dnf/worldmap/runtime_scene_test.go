@@ -12,6 +12,7 @@ func runtimeSceneFixture() *DungeonSession {
 		Map: ResolvedMap{Map: m}, Monsters: []MonsterSpawn{{MonsterID: 77}},
 		RuntimeObjects:  map[uint32]HostileReference{10: {Kind: HostileMonster, Index: 0}},
 		DefeatedObjects: []uint32{9}, ExpectedHostiles: []HostileReference{{Kind: HostileMonster, Index: 0}},
+		BlockingHostiles: []HostileReference{{Kind: HostileMonster, Index: 0}},
 	}}
 }
 
@@ -28,6 +29,7 @@ func TestRuntimeScenePreservesGameplayAndMutationIsolation(t *testing.T) {
 	}
 	view.Monsters[0].MonsterID = 999
 	view.Map.Map.Monsters[0].MonsterID = 999
+	view.BlockingHostiles[0].Index = 999
 	view.RuntimeObjects[10] = HostileReference{}
 	view.DefeatedObjects[0] = 999
 	again, _ := s.RuntimeScene()
@@ -57,5 +59,13 @@ func BenchmarkDungeonSceneRead(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+func BenchmarkRuntimeScene(b *testing.B) {
+	s := runtimeSceneFixture()
+	b.ReportAllocs()
+	for b.Loop() {
+		_, _ = s.RuntimeScene()
 	}
 }

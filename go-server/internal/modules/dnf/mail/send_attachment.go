@@ -23,6 +23,9 @@ func validateSendAttachment(senderAccount, recipientAccount string, req SendAtta
 		itemtransfer.Token(res.StackableType) == "quest" || res.PetBody {
 		return ErrMailboxAssetMismatch
 	}
+	if repo.IsPVPPrivateInitialEquipmentSource(stack.Extra["source"]) {
+		return ErrMailboxAssetMismatch
+	}
 	for _, content := range res.ImpossibleContents {
 		if token := itemtransfer.Token(content); token == "mail" || token == "post" {
 			return ErrMailboxAssetMismatch

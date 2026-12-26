@@ -132,3 +132,81 @@ func TestMoveAccountCargoRejectsSlotOutsidePersistedCapacity(t *testing.T) {
 		t.Fatalf("move error=%v, want ErrAccountCargoSlotOutOfRange", err)
 	}
 }
+
+func TestMoveAccountCargoPVPPrivateBoundaries(t *testing.T) {
+	tests := []struct {
+		name       string
+		inventory  map[string]dnfrepo.ItemStack
+		cargo      map[string]dnfrepo.ItemStack
+		wantChange bool
+	}{
+		{
+			name:  "reverse withdrawal",
+			cargo: map[string]dnfrepo.ItemStack{"12:0": {ItemID: 100001, Count: 1, Extra: map[string]string{"pvf_path": "items/a"}}},
+		},
+		{
+			name: "occupied destination cannot swap",
+			inventory: map[string]dnfrepo.ItemStack{
+				"0:9": {ItemID: 100002, Count: 1, Extra: map[string]string{"pvf_path": "items/b"}},
+			},
+			cargo: map[string]dnfrepo.ItemStack{"12:0": {ItemID: 100001, Count: 1, Extra: map[string]string{"pvf_path": "items/a"}}},
+		},
+		{
+			name: "private initial equipment cannot deposit",
+			inventory: map[string]dnfrepo.ItemStack{
+				"0:9": {ItemID: 100003, Count: 1, Extra: map[string]string{"source": dnfrepo.PVPPrivateInitialEquipmentSource, "pvf_path": "items/c"}},
+			},
+		},
+		{
+			name: "ordinary self-held item deposits",
+			inventory: map[string]dnfrepo.ItemStack{
+				"0:9": {ItemID: 100004, Count: 1, Extra: map[string]string{"pvf_path": "items/d"}},
+			},
+			wantChange: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			repos := dnfrepomemory.NewMemoryGroup()
+			if err := repos.Account.Save(ctx, dnfrepo.AccountRecord{AccountID: "pvp-account", Metadata: map[string]string{
+				"account_cargo_created": "true",
+				"account_cargo_level":   "8",
+			}}); err != nil {
+				t.Fatal(err)
+			}
+			if err := repos.Character.Save(ctx, dnfrepo.CharacterRecord{CharacterID: "99", AccountID: "pvp-account", Stats: map[string]int64{dnfrepo.PVPPrivateCharacterKey: 1}}); err != nil {
+				t.Fatal(err)
+			}
+			if err := repos.Inventory.Save(ctx, dnfrepo.InventoryRecord{CharacterID: "99", Slots: tt.inventory}); err != nil {
+				t.Fatal(err)
+			}
+			if err := repos.AccountInventory.Save(ctx, dnfrepo.AccountInventoryRecord{AccountID: "pvp-account", Slots: tt.cargo}); err != nil {
+				t.Fatal(err)
+			}
+			owner, err := NewOwner(repos)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := owner.Move(ctx, NewMoveCommand(alignedcmd.Request{
+				AccountID:           "pvp-account",
+				SelectedCharacterID: 99,
+			}, MoveItemspaceRequest{
+				SourceListType:       listTypeMain,
+				SourceSlotIndex:      9,
+				MoveCount:            1,
+				DestinationListType:  listTypeAccountCargo,
+				DestinationSlotIndex: 0,
+			}))
+			if tt.wantChange {
+				if err != nil || !result.Changed {
+					t.Fatalf("deposit result=%+v err=%v", result, err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("private account cargo move unexpectedly succeeded: %+v", result)
+			}
+		})
+	}
+}

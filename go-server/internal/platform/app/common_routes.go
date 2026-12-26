@@ -6,6 +6,7 @@ import (
 	"net/http/pprof"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"longheng.io/server/internal/platform/adapters"
@@ -311,11 +312,29 @@ func registerCommonRoutes(routes commonRouteContext) {
 	}
 	pprofEnv := strings.ToLower(strings.TrimSpace(os.Getenv("DNFBRIDGE_DEBUG_PPROF")))
 	if cfg.Debug.PprofEnabled || pprofEnv == "1" || pprofEnv == "true" {
+		pprofHeapAllocGuard := &pprofConcurrencyGuard{}
 		mux.HandleFunc("/debug/pprof/", wrapAdmin("platform-pprof", pprof.Index))
 		mux.HandleFunc("/debug/pprof/cmdline", wrapAdmin("platform-pprof", pprof.Cmdline))
+		mux.HandleFunc("/debug/pprof/heap", wrapAdmin("platform-pprof", pprofSamplingDeadline(pprofHeapAllocGuard.wrap(pprof.Handler("heap").ServeHTTP))))
+		mux.HandleFunc("/debug/pprof/allocs", wrapAdmin("platform-pprof", pprofSamplingDeadline(pprofHeapAllocGuard.wrap(pprof.Handler("allocs").ServeHTTP))))
 		mux.HandleFunc("/debug/pprof/profile", wrapAdmin("platform-pprof", pprofSamplingDeadline(pprof.Profile)))
 		mux.HandleFunc("/debug/pprof/symbol", wrapAdmin("platform-pprof", pprof.Symbol))
 		mux.HandleFunc("/debug/pprof/trace", wrapAdmin("platform-pprof", pprofSamplingDeadline(pprof.Trace)))
+	}
+}
+
+type pprofConcurrencyGuard struct {
+	busy atomic.Bool
+}
+
+func (g *pprofConcurrencyGuard) wrap(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !g.busy.CompareAndSwap(false, true) {
+			http.Error(w, "pprof heap or allocs profile already in progress", http.StatusTooManyRequests)
+			return
+		}
+		defer g.busy.Store(false)
+		next(w, r)
 	}
 }
 

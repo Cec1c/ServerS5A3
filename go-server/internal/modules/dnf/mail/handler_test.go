@@ -258,6 +258,43 @@ func TestMailboxSendAllowsDurablePVFItemWithZeroPrice(t *testing.T) {
 	}
 }
 
+func TestMailboxSendRejectsPrivateRecipientsAndPrivateInitialEquipment(t *testing.T) {
+	ctx := context.Background()
+	t.Run("ordinary to private recipient", func(t *testing.T) {
+		repos := dnfrepomemory.NewMemoryGroup()
+		mustSaveCharacter(t, repos, dnfrepo.CharacterRecord{CharacterID: "501", AccountID: "mail-a", Name: "sender", Stats: map[string]int64{"gold": 2000}})
+		mustSaveCharacter(t, repos, dnfrepo.CharacterRecord{CharacterID: "502", AccountID: "mail-b", Name: "private-recipient", Stats: map[string]int64{dnfrepo.PVPPrivateCharacterKey: 1}})
+		if _, err := NewOwner(repos).Send(ctx, "501", SendRequest{RecipientName: "private-recipient", Gold: 1}); err == nil {
+			t.Fatal("ordinary character sent mail to private recipient")
+		}
+	})
+	t.Run("private characters on one account", func(t *testing.T) {
+		repos := dnfrepomemory.NewMemoryGroup()
+		mustSaveCharacter(t, repos, dnfrepo.CharacterRecord{CharacterID: "503", AccountID: "mail-same", Name: "private-sender", Stats: map[string]int64{dnfrepo.PVPPrivateCharacterKey: 1, "gold": 2000}})
+		mustSaveCharacter(t, repos, dnfrepo.CharacterRecord{CharacterID: "504", AccountID: "mail-same", Name: "private-receiver", Stats: map[string]int64{dnfrepo.PVPPrivateCharacterKey: 1}})
+		if _, err := NewOwner(repos).Send(ctx, "503", SendRequest{RecipientName: "private-receiver", Gold: 1}); err == nil {
+			t.Fatal("same-account private characters sent mail to each other")
+		}
+	})
+	t.Run("private initial equipment attachment", func(t *testing.T) {
+		repos := dnfrepomemory.NewMemoryGroup()
+		mustSaveCharacter(t, repos, dnfrepo.CharacterRecord{CharacterID: "505", AccountID: "mail-c", Name: "sender", Stats: map[string]int64{"gold": 2000}})
+		mustSaveCharacter(t, repos, dnfrepo.CharacterRecord{CharacterID: "506", AccountID: "mail-d", Name: "receiver"})
+		if err := repos.Inventory.Save(ctx, dnfrepo.InventoryRecord{CharacterID: "505", Slots: map[string]dnfrepo.ItemStack{
+			"0:65": {ItemID: 1999, Count: 1, Extra: map[string]string{"source": dnfrepo.PVPPrivateInitialEquipmentSource}},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		resolver := func(uint32) (alignedcmd.MailboxItemResolution, error) {
+			return alignedcmd.MailboxItemResolution{AttachType: "[free]", Kind: "stackable", SlotStart: 65, SlotEnd: 120, StackLimit: 99}, nil
+		}
+		_, err := NewOwner(repos, resolver).Send(ctx, "505", SendRequest{RecipientName: "receiver", Attachments: []SendAttachment{{ListType: 0, SlotIndex: 65, ItemID: 1999, Count: 1}}})
+		if err == nil {
+			t.Fatal("private initial equipment attachment was sent")
+		}
+	})
+}
+
 func TestMailboxSendThenRecipientOpenAndClaimCompletesSameAccountTransfer(t *testing.T) {
 	ctx := context.Background()
 	repos := dnfrepomemory.NewMemoryGroup()

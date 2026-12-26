@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	dnfpvp "longheng.io/server/internal/modules/dnf/pvp"
 )
 
 // 本文件处理"城镇同屏 actor 的补发时机"——与 dungeon_party_peer_actor_resend.go
@@ -382,6 +384,13 @@ func (s *Service) publishTownPresenceInAreaEx(
 	if sendPVPDirectory && isPVPChannel(session.channel) {
 		if err := s.sendCurrentPVPDailyState(session); err != nil {
 			s.logGameEvent(session, "决斗战绩初始化失败", "error", err)
+		} else if dnfpvp.IsPrivateCharacter(character) {
+			state, err := s.prepareCurrentPVPDaily(session)
+			if err != nil {
+				s.logGameEvent(session, "决斗转换进度准备失败", "error", err)
+			} else if err := s.sendCurrentPVPPrivateConvertProgress(session, state, false); err != nil {
+				s.logGameEvent(session, "决斗转换进度发送失败", "error", err)
+			}
 		}
 		if err := s.sendCurrentPVPDirectory(session); err != nil {
 			s.logGameEvent(session, "决斗房间目录发送失败", "error", err)

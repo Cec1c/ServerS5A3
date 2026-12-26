@@ -401,16 +401,24 @@ func (s *Service) currentRaidInfoVisible(session *gameSession, state runtimeRaid
 	return s.currentRaidInfoContextVisible(session, state) && s.currentRaidAuthenticated(session)
 }
 
-// Routing only. Callers must also supply either currentRaidAuthenticated or
-// this broadcast's repository-derived owner and exact live binding proof.
-func (s *Service) currentRaidInfoContextVisible(session *gameSession, state runtimeRaidState) bool {
+// Read-only directory preview visibility across channels of the same raid route
+// and server. Used exclusively for non-member C2S 1359 -> NOTI 752 + ACK 1359
+// previews; member-owned operations (NOTI 591, chat, admission, applications)
+// must continue to use currentRaidInfoContextVisible (same channel).
+func (s *Service) currentRaidDirectoryViewContextVisible(session *gameSession, state runtimeRaidState) bool {
 	if s == nil || s.options.currentClientVersion != "official-24.9" || !state.CurrentLayout || session == nil || session.channel.ID <= 0 || session.channel.ID > 255 {
 		return false
 	}
 	route, supported := currentRaidRouteForChannel(int(session.channel.Type))
 	serverID := s.channelAdvertiseID()
+	return supported && route == state.RouteOrRaidType && serverID >= 0 && serverID <= 255 && byte(state.RaidKey>>24) == byte(serverID)
+}
+
+// Routing only. Callers must also supply either currentRaidAuthenticated or
+// this broadcast's repository-derived owner and exact live binding proof.
+func (s *Service) currentRaidInfoContextVisible(session *gameSession, state runtimeRaidState) bool {
 	// 02024200 also checks the key's channel byte before reading NOTI591.
-	return supported && route == state.RouteOrRaidType && serverID >= 0 && serverID <= 255 && byte(state.RaidKey>>24) == byte(serverID) && byte(state.RaidKey>>16) == byte(session.channel.ID)
+	return s.currentRaidDirectoryViewContextVisible(session, state) && byte(state.RaidKey>>16) == byte(session.channel.ID)
 }
 
 func (s *Service) handleOnlineModifyRaidInfo(session *gameSession, typ uint16, body []byte) error {

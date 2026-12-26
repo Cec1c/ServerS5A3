@@ -69,7 +69,7 @@ func commitCurrentGuildPracticeDeath(room *runtimeDungeonRoom, session *worldmap
 	if _, ok := room.announcedSessions[session]; !ok {
 		return errDungeonMonsterNotAnnounced
 	}
-	scene, ok := session.Scene()
+	scene, ok := session.RuntimeScene()
 	if !ok || scene.Coordinate != room.coordinate || scene.Map.Map.ID != room.mapID {
 		return errDungeonActorOwnerConflict
 	}
@@ -99,7 +99,7 @@ func commitCurrentGuildPracticeDeath(room *runtimeDungeonRoom, session *worldmap
 }
 
 func (s *Service) completeCurrentGuildPracticeLocked(session *gameSession, runtime *runtimeDungeonState) error {
-	scene, ok := runtime.Session.Scene()
+	scene, ok := runtime.Session.RuntimeScene()
 	if !ok || runtime.townReturnPending || !s.currentGuildPracticeSessionOwnsRoom(session, runtime, scene) || !scene.Cleared || !scene.Boss ||
 		!runtime.BossSet || runtime.BossCoordinate != scene.Coordinate || !currentDungeonStoryFinalStageMatches(runtime, scene) {
 		return nil
@@ -138,7 +138,7 @@ func (s *Service) completeCurrentGuildPracticeLocked(session *gameSession, runti
 }
 
 func (s *Service) handleCurrentGuildPracticeBossCheckLocked(session *gameSession, runtime *runtimeDungeonState, request dungeoncmd.BossDieCheckRequest) error {
-	scene, ok := runtime.Session.Scene()
+	scene, ok := runtime.Session.RuntimeScene()
 	if !ok || runtime.townReturnPending || !s.currentGuildPracticeSessionOwnsRoom(session, runtime, scene) || !scene.Boss || !scene.Cleared ||
 		!runtime.BossSet || runtime.BossCoordinate != scene.Coordinate || !currentDungeonStoryFinalStageMatches(runtime, scene) ||
 		request.RelatedActorObjectKey != currentSceneActorObjectKey(session.selectedCharacterID) {
@@ -170,7 +170,7 @@ func (s *Service) broadcastCurrentGuildPracticeDeath(session *gameSession, runti
 			if r == nil || r.Session == nil || r.Room != room {
 				return nil
 			}
-			scene, ok := r.Session.Scene()
+			scene, ok := r.Session.RuntimeScene()
 			if !ok || !s.currentGuildPracticeSessionOwnsRoom(peer.Session, r, scene) {
 				return nil
 			}

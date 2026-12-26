@@ -246,8 +246,8 @@ func TestCurrentRaidJoinProfileAndAppearanceDeliveryIsIncremental(t *testing.T) 
 		t.Fatal(err)
 	}
 	profiles, appearances = currentRaidProfileAndAppearanceFrameCounts(t, lc.write.Bytes())
-	if profiles != 0 || appearances != 1 {
-		t.Fatalf("changed member appearance sent profiles/appearances=%d/%d", profiles, appearances)
+	if profiles != 0 || appearances != 0 {
+		t.Fatalf("raid info query defers mode8 appearance priming, got profiles/appearances=%d/%d", profiles, appearances)
 	}
 }
 

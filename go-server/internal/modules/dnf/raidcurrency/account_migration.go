@@ -15,7 +15,7 @@ func MigrateAccount(ctx context.Context, group repo.Group, accountID string, now
 	if group.Character == nil || group.Inventory == nil || accountID == "" {
 		return 0, ErrState
 	}
-	characters, err := group.Character.ListByAccount(ctx, accountID, repo.DefaultCharacterSlotLimit)
+	characters, err := repo.ListAccountCharacterMirrorStats(ctx, group.Character, accountID, repo.DefaultCharacterSlotLimit)
 	if err != nil {
 		return 0, err
 	}

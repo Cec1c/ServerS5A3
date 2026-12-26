@@ -160,7 +160,7 @@ func (s *Service) commitCurrentNPCShopBuy(ctx context.Context, session *gameSess
 
 // commitCurrentNPCShopMaterialExchange buys a [need material] shop item: it
 // consumes the material cost (account cube-fragment cell for cube fragments,
-// first matching character stack otherwise) and grants the purchase in the
+// matching personal stacks in slot order otherwise) and grants the purchase in the
 // same account+inventory transaction. Gold is not charged: the client shop UI
 // shows only the material cost for these goods. Cube-fragment purchases land
 // on their fixed account warehouse slots.
@@ -263,37 +263,13 @@ func (s *Service) commitCurrentNPCShopMaterialExchange(ctx context.Context, sess
 					result.CostItemNewCount = stack.Count
 					updates = append(updates, entry)
 				} else {
-					materialSlot := int16(-1)
-					var materialKey string
-					var materialStack dnfrepo.ItemStack
-					for slot := int16(0); slot <= dnfrepo.SoulWarehouseLastSlot; slot++ {
-						if dnfrepo.IsAccountSharedInventorySlot(dnfrepo.MainInventoryListType, slot) {
-							continue
-						}
-						key := currentCeraShopInventorySlotKey(dnfrepo.MainInventoryListType, slot)
-						stack, exists := inventory.Slots[key]
-						if exists && stack.ItemID == int64(materialItem) && stack.Count >= totalMaterial {
-							materialSlot, materialKey, materialStack = slot, key, stack
-							break
-						}
+					balance, changes, err := debitNPCShopInventoryMaterial(inventory, materialItem, totalMaterial)
+					if err != nil {
+						return dnfnpcshop.Changes{}, err
 					}
-					if materialSlot < 0 {
-						return dnfnpcshop.Changes{}, fmt.Errorf("%w: item=%d need=%d", errCurrentNPCShopMaterialInsufficient, materialItem, totalMaterial)
-					}
-					materialStack.Count -= totalMaterial
-					if materialStack.Count <= 0 {
-						delete(inventory.Slots, materialKey)
-						var removed currentItemListEntry
-						removed.patchCore(materialSlot, math.MaxUint32, 0)
-						updates = append(updates, removed)
-					} else {
-						entry := currentItemListEntryFromStack(dnfrepo.MainInventoryListType, materialSlot, materialStack)
-						materialStack.RawEntry = append([]byte(nil), entry.data[:]...)
-						inventory.Slots[materialKey] = materialStack
-						updates = append(updates, entry)
-					}
+					updates = append(updates, changes...)
 					result.CostItemID = materialItem
-					result.CostItemNewCount = materialStack.Count
+					result.CostItemNewCount = balance
 				}
 				result.MaterialBalances = append(result.MaterialBalances, currentNPCShopMaterialCost{ItemID: result.CostItemID, Count: result.CostItemNewCount})
 			}
@@ -579,4 +555,51 @@ func (s *Service) grantCurrentNPCShopProductToContainers(account *dnfrepo.Accoun
 		return nil, false, false, errCurrentNPCShopProductUnavailable
 	}
 	return slots, accountDirty, left > 0, nil
+}
+
+// 先核对个人槽位总量，再按相同顺序扣减。共享库存和专用货币由各自的账本处理。
+func debitNPCShopInventoryMaterial(inv *dnfrepo.InventoryRecord, item uint32, need int64) (int64, []currentItemListEntry, error) {
+	const list = dnfrepo.MainInventoryListType
+	var total int64
+	var slots []int16
+	for slot := int16(0); slot <= dnfrepo.SoulWarehouseLastSlot; slot++ {
+		if dnfrepo.IsAccountSharedInventorySlot(list, slot) {
+			continue
+		}
+		stack := inv.Slots[currentCeraShopInventorySlotKey(list, slot)]
+		if stack.ItemID != int64(item) || stack.Count <= 0 {
+			continue
+		}
+		if stack.Count > math.MaxInt64-total {
+			return 0, nil, errCurrentNPCShopProductUnavailable
+		}
+		total += stack.Count
+		slots = append(slots, slot)
+	}
+	if total < need {
+		return 0, nil, fmt.Errorf("%w: item=%d need=%d have=%d", errCurrentNPCShopMaterialInsufficient, item, need, total)
+	}
+	left := need
+	updates := make([]currentItemListEntry, 0, len(slots))
+	for _, slot := range slots {
+		key := currentCeraShopInventorySlotKey(list, slot)
+		stack := inv.Slots[key]
+		debit := min(stack.Count, left)
+		stack.Count -= debit
+		left -= debit
+		var entry currentItemListEntry
+		if stack.Count == 0 {
+			delete(inv.Slots, key)
+			entry.patchCore(slot, math.MaxUint32, 0)
+		} else {
+			entry = currentItemListEntryFromStack(list, slot, stack)
+			stack.RawEntry = append([]byte(nil), entry.data[:]...)
+			inv.Slots[key] = stack
+		}
+		updates = append(updates, entry)
+		if left == 0 {
+			break
+		}
+	}
+	return total - need, updates, nil
 }

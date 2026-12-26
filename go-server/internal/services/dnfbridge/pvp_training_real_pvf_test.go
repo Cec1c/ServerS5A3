@@ -49,6 +49,12 @@ func TestRealPVFPVPTrainingInitialGoals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for id := int64(2670); id <= 2678; id++ {
+		d, ok := catalog.Find(id)
+		if !ok || (d.PVPPrivateExpose == 1) != (id >= 2675) {
+			t.Fatalf("训练任务%d的专用标记=%d", id, d.PVPPrivateExpose)
+		}
+	}
 	for id, want := range map[int64]uint32{2672: 0x40201, 2673: 1, 2674: 0x40201, 2676: 0x40201, 2677: 1, 2678: 0x40201} {
 		states := map[int64]repo.QuestState{}
 		first := chains[0].first
@@ -58,7 +64,7 @@ func TestRealPVFPVPTrainingInitialGoals(t *testing.T) {
 		for prev := first; prev < id; prev++ {
 			states[prev] = repo.QuestState{Status: "completed"}
 		}
-		plan, err := catalog.PlanAccept(quest.CharacterEligibility{Level: 90, Job: 0, GrowType: 37}, repo.QuestRecord{States: states}, id)
+		plan, err := catalog.PlanAccept(quest.CharacterEligibility{Level: 90, Job: 0, GrowType: 37, PVPPrivate: first == 2675}, repo.QuestRecord{States: states}, id)
 		if err != nil || plan.InitTrigger != want {
 			t.Fatalf("真实PVF训练%d：初始值%d，期望%d，错误%v", id, plan.InitTrigger, want, err)
 		}

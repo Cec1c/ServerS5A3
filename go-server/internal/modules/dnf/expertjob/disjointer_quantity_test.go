@@ -9,9 +9,9 @@ import (
 
 const (
 	disjointerQuantityEquipmentID     int64 = 5000
-	disjointerQuantityCubeItemID      int64 = 5001
+	disjointerQuantityCubeItemID      int64 = 3037
 	disjointerQuantityNormalItemID    int64 = 5002
-	disjointerQuantityBigWinItemID    int64 = 5003
+	disjointerQuantityBigWinItemID    int64 = disjointerQuantityNormalItemID
 	disjointerQuantityEquipmentRarity       = 6
 	disjointerQuantityEquipmentGrade        = 90
 )
@@ -74,8 +74,8 @@ func TestEquipmentSellGoldAndPlanDisjointerMachineQuantity(t *testing.T) {
 		multiplier float64
 		want       int64
 	}{
-		{name: "machine 1 rarity 6", machine: 1, multiplier: 1.08, want: 108},
-		{name: "machine 11 rarity 6", machine: 11, multiplier: 1.62, want: 162},
+		{name: "machine 1 rarity 6", machine: 1, multiplier: 1.08, want: 267},
+		{name: "machine 11 rarity 6", machine: 11, multiplier: 1.62, want: 533},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			catalog.disjointer = &DisjointerConfig{
@@ -87,7 +87,13 @@ func TestEquipmentSellGoldAndPlanDisjointerMachineQuantity(t *testing.T) {
 					},
 				},
 			}
-			plan, err := catalog.PlanDisjointer(0, tc.machine, equipment, false, nil)
+			// Force 3x, rounding down after the EXJ fallback and grade multiplier.
+			plan, err := catalog.PlanDisjointer(0, tc.machine, equipment, false, func(n int) int {
+				if n == 10000 {
+					return 0
+				}
+				return n - 1
+			})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -131,9 +137,9 @@ func TestPlanDisjointerOnlySuppressesCriticalForWarriorsDungeon(t *testing.T) {
 		materialID   int64
 		wantQuantity int64
 	}{
-		{name: "warriors dungeon uses normal row", itemID: 5100, warriors: true, materialID: disjointerQuantityNormalItemID, wantQuantity: 15},
-		{name: "ordinary equipment keeps critical", itemID: 5101, materialID: disjointerQuantityBigWinItemID, wantQuantity: 473},
-		{name: "unknown ability keeps critical", itemID: 5102, materialID: disjointerQuantityBigWinItemID, wantQuantity: 473},
+		{name: "warriors dungeon uses normal row", itemID: 5100, warriors: true, materialID: disjointerQuantityNormalItemID, wantQuantity: 13},
+		{name: "ordinary equipment keeps critical", itemID: 5101, materialID: disjointerQuantityBigWinItemID, wantQuantity: 1422},
+		{name: "unknown ability keeps critical", itemID: 5102, materialID: disjointerQuantityBigWinItemID, wantQuantity: 1422},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			equipment, err := catalog.Equipment(tc.itemID)

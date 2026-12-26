@@ -147,7 +147,7 @@ func (s *Service) ensureAccountLevelRecords(
 	// 属于数据修复，也不能当新手；查询失败不发资格，不妨碍原登录补档。
 	if s.options.currentClientVersion == "official-24.9" && s.currentPortedActivityEnabled(1370) &&
 		source == accountRecordBootstrapLoginSource && session.accountFromToken && repos.Character != nil {
-		if characters, err := repos.Character.ListByAccount(ctx, accountID, 1); err == nil && len(characters) == 0 {
+		if characters, err := dnfrepo.ListAccountCharacterMirrorStats(ctx, repos.Character, accountID, 1); err == nil && len(characters) == 0 {
 			record.Metadata[onlineevent.NewbieEligibleMetadataKey] = "pending"
 		}
 	}

@@ -293,9 +293,40 @@ func currentRaidParticipationProjection(previous, next map[uint16]currentRaidPar
 			packets = append(packets, currentRaidProjectionPacket{opcode: 584, body: currentRaidParticipationBody(key.DungeonID, op, groups[key])})
 		}
 	}
-	appendGroups(group(previous, false), 0)
-	appendGroups(group(next, false), 0)
-	appendGroups(group(next, false), 2)
+	prevGroups := group(previous, false)
+	nextGroups := group(next, false)
+	if fresh {
+		appendGroups(prevGroups, 0)
+		appendGroups(nextGroups, 0)
+		appendGroups(nextGroups, 2)
+	} else {
+		changedPrev := map[rowKey][]uint16{}
+		changedNext := map[rowKey][]uint16{}
+		sameMembers := func(a, b []uint16) bool {
+			if len(a) != len(b) {
+				return false
+			}
+			for i := range a {
+				if a[i] != b[i] {
+					return false
+				}
+			}
+			return true
+		}
+		for key, members := range prevGroups {
+			if nextMembers, exists := nextGroups[key]; !exists || !sameMembers(members, nextMembers) {
+				changedPrev[key] = members
+			}
+		}
+		for key, members := range nextGroups {
+			if prevMembers, exists := prevGroups[key]; !exists || !sameMembers(prevMembers, members) {
+				changedNext[key] = members
+			}
+		}
+		appendGroups(changedPrev, 0)
+		appendGroups(changedNext, 0)
+		appendGroups(changedNext, 2)
+	}
 	// v150 01FF4940 op4 displays dstr32049 (a squad cleared this dungeon).
 	// It is an event, not a persistent row mark: rebuilding occupancy must
 	// not announce other squads' old clears or replay history on resubscribe.

@@ -41,7 +41,7 @@ func (s *Service) currentRaidTableActiveReturnReady(session *gameSession, runtim
 			!(&raid.LukeProgression{AntonProgression: b.Anton}).HasEnteredRun(runtime.raidEntry.RunID, uint32(runtime.Dungeon.ID)) {
 			return false
 		}
-	} else if b.Mode != 1 || s.validateCurrentRaidDungeonEntryLocked(session, runtime) != nil {
+	} else if b.Mode != 1 || s.validateCurrentRaidDungeonWithdrawBindingLocked(session, runtime) != nil {
 		return false
 	}
 	e := runtime.raidEntry

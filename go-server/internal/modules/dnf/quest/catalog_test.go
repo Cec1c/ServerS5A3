@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 
 	dnfpvf "longheng.io/server/internal/modules/dnf/pvf"
@@ -609,5 +610,48 @@ func TestMissionGradeKeepsRaidPrerequisitesAndCompletion(t *testing.T) {
 	record.States[12830] = dnfrepo.QuestState{Status: "completed"}
 	if got := catalog.QuestList(eligibility, record); len(got.IDs) != 0 {
 		t.Fatalf("completed mission repeated: %+v", got)
+	}
+}
+
+func TestWindbellPrivateExposureListAcceptAndCoupon(t *testing.T) {
+	source := catalogTestSource{}
+	for id := 2670; id <= 2679; id++ {
+		n := integerText(id)
+		source[DefaultList] += n + " `" + n + ".qst`\n"
+		extra := ""
+		if id >= 2675 {
+			extra = "[pvp private expose]\n1\n"
+		}
+		if id == 2679 {
+			extra = "[pvp private expose]\n2\n"
+		}
+		source["n_quest/"+n+".qst"] = questCatalogTestDefinition("[side]", 1, 99, "[all]", extra)
+	}
+	index, err := dnfpvf.Build(context.Background(), source, dnfpvf.BuildOptions{Lists: []string{DefaultList}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(context.Background(), index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, private := range []int64{0, 1} {
+		ch := EligibilityForCharacter(dnfrepo.CharacterRecord{Level: 90, Stats: map[string]int64{dnfrepo.PVPPrivateCharacterKey: private}}, 0, 37)
+		q := dnfrepo.QuestRecord{}
+		list := c.QuestList(ch, q)
+		for id := int64(2670); id <= 2679; id++ {
+			d, _ := c.Find(id)
+			want := id == 2679 || (id >= 2675) == (private == 1)
+			decision, err := c.DecideAccept(ch, q, id)
+			coupon := selectedCouponDefinition(d, ch, ClearCoupon{Kind: CouponSideQuests}, nil)
+			if slices.Contains(list.IDs, int32(id)) != want || (decision != AcceptRejected && err == nil) != want || coupon != want {
+				t.Fatalf("private=%d quest=%d list=%v decision=%v err=%v coupon=%v", private, id, list.IDs, decision, err, coupon)
+			}
+		}
+	}
+	legacy := dnfrepo.QuestRecord{States: map[int64]dnfrepo.QuestState{2676: {Status: "active"}}}
+	ch := CharacterEligibility{Level: 90}
+	if !slices.Contains(c.QuestList(ch, legacy).IDs, 2676) || slices.Contains(c.Acceptable(ch, legacy).IDs, 2676) {
+		t.Fatal("历史专用任务应保留在进行中列表")
 	}
 }

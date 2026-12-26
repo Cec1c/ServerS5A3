@@ -218,7 +218,7 @@ func (s *Service) prepareCurrentDungeonForcedCombatEndLocked(
 	if err != nil {
 		return currentDungeonForcedCombatEnd{Targets: targets}, err
 	}
-	scene, sceneOK := runtime.Session.Scene()
+	scene, sceneOK := runtime.Session.RuntimeScene()
 	roomCleared := forcedCleared
 	if sceneOK {
 		roomCleared = roomCleared || scene.Cleared

@@ -103,7 +103,7 @@ func (s *Service) prepareCurrentGuildDungeonKill(p *gameSession, rt *runtimeDung
 			return nil, nil, nil
 		}
 	}
-	scene, ok := rt.Session.Scene()
+	scene, ok := rt.Session.RuntimeScene()
 	if !ok {
 		return nil, nil, dungeon.ErrRewardInvalid
 	}

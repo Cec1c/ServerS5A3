@@ -69,6 +69,35 @@ func TestAccountCargoSortPreservesInstancesAndOtherContainers(t *testing.T) {
 	}
 }
 
+func TestAccountCargoSortSkipsLockedSlots(t *testing.T) {
+	ctx, repos := newAccountCargoSortLockFixture(t)
+	rows := map[string]dnfrepo.ItemStack{
+		"12:0": sortLockStack(900, map[string]string{SortLockExtraKey: "1"}),
+		"12:2": sortLockStack(800, map[string]string{SortLockExtraKey: "1", "unique_id": "fixed"}),
+		"12:4": sortLockStack(200, nil),
+		"12:7": sortLockStack(100, nil),
+	}
+	if err := repos.AccountInventory.Save(ctx, dnfrepo.AccountInventoryRecord{AccountID: "acc", Slots: rows}); err != nil {
+		t.Fatal(err)
+	}
+	owner, err := NewOwner(repos)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := NewSortCommand(alignedcmd.Request{AccountID: "acc", SelectedCharacterID: 77}, SortItemRequest{ListType: 12, Category: 11})
+	want := map[string]dnfrepo.ItemStack{"12:0": rows["12:0"], "12:1": rows["12:7"], "12:2": rows["12:2"], "12:3": rows["12:4"]}
+	for _, changed := range []bool{true, false} {
+		result, err := owner.Sort(ctx, cmd)
+		if err != nil || result.Changed != changed || result.MovedCount != 2 || !reflect.DeepEqual(result.Refresh, want) {
+			t.Fatalf("sort changed=%t: %+v err=%v", changed, result, err)
+		}
+		after, _, err := repos.AccountInventory.Load(ctx, "acc")
+		if err != nil || !reflect.DeepEqual(after.Slots, want) {
+			t.Fatalf("persisted slots: %+v err=%v", after.Slots, err)
+		}
+	}
+}
+
 func TestAccountCargoSortHandlerAcknowledgesBeforeDedicatedAccountRefresh(t *testing.T) {
 	ctx := context.Background()
 	repos := dnfrepomemory.NewMemoryGroup()

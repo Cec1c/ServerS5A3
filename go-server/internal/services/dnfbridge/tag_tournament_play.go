@@ -213,7 +213,7 @@ func (s *Service) handleCurrentTagTournamentDungeon(p *gameSession, request dung
 	}
 	runtime := prepared.runtime
 	runtime.Request = request
-	scene, ok := runtime.Session.Scene()
+	scene, ok := runtime.Session.RuntimeScene()
 	if !ok {
 		return refuse(fmt.Errorf("帝国竞技场起始场景不存在"))
 	}

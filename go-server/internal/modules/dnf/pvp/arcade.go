@@ -11,22 +11,42 @@ import (
 	repo "longheng.io/server/internal/modules/dnf/repository"
 )
 
-// sub_1093C00 checks complete Windbell quest chains, not event IDs.
-func ArcadeTrainingCompleted(quests repo.QuestRecord) bool {
-	for _, chain := range [][2]int64{{2670, 2674}, {2675, 2678}} {
+// 风铃训练完成条件与客户端一致，只认可当前角色所属的整条任务链。
+func ArcadeTrainingCompleted(character repo.CharacterRecord, quests repo.QuestRecord) bool {
+	if character.Stats[PrivateConvertedKey] == 1 {
 		complete := true
-		for id := chain[0]; id <= chain[1]; id++ {
-			state, exists := quests.States[id]
-			if !exists {
-				state = quests.Progress[id]
+		for id := int64(2675); id <= 2678; id++ {
+			if !questStateCompleted(quests.States[id]) && !questStateCompleted(quests.Progress[id]) {
+				complete = false
 			}
-			complete = complete && strings.EqualFold(strings.TrimSpace(state.Status), "completed")
 		}
 		if complete {
 			return true
 		}
 	}
-	return false
+	first, last := int64(2670), int64(2674)
+	if IsPrivateCharacter(character) {
+		first, last = 2675, 2678
+	}
+	for id := first; id <= last; id++ {
+		state, exists := quests.States[id]
+		if !exists {
+			state = quests.Progress[id]
+		}
+		if !strings.EqualFold(strings.TrimSpace(state.Status), "completed") {
+			return false
+		}
+	}
+	return true
+}
+
+func questStateCompleted(state repo.QuestState) bool {
+	switch strings.ToLower(strings.TrimSpace(state.Status)) {
+	case "completed", "done", "cleared", "complete", "finished":
+		return true
+	default:
+		return false
+	}
 }
 
 func SaveFatigueAcceleration(ctx context.Context, repos repo.Group, accountID, characterID string, enabled bool, now time.Time) error {

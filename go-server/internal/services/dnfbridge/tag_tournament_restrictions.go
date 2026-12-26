@@ -65,7 +65,11 @@ func (s *Service) rejectCurrentTagTournamentMutation(p *gameSession, request gam
 		dnfenum.CmdPacketComboSkillInfo, dnfenum.CmdPacketComboSkillExtensionQuickSlotReset,
 		dnfenum.CmdPacket(currentTagTournamentSetRosterOpcode):
 		s.logGameEvent(p, "帝国竞技场比赛中装备、技能或组队变更已拒绝", "opcode", request.Opcode)
-		return true, s.sendGameUpperFailure(p, request.Opcode, 1)
+		code := byte(1)
+		if op == dnfenum.CmdPacketChangeAnotherSkillTree {
+			code = currentChangeAnotherSkillTreeAreaBlockedCode
+		}
+		return true, s.sendGameUpperFailure(p, request.Opcode, code)
 	}
 	return false, nil
 }

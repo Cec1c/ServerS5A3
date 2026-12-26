@@ -54,7 +54,7 @@ func TestPVPDeathResultLifecycle(t *testing.T) {
 				dispatch(players[3], 55, body)
 				dispatch(players[loser], 55, body[:6])
 				invalid := append([]byte(nil), body...)
-				invalid[2] = 99
+				invalid[2] = body[0] // self-kill is not an unknown trap actor
 				dispatch(players[loser], 55, invalid)
 				dispatch(players[loser], 57, nil)
 				for _, player := range players {

@@ -897,8 +897,9 @@ func (s *Service) commitPendingDungeonReturnForExpectedSceneRequest(session *gam
 	}
 	snapshot := runtime.Session.Snapshot()
 	deadlineOwner := runtime.raidDeadlineReturn
+	closedMapOwner := runtime.raidClosedMapReturn
 	wasDeadline := deadlineOwner != nil
-	if deadlineOwner == nil && runtime.townReturnRequestMsgID != uint16(dnfenum.CmdPacketLeaveParty) &&
+	if deadlineOwner == nil && closedMapOwner == nil && runtime.townReturnRequestMsgID != uint16(dnfenum.CmdPacketLeaveParty) &&
 		isPartyDungeonInitialEntryLoadingPendingLocked(session, runtime) {
 		partyID := runtime.partyInstance.key.PartyID
 		instanceID := runtime.partyInstance.id
@@ -928,6 +929,19 @@ func (s *Service) commitPendingDungeonReturnForExpectedSceneRequest(session *gam
 			runtime.raidDeadlineReturn = nil
 			deadlineOwner = nil
 		} else if err := s.validateCurrentRaidDeadlineSceneCommit(session, runtime); err != nil {
+			session.dungeon.mu.Unlock()
+			return err
+		}
+	}
+	if closedMapOwner != nil {
+		if snapshot.Run.Status == worldmap.DungeonRunCompleted {
+			if !s.currentRaidCompletedMapTownReturnReady(session, runtime) {
+				session.dungeon.mu.Unlock()
+				return fmt.Errorf("raid closed-map completed return awaits normal accepted result barriers")
+			}
+			runtime.raidClosedMapReturn = nil
+			closedMapOwner = nil
+		} else if err := s.validateCurrentRaidClosedMapSceneCommit(session, runtime); err != nil {
 			session.dungeon.mu.Unlock()
 			return err
 		}
@@ -1047,6 +1061,14 @@ func (s *Service) commitPendingDungeonReturnForExpectedSceneRequest(session *gam
 	} else if runtime.raidTablePartyReturn != nil {
 		s.logGameEvent(session, "game-raid-table-return-party-retained", "source", source,
 			"leader_char_id", runtime.raidTablePartyReturn.leader.character)
+	} else if closedMapOwner != nil {
+		// Another party cleared and closed the dungeon (or completed the phase);
+		// keep the still-authoritative ordinary party intact when withdrawing.
+		s.logGameEvent(session, "game-raid-closed-map-town-party-retained",
+			"instance_id", closedMapOwner.InstanceID,
+			"run_id", closedMapOwner.RunID,
+			"dungeon_id", closedMapOwner.DungeonID,
+			"reason", "automatic_closed_map_return_keeps_party")
 	} else if deadlineOwner != nil {
 		// An automatic phase deadline is not a player-requested leader leave.
 		// Keep the still-authoritative party/relay; every admitted occupant

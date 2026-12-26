@@ -83,6 +83,10 @@ var topologyDeltas = [...]topologyDelta{
 }
 
 func BuildDungeonTopology(resolver *Resolver, dungeonID int64, mazeIndex int) (*DungeonTopology, error) {
+	return buildDungeonTopology(resolver, dungeonID, mazeIndex, false)
+}
+
+func buildDungeonTopology(resolver *Resolver, dungeonID int64, mazeIndex int, runtime bool) (*DungeonTopology, error) {
 	if resolver == nil || resolver.table == nil {
 		return nil, ErrTopologyResolverRequired
 	}
@@ -143,9 +147,16 @@ func BuildDungeonTopology(resolver *Resolver, dungeonID int64, mazeIndex int) (*
 		room := DungeonRoom{Coordinate: coordinate}
 		room.Start = topology.Start != nil && topology.Start.X == key.x && topology.Start.Y == key.y
 		_, room.Boss = bosses[key]
-		resolved, err := resolver.Resolve(ResolveRequest{
+		request := ResolveRequest{
 			DungeonID: dungeonID, MazeIndex: mazeIndex, X: key.x, Y: key.y,
-		})
+		}
+		var resolved ResolvedMap
+		var err error
+		if runtime {
+			resolved, err = resolver.resolveRuntime(request)
+		} else {
+			resolved, err = resolver.Resolve(request)
+		}
 		if err != nil {
 			room.ResolutionError = err.Error()
 			topology.resolutionErrors[key] = err

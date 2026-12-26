@@ -3,6 +3,7 @@ package dnfbridge
 import (
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	dnfequip "longheng.io/server/internal/modules/dnf/equip"
 	repo "longheng.io/server/internal/modules/dnf/repository"
 	memory "longheng.io/server/internal/modules/dnf/repository/memory"
@@ -143,29 +144,29 @@ func TestPrivateFeatureFingerprintInstanceAndWearState(t *testing.T) {
 	binary.LittleEndian.PutUint32(a.data[6:], 98765)
 	a.data[10] = 11
 	a.data[0x3c] = 4
-	base := privateFeatureFingerprint(a, false)
+	base := privateFeatureFingerprint(a, 12)
 	for _, off := range []int{0, 1, 0xb, 0xc, 0x60} {
 		b := a
 		b.data[off] = 7
-		if privateFeatureFingerprint(b, false) != base {
+		if privateFeatureFingerprint(b, 12) != base {
 			t.Fatalf("transient wear field %x invalidated identity", off)
 		}
 	}
 	for _, off := range []int{2, 6, 10, 0x12, 0x3c, 0x44, 0x72} {
 		b := a
 		b.data[off]++
-		if privateFeatureFingerprint(b, false) == base {
+		if privateFeatureFingerprint(b, 12) == base {
 			t.Fatalf("different instance/affix %x aliased", off)
 		}
 	}
 	b := a
 	b.data[6]++
-	if privateFeatureFingerprint(b, true) != privateFeatureFingerprint(a, true) {
+	if privateFeatureFingerprint(b, 0) != privateFeatureFingerprint(a, 0) {
 		t.Fatal("rental countdown treated as avatar identity")
 	}
 	b = a
 	b.data[0xb]++
-	if privateFeatureFingerprint(b, true) == privateFeatureFingerprint(a, true) {
+	if privateFeatureFingerprint(b, 0) == privateFeatureFingerprint(a, 0) {
 		t.Fatal("different avatar ability aliased")
 	}
 }
@@ -173,7 +174,7 @@ func TestPrivateFeatureResolveNeverSubstitutesSameTemplate(t *testing.T) {
 	now := time.Now().UTC()
 	stack := repo.ItemStack{ItemID: 100, Count: 1, Extra: map[string]string{"quality_seed": "333", "item_kind": "equipment", "ext_data0": "7", "durability": "20"}}
 	row := currentItemListEntryFromStack(0, 20, stack)
-	wanted := privateFeatureItem{12, 100, privateFeatureFingerprint(row, false)}
+	wanted := privateFeatureItem{12, 100, privateFeatureFingerprint(row, 12)}
 	inv := repo.InventoryRecord{Slots: map[string]repo.ItemStack{"0:20": stack}}
 	eq := repo.EquipmentRecord{Entries: map[string]repo.EquipmentEntry{}}
 	status, l, slot := privateFeatureResolve(wanted, eq, inv, now)
@@ -218,5 +219,160 @@ func TestPrivateFeatureCurrentSlotCatalog(t *testing.T) {
 		if !seen[slot] {
 			t.Fatal("current earring/pet/medal missing", slot)
 		}
+	}
+}
+
+func TestPrivateFeatureFingerprintProjectionRoundTrip(t *testing.T) {
+	for name, slot := range map[string]uint16{"登记装备": 14, "限时宠物": 26, "宠物装备": 27, "勋章": 32, "克隆时装": 1} {
+		t.Run(name, func(t *testing.T) {
+			var worn currentItemListEntry
+			worn.patchCore(int16(slot), 100, 333)
+			worn.data[0x0b] = 5
+			binary.LittleEndian.PutUint32(worn.data[0x18:], 900)
+			bag := worn
+			bag.data[0] = 21
+			bag.data[0x16] = 6
+			if slot == 26 {
+				binary.LittleEndian.PutUint32(bag.data[0x18:], 897)
+			}
+			if slot <= 10 {
+				bag.data[6]++
+			}
+			if privateFeatureFingerprint(worn, slot) != privateFeatureFingerprint(bag, slot) {
+				t.Fatal("背包投影改变穿戴指纹")
+			}
+			if slot != 26 {
+				bag.data[0x19]++
+				if privateFeatureFingerprint(worn, slot) == privateFeatureFingerprint(bag, slot) {
+					t.Fatal("错误忽略非宠物字节")
+				}
+			} else {
+				bag.data[6]++
+				if privateFeatureFingerprint(worn, slot) == privateFeatureFingerprint(bag, slot) {
+					t.Fatal("宠物序号丢失")
+				}
+			}
+		})
+	}
+}
+
+func TestPrivateFeatureQuickSwapOnlyNextExactMove(t *testing.T) {
+	ctx := context.Background()
+	g := memory.NewMemoryGroup()
+	conn := &bufferConn{}
+	p := &gameSession{conn: conn, selectedCharacterID: 77}
+	s := &Service{repositoryProvider: func() (repo.Group, bool) { return g, true }, gameSessions: map[uint16]*gameSession{77: p}}
+	stack := repo.ItemStack{ItemID: 123, Count: 1, Extra: map[string]string{"quality_seed": "333", "item_kind": "equipment"}}
+	if err := g.Inventory.Save(ctx, repo.InventoryRecord{CharacterID: "77", Slots: map[string]repo.ItemStack{"0:20": stack}}); err != nil {
+		t.Fatal(err)
+	}
+	preset := privateFeaturePreset{Version: 1, Items: []privateFeatureItem{{Slot: 14, ID: 123, Fingerprint: privateFeatureFingerprint(currentItemListEntryFromStack(0, 20, stack), 14)}}}
+	raw, _ := json.Marshal(preset)
+	if err := g.Settings.Save(ctx, repo.SettingsRecord{Scope: "native-client-preset-v1/77", Values: map[string]string{"0": string(raw)}}); err != nil {
+		t.Fatal(err)
+	}
+	q := make([]byte, 24)
+	copy(q, "CFQ1")
+	q[4], q[6] = 2, 2
+	issue := func() {
+		t.Helper()
+		conn.write.Reset()
+		if err := s.handlePrivateClientFeatures(p, 1, q); err != nil {
+			t.Fatal(err)
+		}
+		packet, _ := splitGameServerUpperPacket(t, conn.write.Bytes())
+		if binary.LittleEndian.Uint16(packet.Body[20:]) != 1 || p.quickSwapTarget.Load() == nil {
+			t.Fatal("未签发换装指令")
+		}
+	}
+	move := loginWearBridgeBody(0, 20, 123, 3, 14, 0)
+	issue()
+	if !s.consumeQuickSwapTarget(p, move) || s.consumeQuickSwapTarget(p, move) {
+		t.Fatal("精确匹配应仅生效一次")
+	}
+	for _, off := range []int{0, 1, 3, 7, 11, 12, 14} {
+		issue()
+		other := append([]byte(nil), move...)
+		other[off]++
+		if s.consumeQuickSwapTarget(p, other) || s.consumeQuickSwapTarget(p, move) {
+			t.Fatal("错误移动仍有豁免", off)
+		}
+	}
+	issue()
+	p.quickSwapTarget.Load().issuedAt = s.gameplayNow().Add(-2 * time.Second)
+	if s.consumeQuickSwapTarget(p, move) {
+		t.Fatal("超时仍有豁免")
+	}
+	issue()
+	p.characterGeneration++
+	if s.consumeQuickSwapTarget(p, move) {
+		t.Fatal("重选角色仍有豁免")
+	}
+	issue()
+	q[16] = 1
+	if err := s.handlePrivateClientFeatures(p, 1, q); err != nil || s.consumeQuickSwapTarget(p, move) {
+		t.Fatal("解析失败沿用旧目标", err)
+	}
+}
+
+func TestRealPVFPrivateQuickSwapMirrorReequip(t *testing.T) {
+	path := os.Getenv("DNFBRIDGE_REAL_PVF_SMOKE")
+	if path == "" {
+		t.Skip("需要当前真实PVF")
+	}
+	setDefaultTier(t)
+	t.Setenv(mirrorReequipEchoSwitchEnv, "on")
+	const slot = 16
+	const item = loginWearAnchorArmorItemID16
+	f := newLoginWearAnchorFixture(t, "1", 1, map[int16]int64{slot: item})
+	s, p := f.service, f.session
+	s.bindGameSessionCharacter(p, 1)
+	defer s.stopAvatarAppearanceCoalesce(p, "test-complete")
+	archive, err := platformpvf.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.initialEquipmentArchive = archive
+	s.pvfItemCatalog, err = newPVFDungeonDropCatalog(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.options.currentClientVersion = "official-24.9"
+	d, err := s.pvfItemCatalog.ResolveItem(uint32(item))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	eq, _, _ := f.group.Equipment.Load(ctx, "1")
+	e := eq.Entries["16"]
+	e.Extra["pvf_path"], e.Extra["equipment_type"] = d.PVFPath, d.EquipmentType
+	// 旧版初始装备槽 16 会映射成 17。这里模拟当前客户端正常穿戴后的持久化标记。
+	e.Extra["current_exe_equipment_type"] = strconv.Itoa(slot)
+	e.Extra["current_exe_runtime_move"] = "1"
+	if err := f.group.Equipment.Save(ctx, eq); err != nil {
+		t.Fatal(err)
+	}
+	q := make([]byte, 24)
+	copy(q, "CFQ1")
+	q[4], q[6] = 2, 1
+	if err := s.handlePrivateClientFeatures(p, 1, q); err != nil {
+		t.Fatal(err)
+	}
+	remove := flaggedBody(t, loginWearBridgeBody(0, 15, 0, 3, slot, int32(item)), op19CurrentUIPlayerFlag)
+	if ok, err := s.handleAlignedGameCommand(p, 1, 19, remove); err != nil || !ok || f.wornItemID(t, slot) != 0 {
+		t.Fatal("脱下失败", err)
+	}
+	q[6] = 2
+	if err := s.handlePrivateClientFeatures(p, 1, q); err != nil {
+		t.Fatal(err)
+	}
+	hint := p.quickSwapTarget.Load()
+	if hint == nil || hint.source != 15 || hint.dest != slot || hint.itemID != uint32(item) {
+		t.Fatal("换装预期不符", hint)
+	}
+	s.noteWornSlotClaimWillUnequip(p, remove)
+	wear := loginWearBridgeBody(0, 15, int32(item), 3, slot, 0)
+	if ok, err := s.handleAlignedGameCommand(p, 1, 19, wear); err != nil || !ok || f.wornItemID(t, slot) != item || p.quickSwapTarget.Load() != nil {
+		t.Fatal("精确匹配仍被镜像保护吞掉", err)
 	}
 }

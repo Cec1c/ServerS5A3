@@ -232,7 +232,7 @@ func (s *Service) handleCurrentExpertJobStoreCreate(session *gameSession, opcode
 	defer s.expertJobStoreOpMu.Unlock()
 	store, err := s.createCurrentExpertJobStore(session, request)
 	if err != nil {
-		return s.sendGameUpperFailure(session, opcode, currentExpertJobStoreError(err))
+		return s.sendGameUpperFailure(session, opcode, currentExpertJobStoreCreateError(err))
 	}
 	createBody := buildCurrentExpertJobStoreCreateNotification(store)
 	if err := s.sendGameUpperRawClass(session, opcode, []byte{1}, dnfproto.DefaultChannelClassification); err != nil {
@@ -336,11 +336,16 @@ func (s *Service) createCurrentExpertJobStore(session *gameSession, request curr
 	switch request.Kind {
 	case currentExpertJobDisjointStoreKind:
 		config, ok := catalog.Disjointer()
-		if !ok || jobType != dnfexpertjob.DisjointerType || request.Cost > config.MaximumStoreCharge {
+		if !ok || jobType != dnfexpertjob.DisjointerType {
 			s.logCurrentExpertJobStoreCreateBlocked(session, request, "disjoint_store_requirement_not_met",
 				"expert_job_type", jobType, "required_expert_job_type", dnfexpertjob.DisjointerType,
 				"disjointer_config_found", ok, "maximum_store_charge", config.MaximumStoreCharge)
 			return nil, dnfexpertjob.ErrMachineInvalid
+		}
+		if request.Cost > config.MaximumStoreCharge {
+			s.logCurrentExpertJobStoreCreateBlocked(session, request, "disjoint_store_charge_too_high",
+				"maximum_store_charge", config.MaximumStoreCharge)
+			return nil, dnfexpertjob.ErrStoreChargeTooHigh
 		}
 		store.MachineGrade = int(currentExpertJobStatDefault(character.Stats, currentExpertJobMachineGradeStat, 1))
 		store.Endurance = currentExpertJobStatDefault(character.Stats, currentExpertJobMachineEnduranceStat, config.InitialEndurance)
@@ -351,11 +356,16 @@ func (s *Service) createCurrentExpertJobStore(session *gameSession, request curr
 		}
 	case currentExpertJobEnchantStoreKind:
 		config, ok := catalog.Enchanter()
-		if !ok || jobType != dnfexpertjob.EnchanterType || request.Cost > config.MaximumStoreCharge {
+		if !ok || jobType != dnfexpertjob.EnchanterType {
 			s.logCurrentExpertJobStoreCreateBlocked(session, request, "enchant_store_requirement_not_met",
 				"expert_job_type", jobType, "required_expert_job_type", dnfexpertjob.EnchanterType,
 				"enchanter_config_found", ok, "maximum_store_charge", config.MaximumStoreCharge)
 			return nil, dnfexpertjob.ErrMachineInvalid
+		}
+		if request.Cost > config.MaximumStoreCharge {
+			s.logCurrentExpertJobStoreCreateBlocked(session, request, "enchant_store_charge_too_high",
+				"maximum_store_charge", config.MaximumStoreCharge)
+			return nil, dnfexpertjob.ErrStoreChargeTooHigh
 		}
 		store.Endurance = currentExpertJobStatDefault(character.Stats, currentExpertJobMachineEnduranceStat, config.InitialEndurance)
 		store.Qualifications = config.Qualifications(experience)
@@ -379,7 +389,7 @@ func (s *Service) createCurrentExpertJobStore(session *gameSession, request curr
 	}
 	if _, exists := s.expertJobStores[store.OwnerCharacterID]; exists {
 		s.logCurrentExpertJobStoreCreateBlocked(session, request, "store_already_placed_for_character")
-		return nil, dnfexpertjob.ErrMachineInvalid
+		return nil, dnfexpertjob.ErrStoreAlreadyOpen
 	}
 	s.expertJobStoreNextID++
 	store.InstanceID = s.expertJobStoreNextID
@@ -394,7 +404,7 @@ func (s *Service) handleCurrentExpertJobStoreEnter(session *gameSession, opcode 
 	ownerID := binary.LittleEndian.Uint16(body)
 	store, ok := s.enterCurrentExpertJobStore(session, ownerID)
 	if !ok {
-		return s.sendGameUpperFailure(session, opcode, 19)
+		return s.sendGameUpperFailure(session, opcode, 21)
 	}
 	return s.sendGameUpperRawClass(session, opcode, buildCurrentExpertJobStoreEnterSuccess(store), dnfproto.DefaultChannelClassification)
 }
@@ -407,8 +417,8 @@ func (s *Service) enterCurrentExpertJobStore(session *gameSession, ownerID uint1
 	s.expertJobStoreMu.Lock()
 	defer s.expertJobStoreMu.Unlock()
 	store := s.expertJobStores[ownerID]
-	if !visitorOK || visitor.Session != session || store == nil || store.OwnerSession == nil ||
-		store.TownID != visitor.TownID || store.AreaID != visitor.AreaID || store.ChannelID != visitor.ChannelID {
+	if !visitorOK || visitor.Session != session || store == nil || store.OwnerSession == nil || store.Endurance <= 0 ||
+		store.TownID != visitor.TownID || store.AreaID != visitor.AreaID || store.ChannelID != visitor.ChannelID || store.Instance != visitor.Instance {
 		return nil, false
 	}
 	if s.expertJobVisitors == nil {
@@ -481,7 +491,7 @@ func (s *Service) broadcastCurrentExpertJobStoreClose(store *currentExpertJobSto
 	}
 	body := buildCurrentExpertJobStoreCloseNotification(store.OwnerCharacterID)
 	notified := make([]uint16, 0)
-	for _, player := range s.onlinePlayers.GetAreaPlayers(store.TownID, store.AreaID, store.ChannelID) {
+	for _, player := range s.onlinePlayers.GetAreaScopePlayers(store.TownID, store.AreaID, store.ChannelID, store.Instance, "") {
 		if player.Session == nil || (!includeOwner && player.CharacterID == store.OwnerCharacterID) {
 			continue
 		}
@@ -843,32 +853,79 @@ func buildCurrentExpertJobStoreEnterSuccess(store *currentExpertJobStore) []byte
 	return w.bytes()
 }
 
-func currentExpertJobStoreError(err error) byte {
+// currentExpertJobStoreCreateError 映射 op598（开设副职业商店）的客户端错误码（DNF.exe 0x1fbf0d0 -> 0x1d25be0）。
+func currentExpertJobStoreCreateError(err error) byte {
 	switch {
-	case errors.Is(err, dnfexpertjob.ErrStorePointUnavailable):
-		// The current client has no placement message for the old reference's
-		// 190. Keep the existing generic create rejection for unavailable maps.
-		return 19
 	case errors.Is(err, dnfexpertjob.ErrStoreCommercialZone):
-		return 82
-	case errors.Is(err, dnfexpertjob.ErrInsufficientGold):
-		return 21
-	case errors.Is(err, dnfexpertjob.ErrLevelTooLow):
-		return 14
+		return 82 // 与NPC太过接近，无法开设
+	case errors.Is(err, dnfexpertjob.ErrStorePointUnavailable):
+		return 191 // 0xBF 开启商店的位置不正确
 	case errors.Is(err, dnfexpertjob.ErrMachineEndurance):
-		return 189
-	case errors.Is(err, dnfexpertjob.ErrMachineGradeTooLow):
-		return 0xD4
-	case errors.Is(err, errDungeonPickupInventoryFull), errors.Is(err, errCurrentDisjointRewardInvalid):
-		return 4
+		return 22 // 耐久度为0，无法开启商店
+	case errors.Is(err, dnfexpertjob.ErrStoreChargeTooHigh):
+		return 10 // 设置的手续费过高
+	case errors.Is(err, dnfexpertjob.ErrStoreAlreadyOpen):
+		return 18 // 正在开启商店
 	default:
 		return 19
 	}
 }
 
+// currentExpertJobDisjointStoreError 映射 op235（使用分解机商店）的客户端错误码（DNF.exe 0x1fdc620）。
+func currentExpertJobDisjointStoreError(err error) byte {
+	switch {
+	case errors.Is(err, dnfexpertjob.ErrInsufficientGold):
+		return 21 // 所持金币不足
+	case errors.Is(err, dnfexpertjob.ErrOwnerGoldOverflow):
+		return 10 // 分解师的所持金币超出限额，无法进行分解
+	case errors.Is(err, dnfexpertjob.ErrMachineEndurance):
+		return 190 // 0xBE 分解机的当前耐久度为0，无法进行分解
+	case errors.Is(err, dnfexpertjob.ErrMachineGradeTooLow):
+		return 0xD4 // 该装备只能在Lv4以上的分解机中进行分解
+	case errors.Is(err, errDungeonPickupInventoryFull), errors.Is(err, errCurrentDisjointRewardInvalid):
+		return 4 // 物品栏空间不足
+	default:
+		return 19 // 目前无法分解
+	}
+}
+
+// currentExpertJobEnchantStoreError 映射 op601（使用附魔师商店）的客户端错误码（DNF.exe 0x1fbf1a0）。
+func currentExpertJobEnchantStoreError(err error) byte {
+	switch {
+	case errors.Is(err, dnfexpertjob.ErrInsufficientGold):
+		return 10 // 0x0A 需要支付的手续费不足（切勿返回 21，21 在 op601 中为“该商店不存在”）
+	case errors.Is(err, dnfexpertjob.ErrOwnerGoldOverflow):
+		return 94 // 0x5E 商店开设者的所持金币超出限额，附魔失败
+	case errors.Is(err, errCurrentExpertJobInsufficientMaterials):
+		return 22 // 0x16 材料不足
+	case errors.Is(err, dnfexpertjob.ErrRecipeUnavailable):
+		return 8 // 无法对该Lv的卡片附魔
+	case errors.Is(err, dnfexpertjob.ErrEnchantTargetInvalid):
+		return 17 // 无法对该装备进行附魔
+	case errors.Is(err, dnfexpertjob.ErrExtractionInvalid):
+		return 23 // 道具信息错误
+	case errors.Is(err, dnfexpertjob.ErrMachineEndurance):
+		return 19 // 商店状态错误（op601 不识别 189）
+	default:
+		return 19 // 商店状态错误
+	}
+}
+
+// currentExpertJobStoreError 保留供旧测试兼容，等价于分解机商店错误映射。
+func currentExpertJobStoreError(err error) byte {
+	switch {
+	case errors.Is(err, dnfexpertjob.ErrStorePointUnavailable):
+		return 191
+	case errors.Is(err, dnfexpertjob.ErrStoreCommercialZone):
+		return 82
+	default:
+		return currentExpertJobDisjointStoreError(err)
+	}
+}
+
 func (s *Service) handleCurrentExpertJobStoreRepair(session *gameSession, opcode uint16, body []byte) error {
 	if len(body) != 0 {
-		return s.sendGameUpperFailure(session, opcode, 60)
+		return s.sendGameUpperFailure(session, opcode, currentExpertJobRepairErrorForOpcode(opcode, dnfexpertjob.ErrMachineInvalid))
 	}
 	s.expertJobStoreOpMu.Lock()
 	ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
@@ -876,7 +933,7 @@ func (s *Service) handleCurrentExpertJobStoreRepair(session *gameSession, opcode
 	cancel()
 	s.expertJobStoreOpMu.Unlock()
 	if err != nil {
-		return s.sendGameUpperFailure(session, opcode, currentExpertJobRepairError(err))
+		return s.sendGameUpperFailure(session, opcode, currentExpertJobRepairErrorForOpcode(opcode, err))
 	}
 	w := packetWriter{}
 	w.writeByte(1)
@@ -1026,21 +1083,34 @@ func (s *Service) commitCurrentDisjointerMachineUpgrade(ctx context.Context, ses
 // 并挂上 DNFBRIDGE_EXPERT_JOB_GOLD_SOURCE 开关（默认修正后行为，
 // `inventory_wallet` 一键回退到改动前的背包伪槽读法）。文件头有香港现场与 DB 证据。
 
-func currentExpertJobRepairError(err error) byte {
-	if errors.Is(err, dnfexpertjob.ErrMachineInvalid) {
+func currentExpertJobRepairErrorForOpcode(opcode uint16, err error) byte {
+	switch {
+	case errors.Is(err, dnfexpertjob.ErrInsufficientGold):
+		return 22 // op236 / op611 均为“所持金币不足”
+	case errors.Is(err, dnfexpertjob.ErrJobUnsupported):
+		if opcode == uint16(dnfenum.CmdPacketRepairExpertJobStore) {
+			return 8 // op611: 您没有副职业
+		}
 		return 60
+	case errors.Is(err, dnfexpertjob.ErrMachineInvalid):
+		if opcode == uint16(dnfenum.CmdPacketRepairExpertJobStore) {
+			return 19 // op611: 商店开设中，无法使用
+		}
+		return 60 // op236: 在商店开启状态下，无法修理
+	default:
+		return 22
 	}
-	return 22
+}
+
+func currentExpertJobRepairError(err error) byte {
+	return currentExpertJobRepairErrorForOpcode(uint16(dnfenum.CmdPacketRepairDisjointMachine), err)
 }
 
 func currentExpertJobUpgradeError(err error) byte {
-	if errors.Is(err, dnfexpertjob.ErrLevelTooLow) {
-		return 14
-	}
 	if errors.Is(err, dnfexpertjob.ErrInsufficientGold) {
-		return 22
+		return 22 // 所持金币不足
 	}
-	return 19
+	return 19 // 你目前的状态无法升级分解机（op240 不识别 14）
 }
 
 func currentExpertJobStoreStringContainsFold(values []string, needle string) bool {
@@ -1082,13 +1152,26 @@ func (s *Service) handleCurrentExpertJobStoreDisjoint(session *gameSession, opco
 	ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
 	result, err := s.commitCurrentExpertJobStoreDisjointBatch(ctx, session, store, requests)
 	cancel()
+	var closedStore *currentExpertJobStore
 	if err == nil {
 		s.updateCurrentExpertJobStoreMachine(store, result.Endurance, store.MachineGrade)
+		if result.Endurance <= 0 {
+			closedStore = s.removeCurrentExpertJobStore(store.OwnerCharacterID, store.OwnerSession)
+		}
 	}
 	s.expertJobStoreOpMu.Unlock()
 	if err != nil {
 		s.logGameEvent(session, "game-expert-job-store-disjoint-rejected", "reason", "asset_transaction_rejected", "owner_id", request.OwnerID, "slot", request.TargetSlot, "count", len(requests), "error", err)
-		return s.sendGameUpperFailure(session, opcode, currentExpertJobStoreError(err))
+		return s.sendGameUpperFailure(session, opcode, currentExpertJobDisjointStoreError(err))
+	}
+	if closedStore != nil {
+		defer func() {
+			if closedStore.OwnerSession != nil {
+				// 原生 NOTI 203 (DNF.exe 0x2033530): body={0, 0xBE} 弹窗“因耐久度为0，已关闭商店”并销毁店主本地分解机。
+				_ = s.sendGameUpperRawClass(closedStore.OwnerSession, currentExpertJobDisjointOwnerNotification, []byte{0, 0xBE}, 0)
+			}
+			s.broadcastCurrentExpertJobStoreClose(closedStore, true)
+		}()
 	}
 	if err := s.sendGameUpperRawClass(session, opcode, buildCurrentExpertJobStoreDisjointSuccessBody(request, result), dnfproto.DefaultChannelClassification); err != nil {
 		return err
@@ -1203,13 +1286,22 @@ func (s *Service) commitCurrentExpertJobStoreDisjointBatch(ctx context.Context, 
 					return dnfexpertjob.ErrExtractionInvalid
 				}
 				metadata.State = currentExpertJobEquipmentState(target)
+				if metadata.State == 1 {
+					kind, level := currentEquipmentAmplifyState(target)
+					metadata.AmplifyState, metadata.AmplifyLevel = currentDisjointAmplifyState(kind), level
+					// Keep the table-8 meteor route independently of the grade gate.
+					if metadata.Rarity == 3 && sceneInventoryExtraUint32(target.Extra, "chronicle_option_count", "chronicle_count") > 0 {
+						metadata.State = 2
+					}
+				}
 				plan, planErr := jobCatalog.PlanDisjointer(experience, grade, metadata, requesterCharacter.CharacterID == ownerCharacter.CharacterID, rand.IntN)
 				if planErr != nil {
 					return planErr
 				}
-				if endurance < plan.EnduranceReduction {
+				if plan.EnduranceReduction > 0 && endurance <= 0 {
 					return dnfexpertjob.ErrMachineEndurance
 				}
+				actualReduction := min(endurance, plan.EnduranceReduction)
 				requesterGold, ownerGold, feeErr := s.currentExpertJobSettleStoreFee(requesterCharacter, requesterInventory, ownerCharacter, ownerInventory, store.Cost)
 				if feeErr != nil {
 					return feeErr
@@ -1241,7 +1333,7 @@ func (s *Service) commitCurrentExpertJobStoreDisjointBatch(ctx context.Context, 
 					return err
 				}
 				result.EpicPieceDisplay = append(result.EpicPieceDisplay, currentDisjointEpicDisplayRow(pieceID, granted)...)
-				townConfig, err := loadCurrentDisjointPVFConfig(items.source)
+				townConfig, err := items.currentDisjointPVFConfig()
 				if err != nil {
 					return err
 				}
@@ -1267,8 +1359,8 @@ func (s *Service) commitCurrentExpertJobStoreDisjointBatch(ctx context.Context, 
 					ownerCharacter.Stats = make(map[string]int64)
 				}
 				ownerCharacter.Stats["expert_job_exp"] = plan.FinalExperience
-				ownerCharacter.Stats[currentExpertJobMachineEnduranceStat] = endurance - plan.EnduranceReduction
-				result.RequesterGold, result.OwnerGold, result.Endurance = requesterGold, ownerGold, endurance-plan.EnduranceReduction
+				ownerCharacter.Stats[currentExpertJobMachineEnduranceStat] = endurance - actualReduction
+				result.RequesterGold, result.OwnerGold, result.Endurance = requesterGold, ownerGold, endurance-actualReduction
 				result.Experience += plan.ExperienceGain
 				result.LevelChanged = result.LevelChanged || plan.LevelChanged
 				expectedEndurance = result.Endurance
@@ -1319,13 +1411,16 @@ func (s *Service) handleCurrentExpertJobStoreEnchant(session *gameSession, opcod
 			updatedStore = cloneCurrentExpertJobStore(live)
 		}
 		s.expertJobStoreMu.Unlock()
-		if result.Endurance == 0 {
+		if result.Endurance <= 0 {
 			closedStore = s.removeCurrentExpertJobStore(store.OwnerCharacterID, store.OwnerSession)
 		}
 	}
 	s.expertJobStoreOpMu.Unlock()
 	if err != nil {
-		return s.sendGameUpperFailure(session, opcode, currentExpertJobStoreError(err))
+		return s.sendGameUpperFailure(session, opcode, currentExpertJobEnchantStoreError(err))
+	}
+	if closedStore != nil {
+		defer s.broadcastCurrentExpertJobStoreClose(closedStore, true)
 	}
 	if menuSelf {
 		s.logGameEvent(session, "game-expert-job-menu-enchant-committed",
@@ -1351,9 +1446,6 @@ func (s *Service) handleCurrentExpertJobStoreEnchant(session *gameSession, opcod
 	}
 	if qualificationsChanged && closedStore == nil && updatedStore != nil {
 		s.broadcastCurrentExpertJobStoreUpdate(updatedStore)
-	}
-	if closedStore != nil {
-		s.broadcastCurrentExpertJobStoreClose(closedStore, true)
 	}
 	return nil
 }
@@ -1404,7 +1496,12 @@ func (s *Service) commitCurrentExpertJobStoreEnchant(ctx context.Context, sessio
 		}
 		upgradeCount := currentExpertJobEnchantUpgradeCount(card)
 		if resolution.CardItemID != card.ItemID || resolution.TargetKind != string(dungeonDropItemEquipment) || !currentExpertJobStoreStringContainsFold(resolution.AllowedEquipmentTypes, resolution.TargetEquipmentType) || (len(resolution.UpgradeCounts) > 0 && !currentExpertJobStoreIntContains(resolution.UpgradeCounts, int64(upgradeCount))) || (len(resolution.UpgradeCounts) == 0 && upgradeCount != 0) {
-			return dnfexpertjob.ErrExtractionInvalid
+			return dnfexpertjob.ErrEnchantTargetInvalid
+		}
+		// 先校验/结算商店手续费，再扣除配方材料（同事务回滚安全），确保缺金币时稳定返回 op601=10（手续费不足）。
+		requesterGold, ownerGold, feeErr := s.currentExpertJobSettleStoreFee(requesterCharacter, requesterInventory, ownerCharacter, ownerInventory, store.Cost)
+		if feeErr != nil {
+			return feeErr
 		}
 		// The requester supplies the card and recipe materials. Consume both
 		// within the same owner transaction, including fixed account slots.
@@ -1413,10 +1510,6 @@ func (s *Service) commitCurrentExpertJobStoreEnchant(ctx context.Context, sessio
 			Character: requesterCharacter, Inventory: requesterInventory, AccountInventory: warehouse,
 		}, plan.Recipe.Materials, 0); consumeErr != nil {
 			return consumeErr
-		}
-		requesterGold, ownerGold, feeErr := s.currentExpertJobSettleStoreFee(requesterCharacter, requesterInventory, ownerCharacter, ownerInventory, store.Cost)
-		if feeErr != nil {
-			return feeErr
 		}
 		if plan.Success {
 			dnfrepo.AddBattlePassCounter(requesterCharacter, 27, -1, 1, s.gameplayNow())
@@ -1451,7 +1544,7 @@ func (s *Service) currentExpertJobEnteredStore(session *gameSession, ownerID uin
 	s.expertJobStoreMu.Lock()
 	defer s.expertJobStoreMu.Unlock()
 	store := s.expertJobStores[ownerID]
-	if !visitorOK || visitor.Session != session || s.expertJobVisitors[session] != ownerID || store == nil || store.Kind != kind || store.OwnerSession == nil || store.TownID != visitor.TownID || store.AreaID != visitor.AreaID {
+	if !visitorOK || visitor.Session != session || s.expertJobVisitors[session] != ownerID || store == nil || store.Kind != kind || store.OwnerSession == nil || store.Endurance <= 0 || store.TownID != visitor.TownID || store.AreaID != visitor.AreaID || store.ChannelID != visitor.ChannelID || store.Instance != visitor.Instance {
 		return nil, false
 	}
 	return cloneCurrentExpertJobStore(store), true

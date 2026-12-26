@@ -244,7 +244,7 @@ func TestPhase2BroadcastCurrentGuildMembersDispatchesAsyncAndDefersInDungeon(t *
 func TestPhase2BroadcastCurrentGuildMembersRecoversAfterQueueFull(t *testing.T) {
 	s, peers, repos, _ := guildPresenceFixture(t)
 	peer := peers[0]
-	peer.guild.memberListRequested = true
+	s.markCurrentGuildMemberListRequested(peer, 140)
 	peer.conn.(*bufferConn).write.Reset()
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -361,7 +361,7 @@ func TestPhase2BroadcastCurrentGuildMembersRecoversAfterRetriesExhausted(t *test
 
 	s, peers, repos, _ := guildPresenceFixture(t)
 	peer := peers[0]
-	peer.guild.memberListRequested = true
+	s.markCurrentGuildMemberListRequested(peer, 140)
 	peer.conn.(*bufferConn).write.Reset()
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -495,7 +495,7 @@ func TestPhase2BroadcastCurrentGuildMembersNoLostWakeupWhenQueueDrainsBeforePend
 
 	s, peers, repos, _ := guildPresenceFixture(t)
 	peer := peers[0]
-	peer.guild.memberListRequested = true
+	s.markCurrentGuildMemberListRequested(peer, 140)
 	peer.conn.(*bufferConn).write.Reset()
 
 	ctx, cancel := context.WithCancel(context.Background())

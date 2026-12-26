@@ -2,8 +2,9 @@ package expertjob
 
 import (
 	"errors"
-	"math"
+	"fmt"
 
+	dnfdisjoint "longheng.io/server/internal/modules/dnf/disjoint"
 	dnfpvf "longheng.io/server/internal/modules/dnf/pvf"
 )
 
@@ -30,6 +31,9 @@ type DisjointerSelectionRule struct {
 }
 
 type DisjointerConfig struct {
+	systemMultipliers    []float64
+	systemItems          [][]uint32
+	systemConsts         []dnfdisjoint.AdditionalConst
 	InitialEndurance     int64
 	MaximumStoreCharge   int64
 	GiveUpCosts          []int64
@@ -79,52 +83,49 @@ type DisjointerPlan struct {
 	LevelChanged       bool
 }
 
-func (c *Catalog) PlanDisjointer(experience int64, machineGrade int, equipment EquipmentMetadata, selfService bool, rng RandomFunc) (DisjointerPlan, error) {
+func (c *Catalog) PlanDisjointer(experience int64, machineGrade int, equipment EquipmentMetadata, selfService bool, random RandomFunc) (DisjointerPlan, error) {
 	config, ok := c.Disjointer()
-	if !ok || machineGrade <= 0 {
+	if !ok || machineGrade <= 0 || machineGrade > 11 {
 		return DisjointerPlan{}, ErrMachineInvalid
 	}
-	rule, found := config.Results[disjointerResultKey{machineGrade - 1, equipment.Rarity, equipment.State}]
-	if !found && equipment.State == 1 {
+	amplified := equipment.State == 1 || equipment.AmplifyState != AmplifyNone
+	if amplified && machineGrade < 4 {
 		return DisjointerPlan{}, ErrMachineGradeTooLow
 	}
+	// Only red purple uses table 6. Higher rarities retain the ordinary
+	// core (or table 8 for an artifact with chronicle options).
+	state := equipment.State
+	if amplified {
+		switch {
+		case equipment.Rarity == 2:
+			state = 1
+		case state != 2 || equipment.Rarity != 3:
+			state = 0
+		}
+	}
+	rule, found := config.Results[disjointerResultKey{machineGrade - 1, equipment.Rarity, state}]
 	if !found || rule.ItemID <= 0 || rule.Multiplier <= 0 || config.BaseConst <= 0 {
 		return DisjointerPlan{}, ErrExtractionInvalid
 	}
-	random := randomSource(RandomFunc(rng))
-	equipmentGrade := equipment.Grade
-	if equipmentGrade <= 0 {
-		equipmentGrade = equipment.Level
-	}
-	adjustedSellGold := math.Max(1, math.Floor(float64(max(int64(1), equipment.SellGold))*1.1))
-	baseQuantity := math.Max(1, math.Floor(adjustedSellGold*rule.Multiplier/config.BaseConst))
-	if math.IsNaN(baseQuantity) || math.IsInf(baseQuantity, 0) || baseQuantity > math.MaxUint32 {
-		return DisjointerPlan{}, ErrExtractionInvalid
-	}
-	base := int64(baseQuantity)
-	base, criticalChance, err := groupDisjointerTierBonus(config, machineGrade, equipmentGrade, equipment.WarriorsDungeon, rule, base)
+	tier := disjointerTierFor(machineGrade, equipment.Rarity)
+	clear, err := config.clearQuantity(equipment, rule, tier, random)
 	if err != nil {
 		return DisjointerPlan{}, err
 	}
-	plan := DisjointerPlan{Materials: []RecipeEntry{{rule.ItemID, base}}}
-	// Aiken equipment uses the normal additional-material table at every grade.
-	// Ordinary equipment retains the machine's configured critical probability.
-	bigWin := !equipment.WarriorsDungeon && random.Intn(10000) < criticalChance*100
-	table := rule.AdditionalTable
-	selections := config.AdditionalResults
-	if bigWin {
-		table = rule.BigWinTable
-		selections = config.BigWinResults
-	}
-	if selected, selectedOK := selectDisjointerRule(selections[table], equipmentGrade, random); selectedOK {
-		quantity := int64(1)
-		if selected.CountDivisor > 0 {
-			quantity = int64(math.Floor(float64(equipmentGrade) / selected.CountDivisor))
-			if quantity < 1 {
-				quantity = 1
-			}
+	plan := DisjointerPlan{Materials: []RecipeEntry{{rule.ItemID, clear}}}
+	if state != 1 {
+		if err := config.addCoreAndGold(&plan, equipment, rule, tier, random); err != nil {
+			return DisjointerPlan{}, err
 		}
-		plan.Materials = mergeEntry(plan.Materials, RecipeEntry{selected.ItemID, quantity})
+	}
+	if amplified && equipment.Rarity >= 2 {
+		extra := RecipeEntry{3242, 1}
+		if equipment.AmplifyState == AmplifyPurified {
+			extra.Count += int64(min(14, max(0, equipment.AmplifyLevel)))
+		} else if random.Intn(100) < 30 {
+			extra.ItemID = 3245
+		}
+		plan.Materials = mergeEntry(plan.Materials, extra)
 	}
 	if selfService && equipment.Rarity > 1 && config.SelfServiceItemID > 0 && config.SelfServiceItemCount > 0 && random.Intn(100) < config.SelfServiceChance {
 		plan.Materials = mergeEntry(plan.Materials, RecipeEntry{config.SelfServiceItemID, config.SelfServiceItemCount})
@@ -165,7 +166,7 @@ func PlanMachineRepair(gold, currentEndurance int64, rule RepairRule) (MachineRe
 		cost = gold - gold%unit
 		repaired := cost / unit
 		if cost <= 0 || repaired <= 0 {
-			return MachineRepairPlan{}, ErrMachineInvalid
+			return MachineRepairPlan{}, ErrInsufficientGold
 		}
 		current = min(rule.MaxEndurance, current+repaired)
 	} else {
@@ -252,6 +253,9 @@ func (c *Catalog) loadDisjointerConfig() (*DisjointerConfig, error) {
 	if err := parseDisjointerSelections(doc.Numbers("big win result"), config.BigWinResults); err != nil {
 		return nil, err
 	}
+	if err := config.loadSystemDisjoint(c.source); err != nil {
+		return nil, err
+	}
 	repairs := doc.Ints("endurance repair cost")
 	if len(repairs) == 0 || len(repairs)%2 != 0 {
 		return nil, errors.New("disjointer repair rules are invalid")
@@ -327,24 +331,32 @@ func parseInt64Pairs(values []int64, target map[int]int64) error {
 	return nil
 }
 
-func selectDisjointerRule(values []DisjointerSelectionRule, grade int, rng randomSource) (DisjointerSelectionRule, bool) {
-	total := 0
-	eligible := make([]DisjointerSelectionRule, 0, len(values))
-	for _, value := range values {
-		if grade >= value.MinimumGrade && grade <= value.MaximumGrade {
-			eligible = append(eligible, value)
-			total += value.Weight
+// System rows are authoritative when present. Small EXJ-only fixtures have
+// no system document. Never fall back after finding a corrupt archive entry.
+func (c *DisjointerConfig) loadSystemDisjoint(source dnfpvf.Source) error {
+	const path = "etc/disjoint.etc"
+	text, err := source.ReadText(path)
+	if err != nil {
+		if index, ok := source.(interface{ FindFileIndex(string) int }); ok && index.FindFileIndex(path) >= 0 {
+			return fmt.Errorf("read %s: %w", path, err)
+		}
+		return nil
+	}
+	doc, err := dnfpvf.Parse(path, text)
+	if err != nil {
+		return err
+	}
+	cubes := doc.Numbers("cube creation const")
+	items := dnfdisjoint.ParseAdditional(doc.Ints("additional result"))
+	constants := dnfdisjoint.ParseAdditionalConsts(doc.Numbers("additional result const"), items)
+	if len(items) == 0 || len(cubes) != len(items)+1 || cubes[0] <= 0 || constants == nil {
+		return errors.New("invalid system disjoint tables")
+	}
+	for rarity, row := range items {
+		if cubes[rarity+1] <= 0 || len(row) > 0 && (constants[rarity].NormalDivisor <= 0 || constants[rarity].GreatDivisor <= 0) {
+			return fmt.Errorf("invalid system disjoint rarity %d", rarity)
 		}
 	}
-	if total <= 0 {
-		return DisjointerSelectionRule{}, false
-	}
-	roll := rng.Intn(total)
-	for _, value := range eligible {
-		if roll < value.Weight {
-			return value, true
-		}
-		roll -= value.Weight
-	}
-	return DisjointerSelectionRule{}, false
+	c.BaseConst, c.systemMultipliers, c.systemItems, c.systemConsts = cubes[0], cubes[1:], items, constants
+	return nil
 }

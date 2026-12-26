@@ -60,10 +60,11 @@ type runtimeRaidBattle struct {
 	MemberClears         map[uint16]uint32
 	MemberLives          map[currentRaidMemberRun]currentRaidMemberLife
 	PhaseDeaths      [2]uint32
-	PhaseCoins       [2]uint32
-	RunCoins         map[string]uint32
-	RunMonsterStatus map[string]raid.MonsterStatusReport
-	BuffSpecs        map[byte]raid.RaidBuffSpec
+	PhaseCoins            [2]uint32
+	RunCoins              map[string]uint32
+	RunMonsterStatus      map[string]raid.MonsterStatusReport
+	RunMonsterBroadcastAt map[string]time.Time
+	BuffSpecs             map[byte]raid.RaidBuffSpec
 	ActiveBuffs          map[byte]raid.RaidBuffEntry
 	ProgressVersion      uint64
 	fiendWarClockVersion uint64 // last progress revision published by the periodic clock
@@ -462,7 +463,7 @@ func (s *Service) sendCurrentRaidBattleState(session *gameSession, state runtime
 		return nil
 	}
 	b := state.Battle
-	if b == nil || !state.Started || !s.currentRaidAuthenticated(session) || runtimeRaidMemberIndex(state, session.selectedCharacterID) < 0 {
+	if b == nil || !state.Started || runtimeRaidMemberIndex(state, session.selectedCharacterID) < 0 {
 		return fmt.Errorf("raid battle projection owner unavailable")
 	}
 	if b.MemberAccounts[session.selectedCharacterID] != s.accountIDForSession(session) {
@@ -471,6 +472,9 @@ func (s *Service) sendCurrentRaidBattleState(session *gameSession, state runtime
 	if b.FiendWar != nil {
 		session.raidProjection.mu.Lock()
 		defer session.raidProjection.mu.Unlock()
+		if !s.currentRaidProjectionAuthenticatedLocked(session, state, false, false) {
+			return fmt.Errorf("raid battle projection owner unavailable")
+		}
 		latest, err := s.latestCurrentRaidProjectionState(session, state)
 		if err != nil {
 			return err
@@ -479,6 +483,9 @@ func (s *Service) sendCurrentRaidBattleState(session *gameSession, state runtime
 	}
 	session.raidProjection.mu.Lock()
 	defer session.raidProjection.mu.Unlock()
+	if !s.currentRaidProjectionAuthenticatedLocked(session, state, false, false) {
+		return fmt.Errorf("raid battle projection owner unavailable")
+	}
 	if session.raidProjection.failed {
 		return fmt.Errorf("raid projection transport previously failed")
 	}

@@ -58,7 +58,8 @@ func (s *Service) observeCurrentPVPWinPose(g *gameSession, body []byte) error {
 	ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
 	defer cancel()
 	state, err := pvp.RecordWinPose(ctx, repos, catalog, g.accountID, strconv.Itoa(int(g.selectedCharacterID)), pvp.WinPose{
-		MatchKey: fmt.Sprintf("pvp:%d:%d:%p", room.id, room.match.startedAt.UnixNano(), room.match), MissionID: id, Pose: body[2],
+		SyncGrade: s.syncCurrentPVPRank,
+		MatchKey:  fmt.Sprintf("pvp:%d:%d:%p", room.id, room.match.startedAt.UnixNano(), room.match), MissionID: id, Pose: body[2],
 		StartedAt: room.match.startedAt, CompletedAt: room.match.completedAt, ReportedAt: s.gameplayNow(),
 	})
 	if err != nil {
@@ -78,6 +79,26 @@ func (s *Service) observeCurrentPVPWinPose(g *gameSession, body []byte) error {
 	}
 	if err := s.sendGameUpperRawClass(g, 14, buildCurrentItemUpdateBody(0, []currentItemListEntry{currentPVPEmblemWalletEntry(statU32(state.Character, pvp.EmblemsKey, 0))}), 0); err != nil {
 		return err
+	}
+	if state.PrivateConvertAdvanced {
+		if err := s.sendCurrentPVPPrivateConvertProgress(g, state.Snapshot, state.PrivateConvertJustReached); err != nil {
+			return err
+		}
+	}
+	if state.ExperienceDelta > 0 {
+		cert, err := buildCurrentPVPCertification(state.Snapshot, catalog)
+		if err != nil {
+			return err
+		}
+		if err := s.sendGameUpperRawClass(g, 48, cert, 0); err != nil {
+			return err
+		}
+		room.members[seat].grade = byte(state.Character.Stats[pvp.GradeKey])
+		if state.BeforeGrade != nil && int64(*state.BeforeGrade) != state.Character.Stats[pvp.GradeKey] {
+			if err := s.sendCurrentPVPGradeRefresh(g, state.Character); err != nil {
+				return err
+			}
+		}
 	}
 	room.match.settled[seat] = &state.Snapshot
 	room.members[seat].currencySlot2 = statU32(state.Character, pvp.EmblemsKey, 0)

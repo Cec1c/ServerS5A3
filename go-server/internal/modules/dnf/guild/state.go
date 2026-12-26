@@ -617,6 +617,25 @@ func SortedMembers(guild *Guild) []Member {
 	for _, member := range guild.Members {
 		values = append(values, member)
 	}
+	return sortMembers(values)
+}
+
+// SortedOnlineMembers uses the same ordering as the full roster without
+// allocating or sorting offline rows. Channels come from the live session view.
+func SortedOnlineMembers(guild *Guild, channels map[string]byte) []Member {
+	if guild == nil {
+		return nil
+	}
+	values := make([]Member, 0, min(len(channels), len(guild.Members)))
+	for id := range channels {
+		if member, ok := guild.Members[id]; ok && member.CharacterID == id {
+			values = append(values, member)
+		}
+	}
+	return sortMembers(values)
+}
+
+func sortMembers(values []Member) []Member {
 	sort.Slice(values, func(i, j int) bool {
 		if values[i].Grade != values[j].Grade {
 			return values[i].Grade < values[j].Grade

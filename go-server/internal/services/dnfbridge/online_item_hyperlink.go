@@ -10,9 +10,10 @@ import (
 )
 
 const (
-	currentItemHyperlinkNotifyOpcode = uint16(370)
-	currentItemHyperlinkItemSize     = 148
-	currentItemHyperlinkItemLimit    = 5
+	currentItemHyperlinkNotifyOpcode     = uint16(370)
+	currentRaidItemHyperlinkNotifyOpcode = uint16(372)
+	currentItemHyperlinkItemSize         = 148
+	currentItemHyperlinkItemLimit        = 5
 	// The current class0/370 DSTR reader has capacity 256 including its terminator.
 	currentItemHyperlinkMessageLimit = 255
 )
@@ -43,7 +44,12 @@ func decodeCurrentItemHyperlinkRequest(body []byte) (currentItemHyperlinkRequest
 		Reserved:    binary.LittleEndian.Uint32(body[3:7]),
 	}
 	messageLength := binary.LittleEndian.Uint32(body[7:11])
-	if (request.MessageType != currentAreaChatMessageType && request.MessageType != currentGuildChatType) || request.Reserved != 0 ||
+	switch request.MessageType {
+	case currentAreaChatMessageType, currentPartyChatType, currentGuildChatType, currentRaidChatType, currentRaidLeaderChatType:
+	default:
+		return currentItemHyperlinkRequest{}, errCurrentItemHyperlinkBodyInvalid
+	}
+	if request.Reserved != 0 ||
 		messageLength == 0 || messageLength > currentItemHyperlinkMessageLimit {
 		return currentItemHyperlinkRequest{}, errCurrentItemHyperlinkBodyInvalid
 	}
@@ -94,9 +100,18 @@ func (s *Service) handleCurrentItemHyperlinkMessage(session *gameSession, typ ui
 		s.logGameEvent(session, "game-item-hyperlink-request-rejected", "body_len", len(body), "error", err)
 		return s.sendGameUpperFailure(session, typ, 1)
 	}
-	if request.MessageType == currentGuildChatType {
+	switch request.MessageType {
+	case currentGuildChatType:
 		return s.handleCurrentGuildChatMessage(session, typ, currentPeerChatRequest{
 			MessageType: currentGuildChatType, Message: request.Message,
+		}, request.Items)
+	case currentPartyChatType:
+		return s.handleCurrentPartyChatMessage(session, typ, currentPeerChatRequest{
+			MessageType: currentPartyChatType, Message: request.Message,
+		}, request.Items)
+	case currentRaidChatType, currentRaidLeaderChatType:
+		return s.handleCurrentRaidChatMessage(session, typ, currentPeerChatRequest{
+			MessageType: request.MessageType, TargetID: request.Hint, Message: request.Message,
 		}, request.Items)
 	}
 	identity, bound := s.boundGameSessionCharacterSnapshot(session)

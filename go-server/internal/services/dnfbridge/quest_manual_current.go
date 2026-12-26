@@ -58,7 +58,7 @@ func currentQuestManualEligibility(character dnfrepo.CharacterRecord) (dnfquest.
 	if cutoff > currentAutoCompleteMainQuestMaxLevel {
 		cutoff = currentAutoCompleteMainQuestMaxLevel
 	}
-	return dnfquest.CharacterEligibility{Level: character.Level, Job: int(job), GrowType: characterGrowTypeInt(character)}, cutoff, ok && cutoff > 0
+	return dnfquest.EligibilityForCharacter(character, int(job), characterGrowTypeInt(character)), cutoff, ok && cutoff > 0
 }
 
 func (s *Service) handleCurrentQuestManualCheck(session *gameSession, body []byte) error {

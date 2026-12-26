@@ -166,6 +166,29 @@ func (s *Service) settleCurrentPVPTotal(room *currentPVPRoom) error {
 		if err != nil {
 			return err
 		}
+		// Total settlement owns only account/character stores. Reconcile each
+		// changed actor from live stats before publication. The team receipt
+		// makes retrying a failed quest write safe.
+		for i, ch := range state.Characters {
+			if ch.Stats[dnfpvp.GradeKey] == state.Before[i].Stats[dnfpvp.GradeKey] {
+				continue
+			}
+			if repos.CharacterSettlement == nil {
+				return fmt.Errorf("total-match quest settlement missing")
+			}
+			if err := repos.CharacterSettlement.WithinCharacterSettlement(ctx, ch.CharacterID, func(tx repo.Group) error {
+				live, found, err := tx.Character.Load(ctx, ch.CharacterID)
+				if err != nil {
+					return err
+				}
+				if !found || live.AccountID != ch.AccountID {
+					return fmt.Errorf("total-match quest owner mismatch")
+				}
+				return s.syncCurrentPVPRank(ctx, tx, live, room.match.completedAt)
+			}); err != nil {
+				return err
+			}
+		}
 		state.Rewards, err = s.grantCurrentPVPTotalTargets(ctx, repos, catalog, member.session)
 		if err != nil {
 			return err
@@ -191,7 +214,7 @@ func (s *Service) publishCurrentPVPTotalResults(room *currentPVPRoom) error {
 		return err
 	}
 	for seat, member := range room.members {
-		if member == nil {
+		if member == nil || room.match.disconnected[seat] {
 			continue
 		}
 		state, stage := room.match.total.settled[seat], &room.match.resultStage[seat]
@@ -237,6 +260,16 @@ func (s *Service) publishCurrentPVPTotalResults(room *currentPVPRoom) error {
 				return err
 			}
 			*stage = 4
+		}
+		if *stage == 4 {
+			for i, ch := range state.Characters {
+				if ch.CharacterID == strconv.Itoa(int(member.characterID)) && ch.Stats[dnfpvp.GradeKey] != state.Before[i].Stats[dnfpvp.GradeKey] {
+					if err := s.sendCurrentPVPGradeRefresh(member.session, ch); err != nil {
+						return err
+					}
+				}
+			}
+			*stage = 5
 		}
 	}
 	for seat, member := range room.members {

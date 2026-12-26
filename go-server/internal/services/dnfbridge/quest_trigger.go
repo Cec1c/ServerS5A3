@@ -347,10 +347,13 @@ func (s *Service) handleCurrentSetQuestTrigger(session *gameSession, body []byte
 			}
 		}
 	}
-	result, err := owner.ApplySetTrigger(ctx, dnfquest.NewTriggerCommand(alignedcmd.Request{
+	result, err := owner.ApplySetTriggerWithCatalog(ctx, dnfquest.NewTriggerCommand(alignedcmd.Request{
 		AccountID:           s.accountIDForSession(session),
 		SelectedCharacterID: session.selectedCharacterID,
-	}, request))
+	}, request), catalog)
+	if err == dnfquest.ErrPVPRankRequired {
+		return s.sendGameUpperFailure(session, uint16(dnfenum.CmdPacketSetQuestTrigger), 22)
+	}
 	if err != nil {
 		s.logGameEvent(session, "game-upper-set-quest-trigger-blocked",
 			"quest_id", request.QuestID,
@@ -368,6 +371,10 @@ func (s *Service) handleCurrentSetQuestTrigger(session *gameSession, body []byte
 			"progress", result.ProgressValue,
 			"reason", "quest_trigger_result_not_acknowledgeable")
 		return s.sendGameUpperFailure(session, uint16(dnfenum.CmdPacketSetQuestTrigger), 22)
+	}
+	if result.RankEcho {
+		// Always recheck the next rank trigger: a loss may demote the actor.
+		return s.sendCurrentSetQuestTriggerSuccess(session, request, result, "authoritative_pvp_rank")
 	}
 	if result.EchoOnly {
 		if err := s.sendCurrentSetQuestTriggerSuccess(

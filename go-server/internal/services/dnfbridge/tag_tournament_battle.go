@@ -281,7 +281,7 @@ func (s *Service) syncCurrentTagTournamentRoundLocked(p *gameSession, runtime *r
 	if runtime == nil || p.dungeon.runtime != runtime || runtime.Session == nil || runtime.AccountID != p.accountID || runtime.Character.CharacterID != strconv.Itoa(int(p.selectedCharacterID)) || runtime.Dungeon.ID != int64(b.plan.DungeonID) || runtime.Session.Snapshot().Run.DungeonID != int64(b.plan.DungeonID) {
 		return true, fmt.Errorf("帝国竞技场地图运行时不属于当前挑战")
 	}
-	scene, ok := runtime.Session.Scene()
+	scene, ok := runtime.Session.RuntimeScene()
 	if !ok {
 		return true, fmt.Errorf("帝国竞技场当前地图缺少权威场景")
 	}

@@ -2,6 +2,7 @@ package inventory
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -52,8 +53,12 @@ func (o *Owner) sortAccountCargo(ctx context.Context, cmd Command) (SortResult, 
 		if cmd.Category != 11 {
 			return nil
 		}
-		candidates, _ := sortCandidates(cargo.Slots, listTypeAccountCargo, 0, capacity-1)
+		candidates, lockedSlots := sortCandidates(cargo.Slots, listTypeAccountCargo, 0, capacity-1)
 		result.MovedCount = len(candidates)
+		targets := sortTargetSlots(0, capacity-1, lockedSlots)
+		if len(targets) < len(candidates) {
+			return fmt.Errorf("%w: candidates=%d targets=%d", ErrSortLockSlotMismatch, len(candidates), len(targets))
+		}
 		sort.SliceStable(candidates, func(i, j int) bool {
 			if candidates[i].kind != candidates[j].kind {
 				return candidates[i].kind < candidates[j].kind
@@ -64,7 +69,7 @@ func (o *Owner) sortAccountCargo(ctx context.Context, cmd Command) (SortResult, 
 			return candidates[i].slot < candidates[j].slot
 		})
 		for i, candidate := range candidates {
-			if candidate.slot != int16(i) {
+			if candidate.slot != targets[i] {
 				result.Changed = true
 				break
 			}
@@ -76,7 +81,7 @@ func (o *Owner) sortAccountCargo(ctx context.Context, cmd Command) (SortResult, 
 			delete(cargo.Slots, slotKey(listTypeAccountCargo, candidate.slot))
 		}
 		for i, candidate := range candidates {
-			cargo.Slots[slotKey(listTypeAccountCargo, int16(i))] = candidate.stack
+			cargo.Slots[slotKey(listTypeAccountCargo, targets[i])] = candidate.stack
 		}
 		cargo.AccountID = accountID
 		cargo.UpdatedAt = time.Now()

@@ -287,7 +287,7 @@ func TestGuildTextNativeNoticeAndSelfMemo(t *testing.T) {
 	}
 	for _, peer := range p {
 		peer.conn.(*bufferConn).write.Reset()
-		peer.guild.memberListRequested = true
+		s.markCurrentGuildMemberListRequested(peer, 140)
 	}
 	memo := "一起冒险"
 	guildDispatch(t, s, p[1], 224, guildWireString(memo))

@@ -744,7 +744,7 @@ func (s *Service) registerHellPartyRewardDrops(
 		if reward.ItemID == 0 || reward.Amount == 0 {
 			continue
 		}
-		definition, err := request.dropCatalog.ResolveItem(reward.ItemID)
+		definition, err := request.dropCatalog.resolveNewMonsterDrop(reward.ItemID)
 		if err != nil {
 			return nil, err
 		}

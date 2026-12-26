@@ -184,6 +184,9 @@ func (s *Service) clearDepartedGuildSession(ctx context.Context, removed dnfguil
 	session.guild.pendingName, session.guild.promotion = "", ""
 	session.guild.nameChecked, session.guild.createCommitted, session.guild.memberListRequested = false, false, false
 	session.guild.memberListRequestedAt = time.Time{}
+	session.guild.memberListAll = false
+	session.guild.lastManagement = guildManagementCounts{}
+	session.guild.lastPresenceRefreshAt = time.Time{}
 	session.guild.lastMembershipRefreshAt = time.Time{}
 	session.guild.lastEssenceRefreshAt = time.Time{}
 	session.guild.lastDungeonRefreshAt = time.Time{}

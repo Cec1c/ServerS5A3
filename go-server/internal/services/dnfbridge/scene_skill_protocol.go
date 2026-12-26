@@ -8,6 +8,7 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 	darkcombo "longheng.io/server/internal/modules/dnf/darkknightcombo"
 	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
+	"longheng.io/server/internal/modules/dnf/skillcmd"
 )
 
 const (
@@ -56,7 +57,7 @@ func buildCurrentSceneSkillTreeWithCombo(record dnfrepo.SkillRecord, layout dnfr
 		skill = appendProtoVarint(skill, 3, uint64(state.Level))
 		// Current EXE skill field 4 is the optional per-skill command-customization
 		// byte vector also applied by op331. It is persisted by the skill owner
-		// under character:<id>:skill_commands; without it every login drops the
+		// per channel and page. Without it every login drops the
 		// player's custom direction+attack command back to the PVF default
 		// (operator report "技能操作指令无法更改"). Absent field = PVF default.
 		if children, isRoot := roots[skillID]; isRoot {
@@ -75,10 +76,10 @@ func buildCurrentSceneSkillTreeWithCombo(record dnfrepo.SkillRecord, layout dnfr
 	return tree, activeSlots, nil
 }
 
-func buildCurrentSceneSkillInfoBody(record dnfrepo.SkillRecord, layout dnfrepo.SkillLayout, commands map[uint16][]byte) ([]byte, []int, error) {
+func buildCurrentSceneSkillInfoBody(record dnfrepo.SkillRecord, layout dnfrepo.SkillLayout, commands skillcmd.SkillCommandsByTree) ([]byte, []int, error) {
 	return buildCurrentSceneSkillInfoBodyWithCombo(record, layout, commands, nil)
 }
-func buildCurrentSceneSkillInfoBodyWithCombo(record dnfrepo.SkillRecord, layout dnfrepo.SkillLayout, commands map[uint16][]byte, pages []darkcombo.Page) ([]byte, []int, error) {
+func buildCurrentSceneSkillInfoBodyWithCombo(record dnfrepo.SkillRecord, layout dnfrepo.SkillLayout, commands skillcmd.SkillCommandsByTree, pages []darkcombo.Page) ([]byte, []int, error) {
 	active := dnfrepo.ActiveSkillTree(record)
 	var message []byte
 	message = appendProtoVarint(message, 1, currentSkillInfoMessageType)
@@ -99,7 +100,7 @@ func buildCurrentSceneSkillInfoBodyWithCombo(record dnfrepo.SkillRecord, layout 
 				}
 			}
 		}
-		tree, slots, err := buildCurrentSceneSkillTreeWithCombo(profile, pageLayout, commands, roots)
+		tree, slots, err := buildCurrentSceneSkillTreeWithCombo(profile, pageLayout, commands[index], roots)
 		if err != nil {
 			return nil, nil, err
 		}

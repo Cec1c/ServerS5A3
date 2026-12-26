@@ -57,6 +57,9 @@ func validateCurrentCargoInsert(stack dnfrepo.ItemStack, list byte, definition d
 	if currentNPCShopItemLocked(stack) {
 		return fmt.Errorf("锁定装备不能存入账号金库")
 	}
+	if dnfrepo.IsSortLocked(stack) {
+		return fmt.Errorf("位置锁定物品不能存入账号金库")
+	}
 	if attach != "free" && attach != "account" && attach != "sealing" {
 		return fmt.Errorf("物品交易属性不能存入账号金库")
 	}

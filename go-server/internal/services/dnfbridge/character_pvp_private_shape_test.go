@@ -15,3 +15,23 @@ func TestPVPPrivateCreateShapeDoesNotCaptureOrdinaryOptions(t *testing.T) {
 		}
 	}
 }
+
+func TestOrdinaryCreateRequestDoesNotConsumePrivateIntentMarker(t *testing.T) {
+	for _, options := range [][]byte{
+		{0, 0, 0, 0, 0, 0, 255, 0},
+		{0, 0, 0, 0, 0, 0, 255, 0, 0},
+		{0, 0, 0, 0, 0, 0, 1, 0, 0},
+	} {
+		if ordinaryCreateRequestMatchesPVPPrivateIntent(options) {
+			t.Fatalf("ordinary options consumed private intent: %v", options)
+		}
+	}
+	for _, options := range [][]byte{
+		{0, 0, 0, 0, 0, 0, 0, 0},
+		{0, 0, 0, 0, 0, 0, 0, 0, 0},
+	} {
+		if !ordinaryCreateRequestMatchesPVPPrivateIntent(options) {
+			t.Fatalf("private fallback shape rejected: %v", options)
+		}
+	}
+}

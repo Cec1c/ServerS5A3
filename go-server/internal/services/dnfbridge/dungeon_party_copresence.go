@@ -155,7 +155,7 @@ func (s *Service) recordCurrentDungeonPartyRunKey(session *gameSession) bool {
 		session.dungeon.mu.Unlock()
 		return false
 	}
-	scene, ok := runtime.Session.Scene()
+	scene, ok := runtime.Session.RuntimeScene()
 	var raidEntry *currentRaidDungeonEntry
 	if runtime.raidEntry != nil {
 		copyEntry := *runtime.raidEntry
