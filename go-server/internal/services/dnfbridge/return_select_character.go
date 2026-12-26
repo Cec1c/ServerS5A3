@@ -86,6 +86,7 @@ func (s *Service) resetGameSessionForCharacterSelect(session *gameSession) (uint
 	s.closeCurrentExpertJobStoreSession(session, true)
 	s.cleanupUpgradeRoomSession(session)
 	s.retireCurrentLukeSessionRun(session)
+	s.releaseCurrentRaidParticipationSession(session)
 	closed := time.Now()
 	s.detachRuntimePartySession(session, "return_select_character")
 	partyDetached := time.Now()
@@ -114,6 +115,15 @@ func (s *Service) resetGameSessionForCharacterSelect(session *gameSession) (uint
 
 	s.lockCurrentCharacterBindingMutation(session, 0)
 	previousCharacterID := session.selectedCharacterID
+	var retiring boundGameSessionCharacter
+	wasCanonical := previousCharacterID != 0 && s.gameSessions[previousCharacterID] == session
+	if wasCanonical {
+		retiring = boundGameSessionCharacter{
+			session:    session,
+			character:  previousCharacterID,
+			generation: session.characterGeneration,
+		}
+	}
 	guildObservation := s.currentGuildPresenceObservationLocked(session, guildClock.Now())
 	if previousCharacterID != 0 && s.gameSessions[previousCharacterID] == session {
 		delete(s.gameSessions, previousCharacterID)
@@ -136,6 +146,9 @@ func (s *Service) resetGameSessionForCharacterSelect(session *gameSession) (uint
 	session.selectedCharacterID = 0
 	s.mu.Unlock()
 	session.dungeon.mu.Unlock()
+	if wasCanonical {
+		s.handleCurrentRaidReturnSelect(retiring)
+	}
 	identityCleared := time.Now()
 	s.persistCurrentGuildPresence(guildObservation)
 	presenceSaved := time.Now()
