@@ -64,7 +64,28 @@ func (s *Service) sendCurrentPVPDojoSkillMode(session *gameSession) error {
 	if character.AccountID != session.accountID {
 		return nil
 	}
-	return s.sendGameUpperRawClass(session, currentPVPDojoSkillStateMsgID, []byte{dnfpvp.DojoSkillMode(character)}, 0)
+	mode, err := loadEffectiveDojoSkillMode(ctx, repos, character)
+	if err != nil {
+		return err
+	}
+	return s.sendGameUpperRawClass(session, currentPVPDojoSkillStateMsgID, []byte{mode}, 0)
+}
+
+func loadEffectiveDojoSkillMode(ctx context.Context, repos dnfrepo.Group, character dnfrepo.CharacterRecord) (byte, error) {
+	if dnfpvp.DojoSkillMode(character) == 0 {
+		return 0, nil
+	}
+	if repos.Quest == nil {
+		return 0, fmt.Errorf("道场任务仓储不可用")
+	}
+	q, found, err := dnfrepo.LoadQuestStatesByIDs(ctx, repos.Quest, character.CharacterID, 2670, 2671, 2672, 2673, 2674, 2675, 2676, 2677, 2678)
+	if err != nil || !found {
+		return 0, err
+	}
+	if q.CharacterID != character.CharacterID {
+		return 0, fmt.Errorf("道场任务归属不符")
+	}
+	return dnfpvp.EffectiveDojoSkillMode(character, dnfrepo.QuestRecord{CharacterID: q.CharacterID, States: q.States, Progress: q.Progress, PlanningPartial: true}), nil
 }
 
 func (s *Service) currentPVPDojoSkillsActive(session *gameSession) (bool, error) {
@@ -90,7 +111,8 @@ func (s *Service) currentPVPDojoSkillsActive(session *gameSession) (bool, error)
 	if !found || character.AccountID != session.accountID {
 		return false, fmt.Errorf("道场技能角色归属不符")
 	}
-	return dnfpvp.DojoSkillMode(character) == 0, nil
+	mode, err := loadEffectiveDojoSkillMode(ctx, repos, character)
+	return err == nil && mode == 0, err
 }
 
 // 现用class0/1230处理器12EF240读取两页u8条数与槽位/技能/等级，
@@ -173,10 +195,11 @@ func (s *Service) sendCurrentPVPDojoSkillsBeforeTransition(ctx context.Context, 
 	if err != nil {
 		return err
 	}
-	if err := s.sendCurrentPVPDojoSkillMode(session); err != nil {
+	mode := dnfpvp.EffectiveDojoSkillMode(character, quests)
+	if err := s.sendGameUpperRawClass(session, currentPVPDojoSkillStateMsgID, []byte{mode}, 0); err != nil {
 		return err
 	}
-	s.logGameEvent(session, "道场独立技能初始化", "char_id", session.selectedCharacterID, "body_len", len(body), "mode", dnfpvp.DojoSkillMode(character))
+	s.logGameEvent(session, "道场独立技能初始化", "char_id", session.selectedCharacterID, "body_len", len(body), "mode", mode)
 	return s.sendGameUpperRawClass(session, 1230, body, 0)
 }
 
@@ -191,7 +214,8 @@ func (s *Service) sendCurrentPVPDojoSkillWindow(ctx context.Context, session *ga
 	if err != nil {
 		return err
 	}
-	record, err = s.repairCurrentSceneSkillLevelCaps(ctx, skillcmd.DojoRepositories(repos, session.accountID, character.CharacterID), character, record)
+	repos = skillcmd.DojoRepositories(repos, session.accountID, character.CharacterID)
+	record, err = s.repairCurrentSceneSkillLevelCaps(ctx, repos, character, record)
 	if err != nil {
 		return err
 	}

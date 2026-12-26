@@ -23,7 +23,7 @@ func (s *Service) commitCurrentFiendWarBossWindowLocked(session *gameSession, ru
 		(!isCurrentFiendWarChannel(session) && (runtime.raidEntry == nil || runtime.raidEntry.ChannelType != 42)) {
 		return apply()
 	}
-	scene, present := runtime.Session.Scene()
+	scene, present := runtime.Session.RuntimeScene()
 	if !present || !scene.Boss || !runtime.BossSet || scene.Coordinate != runtime.BossCoordinate {
 		return apply()
 	}

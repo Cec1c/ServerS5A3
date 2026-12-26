@@ -35,7 +35,7 @@ func (s *Service) saveNewCharacter(ctx context.Context, repos dnfrepo.Group, rec
 		if err != nil {
 			return fmt.Errorf("load character benefits: %w", err)
 		}
-		if policy.CharacterGold > 0 {
+		if policy.CharacterGold > 0 && !dnfpvp.IsPrivateCharacter(record) {
 			if record.Stats == nil {
 				record.Stats = make(map[string]int64)
 			}

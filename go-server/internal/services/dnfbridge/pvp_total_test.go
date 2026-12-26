@@ -41,22 +41,8 @@ func TestPVPTotalSelectionLoadingAndThreeLives(t *testing.T) {
 	room.members[1] = &currentPVPMember{session: b, characterID: 30}
 	room.members[2] = &currentPVPMember{session: viewer, characterID: 31}
 	room.seatState[1], room.seatState[2] = 2, 3
-	s.pvpTotalCatalog = pvpDailyTestCatalog()
+	seedTotalCombatants(t, s, room, a, b)
 	repos, _ := s.repositoryGroup()
-	for seat, p := range []*gameSession{a, b} {
-		if err := repos.Account.Save(context.Background(), repo.AccountRecord{AccountID: p.accountID}); err != nil {
-			t.Fatal(err)
-		}
-		team := &currentPVPTotalTeam{}
-		for i, id := range []int{int(p.selectedCharacterID), 40 + seat*3, 41 + seat*3} {
-			c := repo.CharacterRecord{CharacterID: strconv.Itoa(id), AccountID: p.accountID, Name: strconv.Itoa(id), Slot: i, Level: 90, Job: strconv.Itoa(i), Stats: map[string]int64{}}
-			if err := repos.Character.Save(context.Background(), c); err != nil {
-				t.Fatal(err)
-			}
-			team.snapshot.Team.Characters[i], team.snapshot.Characters[i] = c.CharacterID, c
-		}
-		room.members[seat].total = team
-	}
 	for _, p := range []*gameSession{a, b, viewer} {
 		if err := s.handleCurrentPVPTotalOrder(p, []byte{0}); err != nil {
 			t.Fatal(err)
@@ -199,6 +185,8 @@ func TestPVPTotalTimeoutExhaustsOnlyCurrentActorAndWatchdog(t *testing.T) {
 	room.members[1] = &currentPVPMember{session: b, characterID: 30}
 	room.seatState[1] = 2
 	b.pvpRoom = room
+	a.accountID, b.accountID = "pvp-29", "pvp-30"
+	seedTotalCombatants(t, s, room, a, b)
 	m := room.match.total
 	m.selected[0], m.selected[1] = 2, 0
 	m.loaded[0], m.loaded[1] = true, true
@@ -234,5 +222,25 @@ func TestPVPTotalTimeoutExhaustsOnlyCurrentActorAndWatchdog(t *testing.T) {
 	s.removeCurrentPVPMemberLocked(b, false)
 	if _, _, active := q.counts(); active != 0 {
 		t.Fatal("disconnect left total timer", active)
+	}
+}
+
+func seedTotalCombatants(t *testing.T, s *Service, room *currentPVPRoom, a, b *gameSession) {
+	t.Helper()
+	s.pvpTotalCatalog = pvpDailyTestCatalog()
+	repos, _ := s.repositoryGroup()
+	for seat, p := range []*gameSession{a, b} {
+		if err := repos.Account.Save(context.Background(), repo.AccountRecord{AccountID: p.accountID}); err != nil {
+			t.Fatal(err)
+		}
+		team := &currentPVPTotalTeam{}
+		for i, id := range []int{int(p.selectedCharacterID), 40 + seat*3, 41 + seat*3} {
+			c := repo.CharacterRecord{CharacterID: strconv.Itoa(id), AccountID: p.accountID, Name: strconv.Itoa(id), Slot: i, Level: 90, Job: strconv.Itoa(i), Stats: map[string]int64{}}
+			if err := repos.Character.Save(context.Background(), c); err != nil {
+				t.Fatal(err)
+			}
+			team.snapshot.Team.Characters[i], team.snapshot.Characters[i] = c.CharacterID, c
+		}
+		room.members[seat].total = team
 	}
 }

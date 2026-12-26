@@ -20,7 +20,8 @@ func consumeSingleQuestCoupon(inv *repo.InventoryRecord, c repo.CharacterRecord,
 		return fail()
 	}
 	grow, valid := repo.CharacterGrowTypeInDomain(c)
-	if err != nil || !valid || c.Level < in.Coupon.MinimumLevel || in.Coupon.MaximumLevel > 0 && c.Level > in.Coupon.MaximumLevel || d.LevelMin > c.Level || !definitionMatchesCharacter(d, CharacterEligibility{Level: c.Level, Job: job, GrowType: grow}) {
+	ch := EligibilityForCharacter(c, job, grow)
+	if err != nil || !valid || c.Level < in.Coupon.MinimumLevel || in.Coupon.MaximumLevel > 0 && c.Level > in.Coupon.MaximumLevel || d.LevelMin > c.Level || !pvpExposureAllows(d, ch) || !definitionMatchesCharacter(d, ch) {
 		return fail()
 	}
 	if normalizeQuestTag(d.Grade) != "epic" || d.DisableQuestClear || d.JobChangeQuest != 0 || normalizeQuestTag(d.Type) == "question" || d.ID == 649 || d.ID == 650 || d.IsEvent {

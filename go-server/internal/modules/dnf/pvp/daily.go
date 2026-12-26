@@ -44,12 +44,27 @@ type Mission struct {
 	JobTag                        string
 }
 
+type WarmupRewardBox struct {
+	MinRP  int64
+	ItemID int64
+}
+
+type WarmupStepReward struct {
+	Step   int64
+	ItemID int64
+	Count  int64
+}
+
 type Catalog struct {
 	Pools [4][]Mission
 	// Normal target cards are independent of the three daily pool indexes.
-	Normal           []Mission
-	ExperienceBounds []uint32
-	RatingRules      *RatingRules
+	Normal                  []Mission
+	ExperienceBounds        []uint32
+	MissionRewardExperience []uint32
+	RatingRules             *RatingRules
+	PrivateConvertTarget    uint32
+	WarmupBoxes             []WarmupRewardBox
+	WarmupStepRewards       map[int64]WarmupStepReward
 }
 
 // Load reads ordinary daily pools and normal target cards. Total-match
@@ -94,6 +109,20 @@ func loadCatalog(source pvf.Source, totalMatch bool) (*Catalog, error) {
 		poolTag, gradeTag, modeTag = "total match daily mission", "[total match daily]", "[total match mode]"
 	}
 	for _, section := range config.Sections {
+		if !totalMatch && section.Name == "mission reward exp table" {
+			if c.MissionRewardExperience != nil {
+				return nil, fmt.Errorf("duplicate mission reward exp table")
+			}
+			for _, v := range config.Tokens[section.Start:section.End] {
+				if v.Kind != pvf.TokenInt || v.Int < 0 || v.Int > math.MaxInt32 {
+					return nil, fmt.Errorf("invalid mission reward experience")
+				}
+				c.MissionRewardExperience = append(c.MissionRewardExperience, uint32(v.Int))
+			}
+			if len(c.MissionRewardExperience) != 21 {
+				return nil, fmt.Errorf("expected 21 mission reward experience grades")
+			}
+		}
 		if section.Name != poolTag {
 			continue
 		}
@@ -262,7 +291,79 @@ func loadCatalog(source pvf.Source, totalMatch bool) (*Catalog, error) {
 	if err != nil {
 		return nil, err
 	}
+	if !totalMatch {
+		c.WarmupBoxes = parseWarmupRewardBoxes(ref)
+		c.WarmupStepRewards = parseWarmupStepRewards(ref)
+	}
 	return c, nil
+}
+
+func parseWarmupRewardBoxes(ref *pvf.Document) []WarmupRewardBox {
+	if ref == nil {
+		return nil
+	}
+	var boxes []WarmupRewardBox
+	inSection := false
+	var pendingRP int64 = -1
+	for _, sec := range ref.Sections {
+		name := strings.ToLower(strings.TrimSpace(sec.Name))
+		switch name {
+		case "pvp warmup reward":
+			inSection = true
+		case "/pvp warmup reward":
+			inSection = false
+		case "rp":
+			if inSection {
+				for _, tok := range ref.Tokens[sec.Start:sec.End] {
+					if tok.Kind == pvf.TokenInt {
+						pendingRP = tok.Int
+						break
+					}
+				}
+			}
+		case "item index":
+			if inSection && pendingRP >= 0 {
+				for _, tok := range ref.Tokens[sec.Start:sec.End] {
+					if tok.Kind == pvf.TokenInt && tok.Int > 0 {
+						boxes = append(boxes, WarmupRewardBox{MinRP: pendingRP, ItemID: tok.Int})
+						pendingRP = -1
+						break
+					}
+				}
+			}
+		}
+	}
+	sort.Slice(boxes, func(i, j int) bool { return boxes[i].MinRP > boxes[j].MinRP })
+	return boxes
+}
+
+func parseWarmupStepRewards(ref *pvf.Document) map[int64]WarmupStepReward {
+	if ref == nil {
+		return nil
+	}
+	vals := ref.Ints("reward item by warm up step")
+	if len(vals) < 3 || len(vals)%3 != 0 {
+		return nil
+	}
+	out := make(map[int64]WarmupStepReward, len(vals)/3)
+	for i := 0; i < len(vals); i += 3 {
+		if vals[i] > 0 && vals[i+1] > 0 && vals[i+2] > 0 {
+			out[vals[i]] = WarmupStepReward{Step: vals[i], ItemID: vals[i+1], Count: vals[i+2]}
+		}
+	}
+	return out
+}
+
+func (c *Catalog) WarmupBoxForRP(rp int64) (int64, bool) {
+	if c == nil || len(c.WarmupBoxes) == 0 {
+		return 0, false
+	}
+	for _, box := range c.WarmupBoxes {
+		if rp >= box.MinRP {
+			return box.ItemID, true
+		}
+	}
+	return c.WarmupBoxes[len(c.WarmupBoxes)-1].ItemID, true
 }
 
 type Row struct {
@@ -270,16 +371,20 @@ type Row struct {
 	Progress, Target uint32
 }
 type Snapshot struct {
-	Character        repo.CharacterRecord
-	Day              int64
-	Rows             []Row
-	BeforeRows       []Row
-	ChangedRows      []Row
-	NormalRows       []Row
-	BeforeNormalRows []Row
-	EmblemsGranted   int64
-	ExperienceDelta  int64
-	BeforeGrade      *uint32
+	Character                 repo.CharacterRecord
+	Day                       int64
+	Rows                      []Row
+	BeforeRows                []Row
+	ChangedRows               []Row
+	NormalRows                []Row
+	BeforeNormalRows          []Row
+	EmblemsGranted            int64
+	ExperienceDelta           int64
+	BeforeGrade               *uint32
+	PrivateConvertCur         uint32
+	PrivateConvertMax         uint32
+	PrivateConvertAdvanced    bool
+	PrivateConvertJustReached bool
 }
 
 func dailyKey(tier int, field string) string { return "pvp_daily_" + strconv.Itoa(tier) + "_" + field }
@@ -348,6 +453,7 @@ func (c *Catalog) snapshot(character repo.CharacterRecord, now time.Time) (Snaps
 			stats[dailyKey(tier, "id")] = int64(chosen.ID)
 			stats[dailyKey(tier, "progress")] = 0
 			stats[dailyKey(tier, "paid")] = 0
+			stats[dailyKey(tier, "exp_paid")] = 0
 			stats[dailyKey(tier, "queued")] = 0
 			stats[dailyKey(tier, "streak")] = 0
 			stats[dailyKey(tier, "pose_mask")] = 0
@@ -367,6 +473,12 @@ func (c *Catalog) snapshot(character repo.CharacterRecord, now time.Time) (Snaps
 		return Snapshot{}, false, err
 	}
 	stats["pvp_daily_day"] = day
+	target := c.PrivateConvertTarget
+	if target == 0 {
+		target = DefaultPrivateConvertTarget
+	}
+	out.PrivateConvertCur = clampPrivateConvertProgress(stats, target)
+	out.PrivateConvertMax = target
 	return out, changed, nil
 }
 
@@ -452,13 +564,36 @@ func Prepare(ctx context.Context, repos repo.Group, catalog *Catalog, accountID,
 	return update(ctx, repos, catalog, accountID, characterID, now, nil)
 }
 
+// GradeSync updates active rank objectives in the existing settlement.
+type GradeSync func(context.Context, repo.Group, repo.CharacterRecord, time.Time) error
+
+// Only called on a new progress step. Preparing a snapshot must never replay
+// legacy completed rows, including the previous service day's last reward.
+func (c *Catalog) rewardDailyExperience(stats map[string]int64, tier int, row Row) (bool, bool, error) {
+	if row.Progress != row.Target || stats[dailyKey(tier, "exp_paid")] != 0 {
+		return false, false, nil
+	}
+	if len(c.MissionRewardExperience) > 0 {
+		grade := stats[GradeKey]
+		if grade < 0 || grade >= int64(len(c.MissionRewardExperience)) || len(c.ExperienceBounds) < 2 {
+			return false, false, fmt.Errorf("invalid PVP reward grade %d", grade)
+		}
+		c.addExperience(stats, int64(c.MissionRewardExperience[grade]))
+	}
+	stats[dailyKey(tier, "exp_paid")] = 1
+	_, _, advanced, reached := AdvancePrivateConvertProgress(stats, tier, c.PrivateConvertTarget)
+	return advanced, reached, nil
+}
+
 // Match carries facts from a validated ranked 1v1 or manual room. Reports are
 // admitted by the bridge only for assigned conditions in the current match.
 type Match struct {
+	SyncGrade              GradeSync
 	Key                    string
 	StartedAt, CompletedAt time.Time
 	Won, Draw              bool
 	Manual                 bool
+	Colosseum              bool
 	OpponentJob            int64
 	OpponentRP             int64
 	OpponentRated          bool
@@ -477,6 +612,7 @@ func update(ctx context.Context, repos repo.Group, catalog *Catalog, accountID, 
 		return Snapshot{}, fmt.Errorf("PVP state dependencies or identity missing")
 	}
 	var result Snapshot
+	var privateAdvanced, privateReached bool
 	err := repos.CharacterSettlement.WithinCharacterSettlement(ctx, characterID, func(tx repo.Group) error {
 		if tx.Character == nil {
 			return fmt.Errorf("PVP character repository missing")
@@ -545,6 +681,8 @@ func update(ctx context.Context, repos repo.Group, catalog *Catalog, accountID, 
 									advance = true
 								case "hereafter winning count":
 									advance = match.Won && !match.Draw
+								case "colosseum win":
+									advance = match.Colosseum && match.Won && !match.Draw
 								case "winning job":
 									for _, job := range m.Jobs {
 										advance = advance || (match.Won && !match.Draw && job == match.OpponentJob)
@@ -564,9 +702,21 @@ func update(ctx context.Context, repos repo.Group, catalog *Catalog, accountID, 
 									result.Rows[tier] = row
 									result.ChangedRows = append(result.ChangedRows, row)
 									stats[dailyKey(tier, "progress")] = int64(row.Progress)
+									advanced, reached, err := catalog.rewardDailyExperience(stats, tier, row)
+									if err != nil {
+										return err
+									}
+									privateAdvanced = privateAdvanced || advanced
+									privateReached = privateReached || reached
 								}
 							}
 						}
+					}
+				}
+				stats["pvp_result_experience_delta"] = stats[ExperienceKey] - stats["pvp_result_before_exp"]
+				if match.SyncGrade != nil && stats[GradeKey] != stats["pvp_result_before_grade"] {
+					if err := match.SyncGrade(ctx, tx, result.Character, now); err != nil {
+						return err
 					}
 				}
 				stats["pvp_result_ranked_win"] = 0
@@ -598,6 +748,14 @@ func update(ctx context.Context, repos repo.Group, catalog *Catalog, accountID, 
 				result.ChangedRows = append(result.ChangedRows, row)
 			}
 		}
+		target := catalog.PrivateConvertTarget
+		if target == 0 {
+			target = DefaultPrivateConvertTarget
+		}
+		result.PrivateConvertCur = clampPrivateConvertProgress(result.Character.Stats, target)
+		result.PrivateConvertMax = target
+		result.PrivateConvertAdvanced = privateAdvanced
+		result.PrivateConvertJustReached = privateReached
 		if changed {
 			return repo.SaveCharacterFields(ctx, tx.Character, result.Character, repo.CharacterFieldStats)
 		}

@@ -107,6 +107,39 @@ func TestParseMapKnownFieldsRepeatedSectionsAndRawPreservation(t *testing.T) {
 	}
 }
 
+func TestParseMapPrecomputesRuntimePolicyScalars(t *testing.T) {
+	doc := parseTestDocument(t, "map/runtime-policy.map", "[apc follow type]\n`follow`\n[agitwar area index]\n3\n[agit obejcts xpos reverse]\n1200\n")
+	parsed := ParseMap(7, "map/runtime-policy.map", doc)
+	if !parsed.APCFollow || parsed.AgitwarAreaIndex == nil || *parsed.AgitwarAreaIndex != 3 || parsed.AgitObjectsXPosReverse == nil || *parsed.AgitObjectsXPosReverse != 1200 {
+		t.Fatalf("runtime policy scalars=%+v", parsed)
+	}
+	if len(parsed.SourceSections) != 3 {
+		t.Fatalf("source sections=%d want 3", len(parsed.SourceSections))
+	}
+}
+
+func TestCloneMapCopiesAgitPracticeScalarPointers(t *testing.T) {
+	area, mirror := int64(3), int64(1200)
+	original := Map{AgitwarAreaIndex: &area, AgitObjectsXPosReverse: &mirror}
+	cloned := cloneMap(original)
+	if cloned.AgitwarAreaIndex == original.AgitwarAreaIndex || cloned.AgitObjectsXPosReverse == original.AgitObjectsXPosReverse {
+		t.Fatal("agit practice scalar pointers were shared")
+	}
+	*cloned.AgitwarAreaIndex = 7
+	*cloned.AgitObjectsXPosReverse = 2400
+	if *original.AgitwarAreaIndex != area || *original.AgitObjectsXPosReverse != mirror {
+		t.Fatal("mutating cloned agit practice scalars changed the original")
+	}
+}
+
+func TestParseMapMarksMalformedAgitPracticeScalars(t *testing.T) {
+	doc := parseTestDocument(t, "map/malformed-runtime-policy.map", "[agitwar area index]\n3 4\n[agitwar area index]\n5\n[agit obejcts xpos reverse]\n`bad`\n")
+	parsed := ParseMap(7, "map/malformed-runtime-policy.map", doc)
+	if !parsed.AgitPracticeMalformed {
+		t.Fatal("malformed agit practice sections were accepted")
+	}
+}
+
 func TestParseMapMalformedValuesKeepSourceAndReportDiagnostics(t *testing.T) {
 	doc := parseTestDocument(t, "map/bad.map", `
 [dungeon]

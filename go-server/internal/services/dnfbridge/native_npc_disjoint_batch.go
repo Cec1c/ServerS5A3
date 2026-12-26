@@ -2,6 +2,7 @@ package dnfbridge
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	dnfdisjoint "longheng.io/server/internal/modules/dnf/disjoint"
@@ -116,6 +117,11 @@ func commitNativeNPCDisjointRequests(ctx context.Context, owner *dnfdisjoint.Own
 			changed, accountDirty, ledgerDirty := false, false, false
 			for i, request := range requests {
 				plan, err := currentPlanDisjointItemSource(catalog, assets.Inventory, request.ListType, request.SourceSlot, resolve)
+				// A red item rejects the entire settlement. The existing replay
+				// path then returns the same failure for each original request.
+				if errors.Is(err, errCurrentDisjointAmplifyForbidden) {
+					return dnfdisjoint.Changes{}, err
+				}
 				if err != nil {
 					items[i].err = err
 					continue

@@ -389,3 +389,52 @@ func TestOwnerApplyMoneyWithdrawPersistsBothSides(t *testing.T) {
 		t.Fatalf("result = %+v", got)
 	}
 }
+
+func TestOwnerPrivateCharacterMoneyWithdrawRejectedButDepositAllowed(t *testing.T) {
+	ctx := context.Background()
+	repos := dnfrepomemory.NewMemoryGroup()
+	if err := repos.Account.Save(ctx, dnfrepo.AccountRecord{AccountID: "pvp-money", Metadata: map[string]string{
+		"account_cargo_gold":    "900",
+		"account_cargo_level":   "1",
+		"account_cargo_created": "true",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repos.Character.Save(ctx, dnfrepo.CharacterRecord{CharacterID: "83", AccountID: "pvp-money", Stats: map[string]int64{
+		dnfrepo.PVPPrivateCharacterKey: 1,
+		"gold":                         1000,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	owner, err := NewOwner(repos)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, fn := range map[string]func() error{
+		"plan withdraw": func() error {
+			_, err := owner.PlanMoney(ctx, MoneyCommand{AccountID: "pvp-money", SelectedCharacterID: 83, Direction: MoneyWithdraw, Amount: 100})
+			return err
+		},
+		"apply withdraw": func() error {
+			_, err := owner.ApplyMoney(ctx, MoneyCommand{AccountID: "pvp-money", SelectedCharacterID: 83, Direction: MoneyWithdraw, Amount: 100})
+			return err
+		},
+	} {
+		if err := fn(); err == nil {
+			t.Fatalf("%s unexpectedly succeeded", name)
+		}
+	}
+	if _, err := owner.PlanMoney(ctx, MoneyCommand{AccountID: "pvp-money", SelectedCharacterID: 83, Direction: MoneyDeposit, Amount: 100}); err != nil {
+		t.Fatalf("private deposit plan rejected: %v", err)
+	}
+	if _, err := owner.ApplyMoney(ctx, MoneyCommand{AccountID: "pvp-money", SelectedCharacterID: 83, Direction: MoneyDeposit, Amount: 100}); err != nil {
+		t.Fatalf("private deposit apply rejected: %v", err)
+	}
+
+	if err := repos.Character.Save(ctx, dnfrepo.CharacterRecord{CharacterID: "84", AccountID: "pvp-money", Stats: map[string]int64{"gold": 1000}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := owner.PlanMoney(ctx, MoneyCommand{AccountID: "pvp-money", SelectedCharacterID: 84, Direction: MoneyWithdraw, Amount: 100}); err != nil {
+		t.Fatalf("ordinary withdraw plan rejected: %v", err)
+	}
+}

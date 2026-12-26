@@ -40,7 +40,7 @@ func (u *mysqlMailboxAssetUnitOfWork) WithinAccountTradeMailbox(ctx context.Cont
 	router.lockReads = true
 	base := newMySQLGroupFromRouter(router, false)
 	base.Account.(*mysqlAccountStore).trackMetadataChanges = true
-	if len(ids) == 1 {
+	if len(ids) >= 1 {
 		base.Character.(*mysqlCharStore).trackStatChanges = true
 		enableInventoryDeltaTracking(base)
 	}

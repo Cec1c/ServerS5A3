@@ -57,7 +57,18 @@ func TestDailyStreakGroupsResetLossReplayAndServiceDay(t *testing.T) {
 
 func TestDailyPoseCommitsOnePosePerRankedWinAndOnePVFRound(t *testing.T) {
 	r, c, now := dailyCompleteFixture(t, "win pose", 1, 3)
+	c.MissionRewardExperience = []uint32{10000, 10000}
+	c.Pools[0][0].Target = 10
+	c.PrivateConvertTarget = 1
 	ctx := context.Background()
+	private, _, err := r.Character.Load(ctx, "29")
+	if err != nil {
+		t.Fatal(err)
+	}
+	private.Stats = map[string]int64{PrivateCharacterKey: 1}
+	if err := r.Character.Save(ctx, private); err != nil {
+		t.Fatal(err)
+	}
 	for i, pose := range []byte{0, 0, 1, 2} {
 		m := Match{Key: fmt.Sprint("pose", i), StartedAt: now.Add(time.Duration(i) * time.Minute), CompletedAt: now.Add(time.Duration(i)*time.Minute + time.Second), Won: true}
 		if _, err := Complete(ctx, r, c, "a", "29", m); err != nil {
@@ -78,6 +89,9 @@ func TestDailyPoseCommitsOnePosePerRankedWinAndOnePVFRound(t *testing.T) {
 		if err != nil || !got.Accepted || got.Rows[2].Progress != map[bool]uint32{false: 0, true: 1}[i == 3] {
 			t.Fatalf("姿态计数: %+v %v", got, err)
 		}
+		if i == 3 && (got.PrivateConvertCur != 1 || got.PrivateConvertMax != 1 || !got.PrivateConvertJustReached) {
+			t.Fatalf("转换进度没有返回最新值: cur=%d max=%d reached=%t", got.PrivateConvertCur, got.PrivateConvertMax, got.PrivateConvertJustReached)
+		}
 		p.Pose = (pose + 1) % 3
 		retry, err := RecordWinPose(ctx, r, c, "a", "29", p)
 		if err != nil || !retry.Replayed || retry.Accepted || !reflect.DeepEqual(got.Character.Stats, retry.Character.Stats) {
@@ -85,7 +99,7 @@ func TestDailyPoseCommitsOnePosePerRankedWinAndOnePVFRound(t *testing.T) {
 		}
 	}
 	ch, _, _ := r.Character.Load(ctx, "29")
-	if ch.Stats[EmblemsKey] != 100 || ch.Stats[dailyKey(2, "paid")] != 1 {
+	if ch.Stats[ExperienceKey] != 14000 || ch.Stats[GradeKey] != 1 || ch.Stats[dailyKey(2, "exp_paid")] != 1 || ch.Stats[EmblemsKey] != 100 || ch.Stats[dailyKey(2, "paid")] != 1 {
 		t.Fatal("PVF一轮未发且仅发100印章", ch.Stats)
 	}
 }

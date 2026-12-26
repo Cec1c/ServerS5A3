@@ -28,8 +28,8 @@ func TestSchemaComponentStartCreatesSchemaWhenEnabled(t *testing.T) {
 	if err := component.Start(context.Background()); err != nil {
 		t.Fatalf("start: %v", err)
 	}
-	if len(exec.statements) != 68 {
-		t.Fatalf("executed statements = %d, want 68", len(exec.statements))
+	if len(exec.statements) != 70 {
+		t.Fatalf("executed statements = %d, want 70", len(exec.statements))
 	}
 	for _, statement := range exec.statements {
 		if strings.Contains(statement, guildFingerprintTable) || strings.Contains(statement, "CREATE TRIGGER") {

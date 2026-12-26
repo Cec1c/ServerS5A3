@@ -875,3 +875,99 @@ func currentDarkKnightComboNativeTestCatalog(t *testing.T) *dnfskill.Table {
 	}
 	return catalog
 }
+
+func TestSeedMissingDarkKnightComboPagesPreservesPageZeroAndSeedsExpandedPageOne(t *testing.T) {
+	ctx := context.Background()
+	repositories := dnfrepomemory.NewMemoryGroup()
+	character := dnfrepo.CharacterRecord{CharacterID: "9739", AccountID: "account-1", Job: "9", Level: 90}
+	if err := repositories.Character.Save(ctx, character); err != nil {
+		t.Fatal(err)
+	}
+	source := initialEquipmentMemSource{
+		"skill/skilllist.lst": "9 `demonicswordman/skilllist.lst`\n",
+		"skill/demonicswordman/skilllist.lst": "1 `s1.skl`\n2 `s2.skl`\n3 `s3.skl`\n4 `s4.skl`\n5 `s5.skl`\n6 `s6.skl`\n7 `s7.skl`\n" +
+			"118 `comboset0.skl`\n119 `comboset1.skl`\n",
+		"skill/demonicswordman/s1.skl":        "[skill type]\n`active`\n",
+		"skill/demonicswordman/s2.skl":        "[skill type]\n`active`\n",
+		"skill/demonicswordman/s3.skl":        "[skill type]\n`active`\n",
+		"skill/demonicswordman/s4.skl":        "[skill type]\n`active`\n",
+		"skill/demonicswordman/s5.skl":        "[skill type]\n`active`\n",
+		"skill/demonicswordman/s6.skl":        "[skill type]\n`active`\n",
+		"skill/demonicswordman/s7.skl":        "[skill type]\n`active`\n",
+		"skill/demonicswordman/comboset0.skl": "[combo set]\n1 2 3 4 5 6 7\n[/combo set]\n",
+		"skill/demonicswordman/comboset1.skl": "[combo set]\n7 6 5 4 3 2 1\n[/combo set]\n",
+	}
+	catalog, err := buildSkillCatalogFromSource(ctx, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree0Skills := map[int64]dnfrepo.SkillState{
+		1: {Level: 20, Enabled: true}, 2: {Level: 20, Enabled: true}, 3: {Level: 20, Enabled: true},
+		4: {Level: 20, Enabled: true}, 5: {Level: 20, Enabled: true}, 6: {Level: 20, Enabled: true},
+		7: {Level: 20, Enabled: true}, 118: {Level: 1, Enabled: true}, 119: {Level: 1, Enabled: true},
+	}
+	tree1Skills := map[int64]dnfrepo.SkillState{
+		1: {Level: 1, Enabled: true}, 2: {Level: 1, Enabled: true}, 3: {Level: 1, Enabled: true},
+		4: {Level: 1, Enabled: true}, 5: {Level: 1, Enabled: true}, 6: {Level: 1, Enabled: true},
+		118: {Level: 1, Enabled: true}, 119: {Level: 1, Enabled: true},
+	}
+	record := dnfrepo.SkillRecord{
+		CharacterID: "9739",
+		Skills:      tree1Skills,
+		Trees: dnfrepo.SkillTreeState{
+			Expanded: true,
+			Active:   1,
+			Other:    dnfrepo.SkillProfile{Skills: tree0Skills},
+		},
+		Layouts: map[int]dnfrepo.SkillLayout{0: {0: 118, 1: 119}},
+	}
+	if err := repositories.Skill.Save(ctx, record); err != nil {
+		t.Fatal(err)
+	}
+	savedPage0 := darkcombo.Page{
+		Index: 0,
+		Roots: []darkcombo.Root{
+			{SkillID: 118, Children: []uint16{7, 5, 3}},
+			{SkillID: 119, Children: []uint16{6, 4}},
+		},
+	}
+	if err := darkcombo.SavePages(ctx, repositories.Settings, "9739", []darkcombo.Page{savedPage0}, time.Unix(1, 0)); err != nil {
+		t.Fatal(err)
+	}
+	service := &Service{
+		options:            options{accountID: "account-1", gameUpperBodyCodec: gameUpperBodyCodecPlain},
+		repositoryProvider: func() (dnfrepo.Group, bool) { return repositories, true },
+		skillCatalog:       catalog,
+	}
+	pages, err := service.seedMissingDarkKnightComboPages(ctx, repositories, source, character, catalog)
+	if err != nil {
+		t.Fatalf("seedMissingDarkKnightComboPages failed: %v", err)
+	}
+	if len(pages) != 2 {
+		t.Fatalf("seeded pages=%+v want 2", pages)
+	}
+	if !reflect.DeepEqual(pages[0], savedPage0) {
+		t.Fatalf("page0 mutated: got %+v want %+v", pages[0], savedPage0)
+	}
+	if pages[1].Index != 1 || len(pages[1].Roots) != 2 {
+		t.Fatalf("page1=%+v", pages[1])
+	}
+	for _, root := range pages[1].Roots {
+		if len(root.Children) > darkcombo.MaximumStageCount {
+			t.Fatalf("page1 root %d exceeded stage cap: %+v", root.SkillID, root.Children)
+		}
+	}
+	persisted, found, err := darkcombo.LoadPages(ctx, repositories.Settings, "9739")
+	if err != nil || !found || len(persisted) != 2 {
+		t.Fatalf("persisted=(%+v, %v, %v)", persisted, found, err)
+	}
+	conn := &bufferConn{}
+	session := &gameSession{conn: conn, accountID: "account-1", selectedCharacterID: 9739}
+	if err := service.sendCurrentDarkKnightComboInitialization(session, ctx, character, "expanded_tree2_login"); err != nil {
+		t.Fatalf("sendCurrentDarkKnightComboInitialization after seeding failed: %v", err)
+	}
+	packet, trailing := splitGameServerUpperPacket(t, conn.write.Bytes())
+	if len(trailing) != 0 || packet.Header.Classification != 0 || packet.Header.MsgID != currentDarkKnightComboInitializeMsgID {
+		t.Fatalf("header=%+v trailing=%x", packet.Header, trailing)
+	}
+}

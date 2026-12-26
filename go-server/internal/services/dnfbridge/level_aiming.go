@@ -173,7 +173,7 @@ func (s *Service) handleCurrentLevelAiming(session *gameSession, body []byte) er
 			return fail(dnfonlineevent.ErrOwnerUnavailable)
 		}
 		accountID := s.accountIDForSession(session)
-		characters, err := repos.Character.ListByAccount(ctx, accountID, dnfrepo.DefaultCharacterSlotLimit)
+		characters, err := dnfrepo.ListAccountCharacterMirrorStats(ctx, repos.Character, accountID, dnfrepo.DefaultCharacterSlotLimit)
 		if err != nil {
 			return fail(err)
 		}

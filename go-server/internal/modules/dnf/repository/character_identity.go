@@ -26,3 +26,19 @@ func LoadCharacterIdentity(ctx context.Context, characters CharacterRepository, 
 type CharacterSelectionIdentityReader interface {
 	ListCharacterIdentities(context.Context, string, int) ([]CharacterRecord, error)
 }
+
+// AccountCharacterMirrorStatsReader is an explicit opt-in projection for
+// account roster reads that need the visible identity plus a small, named set
+// of mirror columns. It must never replace ListByAccount, whose full record
+// contract remains the default for callers that may depend on extra stats,
+// location, or roster state.
+type AccountCharacterMirrorStatsReader interface {
+	ListAccountCharacterMirrorStats(context.Context, string, int, ...string) ([]CharacterRecord, error)
+}
+
+func ListAccountCharacterMirrorStats(ctx context.Context, characters CharacterRepository, account string, limit int, statKeys ...string) ([]CharacterRecord, error) {
+	if reader, ok := characters.(AccountCharacterMirrorStatsReader); ok {
+		return reader.ListAccountCharacterMirrorStats(ctx, account, limit, statKeys...)
+	}
+	return characters.ListByAccount(ctx, account, limit)
+}

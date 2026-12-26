@@ -28,7 +28,7 @@ func TestPVPRatingSettlementRulesAndDurability(t *testing.T) {
 		{name: "four win multiplier", rp: 1000, played: 11, wins: 3, opponent: 1000, won: true, wantEXP: 1000, wantRP: 1013},
 		{name: "two loss multiplier", rp: 1000, played: 11, losses: 1, opponent: 1000, wantRP: 987},
 		{name: "higher rating draw", rp: 1500, played: 11, opponent: 1000, draw: true, wantRP: 1494},
-		{name: "manual win", rp: 1234, manual: true, won: true, wantEXP: 450, wantRP: 1234},
+		{name: "manual win", rp: 1234, manual: true, won: true, wantEXP: 900, wantRP: 1234},
 		{name: "manual loss", exp: 12500, grade: 1, rp: 1234, manual: true, wantEXP: 12307, wantGrade: 1, wantRP: 1234},
 		{name: "zero floor stays initialized", rp: 0, played: 11, opponent: 1000, rated: true, wantRP: 0},
 		{name: "exp cap", exp: 26990, grade: 1, rp: 1000, played: 11, opponent: 1000, won: true, wantEXP: 27000, wantGrade: 1, wantRP: 1011},

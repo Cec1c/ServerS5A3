@@ -145,17 +145,50 @@ func (u dojoSkillTransactions) WithinCharacterSettlement(ctx context.Context, id
 	}
 	return u.base.CharacterSettlement.WithinCharacterSettlement(ctx, id, func(tx repo.Group) error {
 		tx.Skill = dojoSkillStore{tx, u.accountID, id, true, u.requestedTree}
+		tx.Settings = pvpCommandSettings(tx.Settings, id)
 		return apply(tx)
 	})
 }
 
-// DojoRepositories 仅用于已验证场景中的28/29/491请求；交易仍由原仓储事务提交。
+// 只映射当前角色的指令。技能档案、连招等已有独立命名空间的设置原样透传。
+type pvpCommandStore struct {
+	base        repo.SettingsRepository
+	characterID string
+}
+
+func pvpCommandSettings(base repo.SettingsRepository, id string) repo.SettingsRepository {
+	if base == nil {
+		return nil
+	}
+	return pvpCommandStore{base, id}
+}
+
+func (r pvpCommandStore) Load(ctx context.Context, scope string) (repo.SettingsRecord, bool, error) {
+	if scope != SkillCommandScope(r.characterID) {
+		return r.base.Load(ctx, scope)
+	}
+	record, found, err := r.base.Load(ctx, PVPSkillCommandScope(r.characterID))
+	if found && err == nil {
+		record.Scope = scope
+	}
+	return record, found, err
+}
+
+func (r pvpCommandStore) Save(ctx context.Context, record repo.SettingsRecord) error {
+	if repo.SettingsKey(record) == SkillCommandScope(r.characterID) {
+		record.Scope = PVPSkillCommandScope(r.characterID)
+	}
+	return r.base.Save(ctx, record)
+}
+
+// DojoRepositories 在请求和结算事务内使用相同的独立技能与指令视图。
 func DojoRepositories(base repo.Group, accountID, characterID string, requested ...byte) repo.Group {
 	var tree *byte
 	if len(requested) > 0 {
 		tree = &requested[0]
 	}
 	out := base
+	out.Settings = pvpCommandSettings(base.Settings, characterID)
 	out.Skill = dojoSkillStore{base, accountID, characterID, false, tree}
 	tx := dojoSkillTransactions{base, accountID, characterID, tree}
 	out.CharacterSkills = tx

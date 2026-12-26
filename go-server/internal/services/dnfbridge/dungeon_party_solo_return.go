@@ -35,7 +35,7 @@ func (s *Service) completedSoloReturnLocked(session *gameSession, runtime *runti
 	if s.options.currentClientVersion != "official-24.9" || instance == nil || instance.entryPartyCount <= 1 ||
 		(runtime.townReturnRequestMsgID != uint16(dnfenum.CmdPacketEplpCommand) && runtime.townReturnRequestMsgID != uint16(dnfenum.CmdPacketBack2Village)) ||
 		!currentOrdinaryCompletedTownExitOwner(session, runtime) || runtime.guildPractice != nil ||
-		runtime.raidDeadlineReturn != nil || runtime.raidTablePartyReturn != nil || runtime.fiendWarRetreatKeepsParty ||
+		runtime.raidDeadlineReturn != nil || runtime.raidClosedMapReturn != nil || runtime.raidTablePartyReturn != nil || runtime.fiendWarRetreatKeepsParty ||
 		instance.key.RaidKey != 0 || instance.key.RaidInstanceID != "" || instance.key.RaidRunID != "" ||
 		isCurrentFiendWarChannel(session) || currentSingleAntonUsesRaidRewards(runtime) {
 		return nil

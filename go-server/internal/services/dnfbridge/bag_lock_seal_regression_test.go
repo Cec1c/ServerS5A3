@@ -1,6 +1,7 @@
 package dnfbridge
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"fmt"
@@ -72,6 +73,56 @@ func TestSortMainBagReemitsItemLockSnapshotOp251WithUpdatedSlot(t *testing.T) {
 	state := op251Body[5]
 	if listType != 0 || slot != 9 || state != 1 {
 		t.Fatalf("op251 entry=(list=%d slot=%d state=%d), want (0, 9, 1)", listType, slot, state)
+	}
+}
+
+func TestSortLockedItemRejectedByAccountCargoOp19(t *testing.T) {
+	ctx := context.Background()
+	f := newRefreshCostFixture(t)
+	f.service.pvfItemCatalog = currentCargoFixtureCatalog(t)
+	account, found, err := f.group.Account.Load(ctx, "dnf:1")
+	if err != nil || !found {
+		t.Fatalf("load account: found=%t err=%v", found, err)
+	}
+	if account.Metadata == nil {
+		account.Metadata = make(map[string]string)
+	}
+	account.Metadata["account_cargo_level"] = "8"
+	if err := f.group.Account.Save(ctx, account); err != nil {
+		t.Fatal(err)
+	}
+	stack := dnfrepo.ItemStack{ItemID: 417, Count: 1, Extra: map[string]string{dnfrepo.SortLockExtraKey: "1"}}
+	if err := f.group.Inventory.Save(ctx, dnfrepo.InventoryRecord{CharacterID: "19", Slots: map[string]dnfrepo.ItemStack{"0:65": stack}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.group.AccountInventory.Save(ctx, dnfrepo.AccountInventoryRecord{AccountID: "dnf:1", Slots: map[string]dnfrepo.ItemStack{}}); err != nil {
+		t.Fatal(err)
+	}
+
+	body := make([]byte, 28)
+	binary.LittleEndian.PutUint16(body[1:3], 65)
+	binary.LittleEndian.PutUint32(body[7:11], 1)
+	body[11] = 12
+	f.buffer.write.Reset()
+	handled, err := f.service.handleAlignedGameCommand(f.session, byte(dnfenum.GameCmdCommand), uint16(dnfenum.CmdPacketMoveItemspace), body)
+	if err != nil || !handled {
+		t.Fatalf("op19 dispatch: handled=%t err=%v", handled, err)
+	}
+	frames := splitSortLockFrames(t, f.buffer.write.Bytes())
+	if len(frames) != 1 || frames[0].Header.Classification != 1 || frames[0].Header.MsgID != 19 || !bytes.Equal(frames[0].Body, []byte{0, 17, 0, 12}) {
+		t.Fatalf("expected op19 rejection for main bag to account cargo, got %+v", frames)
+	}
+	bag, found, err := f.group.Inventory.Load(ctx, "19")
+	if err != nil || !found {
+		t.Fatalf("load inventory: found=%t err=%v", found, err)
+	}
+	got := bag.Slots["0:65"]
+	if got.ItemID != stack.ItemID || got.Count != stack.Count || got.Extra[dnfrepo.SortLockExtraKey] != "1" {
+		t.Fatalf("original slot or sort lock changed: %+v", got)
+	}
+	cargo, found, err := f.group.AccountInventory.Load(ctx, "dnf:1")
+	if err != nil || !found || len(cargo.Slots) != 0 {
+		t.Fatalf("account cargo after rejection: found=%t err=%v slots=%+v", found, err, cargo.Slots)
 	}
 }
 

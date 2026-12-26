@@ -24,7 +24,7 @@ func (s *Service) recordCurrentLukeGeneratorLocked(session *gameSession, body []
 	if !s.currentRaidAuthenticated(session) || !s.currentRaidDungeonBindingRequired(session) || r == nil || r.raidEntry == nil || r.Session == nil || r.Room == nil || r.townReturnPending || !dungeonRuntimeOwnsCharacter(r, session.selectedCharacterID) || r.Session.Snapshot().Run.Status != worldmap.DungeonRunActive || !session.postStartMapPlayerStateSent {
 		return runtimeRaidState{}, false, fmt.Errorf("Luke generator requires current committed active owner")
 	}
-	scene, ok := r.Session.Scene()
+	scene, ok := r.Session.RuntimeScene()
 	if !ok || scene.Map.Map.ID <= 0 || scene.Coordinate != r.Room.Snapshot().Coordinate {
 		return runtimeRaidState{}, false, fmt.Errorf("Luke generator room not committed")
 	}

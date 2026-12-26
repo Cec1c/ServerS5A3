@@ -344,7 +344,7 @@ func (s *Service) deliverPartyRoomMove(p *partyRoomMoveDelivery) error {
 	if r == nil || r.Session == nil {
 		return errDungeonWorldMapUnavailable
 	}
-	scene, ok := r.Session.Scene()
+	scene, ok := r.Session.RuntimeScene()
 	if !ok || runtimeDungeonRoomKeyFromScene(scene) != p.plan.target || r.Seed != p.plan.seed {
 		return fmt.Errorf("%w: follower did not commit planned party room", errDungeonMoveRuntimeOwnerMismatch)
 	}

@@ -138,16 +138,19 @@ func (s *Service) handleCurrentWeddingSendLetter(session *gameSession, body []by
 			return ack(-1, 0)
 		}
 		if err := s.publishCurrentWeddingPair(wedding.PairResult{Actor: first, Partner: second}); err != nil {
+			_ = ack(-1, 0)
 			return err
 		}
 		if current, online := s.onlineGameSessionCharacterSnapshot(actor.character); online && s.boundGameSessionCharacterCurrent(current) {
 			if err := s.writeCurrentWeddingCeremony(current.session, first, second); err != nil {
+				_ = ack(-1, 0)
 				return err
 			}
 		}
 		peerID, _ := wedding.NumericID(req.Partner.CharacterID)
 		if peer, online := s.onlineGameSessionCharacterSnapshot(uint16(peerID)); online && s.boundGameSessionCharacterCurrent(peer) {
 			if err := s.writeCurrentWeddingCeremony(peer.session, second, first); err != nil {
+				_ = ack(-1, 0)
 				return err
 			}
 		}

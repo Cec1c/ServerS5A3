@@ -55,7 +55,7 @@ func (s *Service) settleCurrentDungeonRewardEnemyQuestDropLocked(
 	if !matched || enemy.EnemyType != 2 {
 		return nil
 	}
-	scene, ok := runtime.Session.Scene()
+	scene, ok := runtime.Session.RuntimeScene()
 	if !ok {
 		return worldmap.ErrDungeonRunRequired
 	}

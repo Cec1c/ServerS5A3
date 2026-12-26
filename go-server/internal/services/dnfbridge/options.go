@@ -168,6 +168,7 @@ type options struct {
 	commandCount             int
 	notificationCount        int
 	currentClientVersion     string
+	privateConvertTarget     uint32
 	defaultGroupLoginOnly    bool
 	gameStreamWaitTrace      bool
 	maxPacketBytes           int
@@ -794,6 +795,7 @@ func optionsFromConfig(cfg config.ServiceConfig) options {
 		commandCount:           envInt("DNF_COMMAND_PACKET_COUNT", defaultCommandCount),
 		notificationCount:      envInt("DNF_NOTIFICATION_PACKET_COUNT", defaultNotificationCount),
 		currentClientVersion:   envString("DNFBRIDGE_CURRENT_CLIENT_VERSION", "90cn"),
+		privateConvertTarget:   envUint32("DNF_PVP_PRIVATE_CONVERT_TARGET", 20),
 		defaultGroupLoginOnly:  envBool("DNFBRIDGE_DEFAULT_GROUP_LOGIN_ONLY", false),
 		gameStreamWaitTrace:    envBool("DNFBRIDGE_GAME_STREAM_WAIT_TRACE", false),
 		maxPacketBytes:         envInt("DNF_MAX_PACKET_BYTES", defaultMaxPacketBytes),

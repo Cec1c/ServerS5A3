@@ -24,7 +24,7 @@ func TestGuildPresenceReturnSelectDoesNotWaitForPeerOwner(t *testing.T) {
 	s, peers, repos, now := guildPresenceFixture(t)
 	s.options.guildPresenceRosterPush = true
 	peer := peers[0]
-	peer.guild.memberListRequested = true
+	s.markCurrentGuildMemberListRequested(peer, 140)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	peer.ctx = ctx

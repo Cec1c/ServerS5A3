@@ -27,7 +27,17 @@ func BuildDungeonLayout(
 	mazeIndex int,
 	chooser DungeonMapChooser,
 ) (*DungeonTopology, error) {
-	topology, err := BuildDungeonTopology(resolver, dungeonID, mazeIndex)
+	return buildDungeonLayout(resolver, dungeonID, mazeIndex, chooser, false)
+}
+
+func buildDungeonLayout(
+	resolver *Resolver,
+	dungeonID int64,
+	mazeIndex int,
+	chooser DungeonMapChooser,
+	runtime bool,
+) (*DungeonTopology, error) {
+	topology, err := buildDungeonTopology(resolver, dungeonID, mazeIndex, runtime)
 	if err != nil {
 		return nil, err
 	}
@@ -42,7 +52,7 @@ func BuildDungeonLayout(
 			DungeonID: dungeonID, MazeIndex: mazeIndex,
 			X: room.Coordinate.X, Y: room.Coordinate.Y,
 		}
-		candidates, candidateErr := resolver.ResolveCandidates(request)
+		candidates, candidateErr := resolver.resolveCandidatesRuntime(request, runtime)
 		if candidateErr != nil && !errors.Is(candidateErr, ErrMapUnresolved) {
 			return nil, candidateErr
 		}
@@ -51,12 +61,13 @@ func BuildDungeonLayout(
 		if len(candidates) > 0 {
 			source = candidates[0].Source
 		} else {
-			pool, poolFileType, poolErr := dungeonLayoutPoolCandidates(
+			pool, poolFileType, poolErr := dungeonLayoutPoolCandidatesRuntime(
 				resolver,
 				dungeonID,
 				mazeIndex,
 				fileType,
 				room,
+				runtime,
 			)
 			if poolErr != nil {
 				return nil, fmt.Errorf(
@@ -89,6 +100,18 @@ func BuildDungeonLayout(
 	return topology, nil
 }
 
+// BuildDungeonLayoutRuntime keeps the public chooser and topology semantics
+// while returning maps prepared for read-only runtime use. Archival PVF token
+// trees are stripped from the selected maps before the topology is published.
+func BuildDungeonLayoutRuntime(
+	resolver *Resolver,
+	dungeonID int64,
+	mazeIndex int,
+	chooser DungeonMapChooser,
+) (*DungeonTopology, error) {
+	return buildDungeonLayout(resolver, dungeonID, mazeIndex, chooser, true)
+}
+
 func dungeonLayoutPoolCandidates(
 	resolver *Resolver,
 	dungeonID int64,
@@ -96,8 +119,19 @@ func dungeonLayoutPoolCandidates(
 	fileType MapFileType,
 	room DungeonRoom,
 ) ([]Map, MapFileType, error) {
+	return dungeonLayoutPoolCandidatesRuntime(resolver, dungeonID, mazeIndex, fileType, room, false)
+}
+
+func dungeonLayoutPoolCandidatesRuntime(
+	resolver *Resolver,
+	dungeonID int64,
+	mazeIndex int,
+	fileType MapFileType,
+	room DungeonRoom,
+	runtime bool,
+) ([]Map, MapFileType, error) {
 	request := MapPoolRequest{DungeonID: dungeonID, MazeIndex: mazeIndex, FileType: fileType}
-	pool, err := resolver.PoolCandidates(request)
+	pool, err := resolver.poolCandidatesRuntime(request, runtime)
 	if err == nil {
 		return pool, fileType, nil
 	}
@@ -118,7 +152,7 @@ func dungeonLayoutPoolCandidates(
 	}
 	for _, fallbackType := range dungeonLayoutFallbackPoolFileTypes(fileType, room) {
 		fallbackRequest := MapPoolRequest{DungeonID: dungeonID, MazeIndex: mazeIndex, FileType: fallbackType}
-		fallbackPool, fallbackErr := resolver.PoolCandidates(fallbackRequest)
+		fallbackPool, fallbackErr := resolver.poolCandidatesRuntime(fallbackRequest, runtime)
 		if errors.Is(fallbackErr, ErrMapDefinitionRead) {
 			return nil, fileType, fallbackErr
 		}

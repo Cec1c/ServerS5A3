@@ -506,7 +506,7 @@ func (s *Service) buildUpperGetUserInfoRosterBodyWithRecords(session *gameSessio
 	}
 	// GET_USERINFO 是客户端请求触发的被动角色表；这里只从仓库构造 roster，不触发栏位扩展包。
 	s.logGameEvent(session, "game-upper-getuserinfo-roster-built", "account_id", accountID, "count", len(characters))
-	session.currentRenameRosterPrepared = append([]dnfrepo.CharacterRecord(nil), characters[:rosterCount(characters)]...)
+	session.currentRenameRosterPrepared = compactCurrentRenameRosterRows(characters)
 	return s.buildCurrentRosterBodyForSession(session, characters), characters, nil
 }
 

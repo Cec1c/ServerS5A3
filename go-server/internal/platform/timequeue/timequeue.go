@@ -355,6 +355,7 @@ func (q *Service) compactLocked() {
 		}
 		filtered = append(filtered, item)
 	}
+	clear(q.items[len(filtered):])
 	q.items = filtered
 	heap.Init(&q.items)
 }
@@ -440,6 +441,7 @@ func (h *taskHeap) Pop() any {
 	old := *h
 	n := len(old)
 	item := old[n-1]
+	old[n-1] = nil
 	*h = old[:n-1]
 	return item
 }

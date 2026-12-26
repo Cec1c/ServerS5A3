@@ -2,11 +2,15 @@ package dnfbridge
 
 import (
 	"context"
+	"database/sql/driver"
 	"errors"
 	"io"
 	"net"
+	"strings"
 	"syscall"
 	"time"
+
+	"github.com/go-sql-driver/mysql"
 )
 
 // Only reviewed read-only UI handlers may mark an error, after completing any
@@ -59,8 +63,41 @@ func isNonFatalPacketError(ctx context.Context, session *gameSession, err error)
 	return errors.As(err, &marked) && !isFatalTransportOrSessionError(ctx, session, err) && isPurePacketReadDeadline(err)
 }
 
+// isTransientRepositoryError classifies storage failures which can be retried
+// by the next client packet. Transport, framing and session ownership failures
+// are filtered by isTransientPacketRepositoryError before this result is used.
+func isTransientRepositoryError(err error) bool {
+	if err == nil || hasFatalTransportError(err) {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, driver.ErrBadConn) {
+		return true
+	}
+	var mysqlErr *mysql.MySQLError
+	if errors.As(err, &mysqlErr) {
+		switch mysqlErr.Number {
+		case 1205, 1213, 1020:
+			return true
+		}
+	}
+	message := strings.ToLower(err.Error())
+	for _, marker := range []string{
+		"connection pool timeout", "timeout acquiring connection", "timed out waiting for connection",
+		"pool exhausted", "database/sql: connection pool",
+	} {
+		if strings.Contains(message, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func isTransientPacketRepositoryError(ctx context.Context, session *gameSession, err error) bool {
+	return isTransientRepositoryError(err) && !isFatalTransportOrSessionError(ctx, session, err)
+}
+
 func isFatalTransportOrSessionError(ctx context.Context, session *gameSession, err error) bool {
-	if ctx.Err() != nil || session.loginRevoked.Load() || (session.ctx != nil && session.ctx.Err() != nil) {
+	if ctx != nil && ctx.Err() != nil || session != nil && session.loginRevoked.Load() || session != nil && session.ctx != nil && session.ctx.Err() != nil {
 		return true
 	}
 	return errors.Is(err, context.Canceled) || errors.Is(err, errLoginReplaced) || hasFatalTransportError(err)
@@ -74,7 +111,7 @@ func hasFatalTransportError(err error) bool {
 		return true
 	}
 	switch err {
-	case io.EOF, io.ErrUnexpectedEOF, net.ErrClosed, syscall.EPIPE, syscall.ECONNRESET:
+	case io.EOF, io.ErrUnexpectedEOF, io.ErrShortWrite, io.ErrClosedPipe, net.ErrClosed, syscall.EPIPE, syscall.ECONNRESET:
 		return true
 	}
 	switch e := err.(type) {
@@ -88,6 +125,28 @@ func hasFatalTransportError(err error) bool {
 		return hasFatalTransportError(e.Unwrap())
 	}
 	return false
+}
+
+func (p *gameSession) noteTransientPacketError(now time.Time) (count int, emit bool) {
+	if p == nil {
+		return 0, false
+	}
+	p.transientPacketMu.Lock()
+	defer p.transientPacketMu.Unlock()
+	cutoff := now.Add(-10 * time.Second)
+	kept := p.transientPacketErrors[:0]
+	for _, at := range p.transientPacketErrors {
+		if at.After(cutoff) {
+			kept = append(kept, at)
+		}
+	}
+	p.transientPacketErrors = append(kept, now)
+	count = len(p.transientPacketErrors)
+	emit = p.transientPacketLastLog.IsZero() || now.Sub(p.transientPacketLastLog) >= time.Second
+	if emit {
+		p.transientPacketLastLog = now
+	}
+	return count, emit
 }
 
 // A local query deadline may expire without canceling the session. Keep its

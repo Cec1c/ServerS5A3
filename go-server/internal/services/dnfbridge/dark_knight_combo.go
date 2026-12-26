@@ -12,6 +12,7 @@ import (
 	"longheng.io/server/internal/modules/dnf/dnfenum"
 	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 	dnfskill "longheng.io/server/internal/modules/dnf/skill"
+	"longheng.io/server/internal/modules/dnf/skillcmd"
 )
 
 const (
@@ -246,10 +247,21 @@ func (s *Service) loadDarkKnightComboPages(
 	if err != nil {
 		return nil, err
 	}
+	return s.seedMissingDarkKnightComboPages(ctx, repos, archive, character, catalog)
+}
+
+func (s *Service) seedMissingDarkKnightComboPages(
+	ctx context.Context,
+	repos dnfrepo.Group,
+	source darkcombo.TextSource,
+	character dnfrepo.CharacterRecord,
+	catalog *dnfskill.Table,
+) ([]darkcombo.Page, error) {
 	if repos.CharacterSettlement == nil {
 		return nil, fmt.Errorf("连招初始化缺少角色事务")
 	}
-	err = repos.CharacterSettlement.WithinCharacterSettlement(ctx, character.CharacterID, func(tx dnfrepo.Group) error {
+	var pages []darkcombo.Page
+	err := repos.CharacterSettlement.WithinCharacterSettlement(ctx, character.CharacterID, func(tx dnfrepo.Group) error {
 		if tx.Settings == nil || tx.Skill == nil {
 			return fmt.Errorf("连招初始化事务仓储缺失")
 		}
@@ -264,18 +276,22 @@ func (s *Service) loadDarkKnightComboPages(
 		if e != nil {
 			return e
 		}
-		defaults, e := darkcombo.BuildDefaultPages(archive, catalog, current)
-		if e != nil {
-			return e
-		}
-		indexes := make(map[byte]bool)
+		indexes := make(map[byte]bool, len(saved))
 		for _, page := range saved {
 			indexes[page.Index] = true
 		}
 		changed := false
-		for _, page := range defaults {
-			if !indexes[page.Index] {
+		for pageIndex := 0; pageIndex < darkcombo.MaximumPageCount; pageIndex++ {
+			if indexes[byte(pageIndex)] {
+				continue
+			}
+			page, ok, e := darkcombo.BuildDefaultPage(source, catalog, current, pageIndex)
+			if e != nil {
+				return e
+			}
+			if ok {
 				saved = append(saved, page)
+				indexes[page.Index] = true
 				changed = true
 			}
 		}
@@ -316,6 +332,10 @@ func (s *Service) sendCurrentDarkKnightComboInitialization(
 	repos, ok := s.repositoryGroup()
 	if !ok || repos.Skill == nil || repos.Settings == nil {
 		return fmt.Errorf("dark knight combo initialization repositories are unavailable")
+	}
+	repos, err := s.currentChannelSkillRepositories(ctx, session, character, repos)
+	if err != nil {
+		return err
 	}
 	record, found, err := repos.Skill.Load(ctx, character.CharacterID)
 	if err != nil {
@@ -845,7 +865,7 @@ func (s *Service) currentDarkKnightComboCharacter(session *gameSession) (dnfrepo
 	return character, repos, nil
 }
 
-func (s *Service) buildComboAwareCommittedSkillBody(ctx context.Context, character dnfrepo.CharacterRecord, record dnfrepo.SkillRecord, commands map[uint16][]byte) ([]byte, []int, error) {
+func (s *Service) buildComboAwareCommittedSkillBody(ctx context.Context, character dnfrepo.CharacterRecord, record dnfrepo.SkillRecord, commands skillcmd.SkillCommandsByTree) ([]byte, []int, error) {
 	job, valid := characterJobByte(character)
 	if !valid || job != darkcombo.Job {
 		return buildCurrentSceneSkillInfoBody(record, record.Layouts[dnfrepo.ActiveSkillTree(record)], commands)
@@ -866,8 +886,14 @@ func (s *Service) buildComboAwareCommittedSkillBody(ctx context.Context, charact
 func (s *Service) sendCommittedDarkKnightSkillRefresh(session *gameSession, character dnfrepo.CharacterRecord, record dnfrepo.SkillRecord, source string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
 	defer cancel()
-	repos, _ := s.repositoryGroup()
-	commands := s.loadSkillCommandProjection(ctx, repos, character.CharacterID)
+	record, commands, err := s.channelCommittedSkills(ctx, session, character, record)
+	if err != nil {
+		return err
+	}
+	return s.sendCommittedSkillBody(ctx, session, character, record, commands, source)
+}
+
+func (s *Service) sendCommittedSkillBody(ctx context.Context, session *gameSession, character dnfrepo.CharacterRecord, record dnfrepo.SkillRecord, commands skillcmd.SkillCommandsByTree, source string) error {
 	body, _, err := s.buildComboAwareCommittedSkillBody(ctx, character, record, commands)
 	if err != nil {
 		return err

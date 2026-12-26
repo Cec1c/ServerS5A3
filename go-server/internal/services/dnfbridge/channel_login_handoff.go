@@ -33,7 +33,7 @@ func currentChannelHandoffKey(p *gameSession) (currentAuthenticatedChannelHandof
 func (s *Service) rememberCurrentAuthenticatedChannelHandoff(p *gameSession) func() {
 	noop := func() {}
 	key, valid := currentChannelHandoffKey(p)
-	if s == nil || s.options.currentClientVersion != "official-24.9" || !valid || p.selectedCharacterID == 0 {
+	if s == nil || s.options.currentClientVersion != "official-24.9" || !valid || (p.selectedCharacterID == 0 && !p.pendingPVPPrivateChannelSwitch) {
 		return noop
 	}
 	now := s.gameplayNow()

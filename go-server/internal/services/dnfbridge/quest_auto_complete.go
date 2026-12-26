@@ -132,13 +132,9 @@ func (s *Service) handleCurrentAutoCompleteMainQuest(session *gameSession, body 
 		targetSource = "zero_selector_requires_exactly_one_eligible_active_epic"
 	}
 	result, err := owner.ApplyAutoCompleteMain(ctx, catalog, dnfquest.AutoCompleteMainInput{
-		AccountID:   accountID,
-		CharacterID: characterID,
-		Eligibility: dnfquest.CharacterEligibility{
-			Level:    character.Level,
-			Job:      int(job),
-			GrowType: characterGrowTypeInt(character),
-		},
+		AccountID:     accountID,
+		CharacterID:   characterID,
+		Eligibility:   dnfquest.EligibilityForCharacter(character, int(job), characterGrowTypeInt(character)),
 		CutoffLevel:   cutoffLevel,
 		TargetQuestID: targetQuestID,
 		Scope:         s.questClearTicketScope(),

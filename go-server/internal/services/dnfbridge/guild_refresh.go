@@ -49,7 +49,7 @@ func (s *Service) handleCurrentGuildRefresh(session *gameSession, request gamepl
 	}
 	member := g.Members[actor.CharacterID]
 	s.logGameEvent(session, "game-guild-refresh", "guild_id", g.ID, "members", len(g.Members))
-	if err := s.sendGameUpperRawClass(session, 70, buildCurrentGuildManagementBody(g, len(s.currentGuildOnlineChannels(g, session)), s.gameplayNow(), member.Grade), 0); err != nil {
+	if err := s.sendCurrentGuildManagementCounts(session, g, len(s.currentGuildOnlineChannels(g, session)), s.gameplayNow(), member.Grade, false); err != nil {
 		return err
 	}
 	s.touchCurrentGuildMemberListIfRequested(session)

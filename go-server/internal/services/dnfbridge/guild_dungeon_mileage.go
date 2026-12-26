@@ -49,7 +49,7 @@ func (s *Service) refreshCurrentDungeonGuildMileage(session *gameSession, guildI
 	g, err := s.currentGuildForSelectedCharacter(session)
 	if err == nil && g != nil && g.ID == guildID {
 		m := g.Members[strconv.Itoa(int(session.selectedCharacterID))]
-		err = s.sendGameUpperRawClass(session, 70, buildCurrentGuildManagementBody(g, len(s.currentGuildOnlineChannels(g, session)), s.gameplayNow(), m.Grade), 0)
+		err = s.sendCurrentGuildManagementCounts(session, g, len(s.currentGuildOnlineChannels(g, session)), s.gameplayNow(), m.Grade, false)
 	}
 	if err != nil {
 		s.logGameEvent(session, "game-guild-dungeon-mileage-refresh-failed", "error", err)

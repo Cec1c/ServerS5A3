@@ -383,8 +383,15 @@ func buildCurrentGuildMemberListChunks(guild *dnfguild.Guild, opcode uint16, ful
 			body:   buildCurrentGuildMemberListChunkBodyWithEncoder(guild, full, cursor, 0, nil, onlineChannels, now, region, nil),
 		}}
 	}
+	// full means the frame opens a roster (guild name + total). Only op140
+	// includes offline rows. Keep op67 cursorless, including an empty result.
 	names := newCurrentGuildNameEncoder()
-	members := dnfguild.SortedMembers(guild)
+	var members []dnfguild.Member
+	if opcode == uint16(dnfenum.CmdPacketGuildMemerList) {
+		members = dnfguild.SortedOnlineMembers(guild, onlineChannels)
+	} else {
+		members = dnfguild.SortedMembers(guild)
+	}
 	if len(members) > 0xffff {
 		members = members[:0xffff]
 	}

@@ -62,8 +62,8 @@ func TestGuildSettlementMailboxAtomicRollbackAndOwner(t *testing.T) {
 		t.Fatal("retry did not deliver exactly one mail")
 	}
 	if err := u.WithinCharacterSettlement(ctx, "77", func(tx r.Group) error {
-		if tx.Mailbox != nil {
-			return errors.New("ordinary settlement gained mailbox access")
+		if tx.Mailbox == nil {
+			return errors.New("ordinary settlement did not gain mailbox access")
 		}
 		return nil
 	}); err != nil {

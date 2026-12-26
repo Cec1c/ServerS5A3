@@ -96,7 +96,7 @@ func (o *Owner) UseClearCoupon(ctx context.Context, catalog *Catalog, input UseC
 		if !valid {
 			return ErrQuestNotAcceptable
 		}
-		eligibility := CharacterEligibility{Level: c.Level, Job: job, GrowType: grow}
+		eligibility := EligibilityForCharacter(c, job, grow)
 		if !definitionCharacterJobValid(eligibility) || c.Level < input.Coupon.MinimumLevel || (input.Coupon.MaximumLevel > 0 && c.Level > input.Coupon.MaximumLevel) {
 			return ErrCouponClearLevelInvalid
 		}

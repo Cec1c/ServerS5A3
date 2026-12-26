@@ -13,6 +13,7 @@ import (
 	"longheng.io/server/internal/modules/dnf/dnfenum"
 	dnfdungeon "longheng.io/server/internal/modules/dnf/dungeon"
 	"longheng.io/server/internal/modules/dnf/dungeoncmd"
+	"longheng.io/server/internal/modules/dnf/inventory"
 	"longheng.io/server/internal/modules/dnf/itemexpiration"
 	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 )
@@ -186,7 +187,7 @@ func (s *Service) handleCurrentDungeonPickup(session *gameSession, body []byte) 
 			"error", errDungeonPickupRuntimeMissing)
 		return nil
 	}
-	scene, ok := runtime.Session.Scene()
+	scene, ok := runtime.Session.RuntimeScene()
 	if !ok {
 		s.logGameEvent(session, "game-dungeon-pickup-blocked",
 			"drop_object_key", request.DropObjectKey,
@@ -968,6 +969,9 @@ func buildCurrentDungeonPickupStack(
 		}
 	}
 	if definition.Kind == dungeonDropItemEquipment {
+		if definition.DropAmplifyType == inventory.UnidentifiedAmplifyFlag {
+			inventory.InitializeUnidentifiedAmplify(&stack)
+		}
 		if err := applyCurrentEquipmentQualitySeed(&stack, binary.LittleEndian.Uint32(entry.data[6:10])); err != nil {
 			return dnfrepo.ItemStack{}, err
 		}

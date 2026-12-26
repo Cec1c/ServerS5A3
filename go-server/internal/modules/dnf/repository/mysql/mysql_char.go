@@ -288,8 +288,11 @@ func mysqlTwoDigit(value int) string {
 
 type mysqlCharStore struct {
 	mysqlStoreBase
-	trackStatChanges  bool
+	trackStatChanges bool
+	// loadedSnapshot is retained as a compatibility alias. Delta comparisons
+	// use loadedSnapshots so a transaction can hold one before-image per role.
 	loadedSnapshot    *repository.CharacterRecord
+	loadedSnapshots   map[string]repository.CharacterRecord
 	lockedReadCache   map[string]repository.CharacterRecord
 	lockedReadVersion uint64
 	activity          repository.ActivityRepository
@@ -327,13 +330,16 @@ func (s *mysqlCharStore) Load(ctx context.Context, characterID string) (reposito
 		if record, ok := s.lockedReadCache[characterID]; ok {
 			if s.trackStatChanges {
 				snapshot := record // Cache-owned immutable snapshot; callers still receive a deep copy.
-				s.loadedSnapshot = &snapshot
+				s.storeCharacterSnapshot(characterID, snapshot)
 			}
 			return repository.CloneCharacter(record), true, nil
 		}
 	}
 	if s.trackStatChanges {
 		s.loadedSnapshot = nil
+		if s.loadedSnapshots != nil {
+			delete(s.loadedSnapshots, characterID)
+		}
 	}
 	var record repository.CharacterRecord
 	var shadowStats bool
@@ -380,7 +386,7 @@ func (s *mysqlCharStore) Load(ctx context.Context, characterID string) (reposito
 	if needSnapshot || needCache {
 		snapshot := repository.CloneCharacter(record)
 		if needSnapshot {
-			s.loadedSnapshot = &snapshot
+			s.storeCharacterSnapshot(characterID, snapshot)
 		}
 		if needCache {
 			if s.lockedReadCache == nil {
@@ -448,7 +454,9 @@ func (s *mysqlCharStore) SaveFields(ctx context.Context, record repository.Chara
 	s.lockedReadCache = nil
 	var previous *repository.CharacterRecord
 	if s.trackStatChanges {
-		previous = s.loadedSnapshot
+		if snapshot, ok := s.characterSnapshot(record.CharacterID); ok {
+			previous = &snapshot
+		}
 		s.loadedSnapshot = nil
 	}
 	characterID, err := requireRecordKey(repository.CharacterKey, record, "character")
@@ -483,7 +491,7 @@ func (s *mysqlCharStore) SaveFields(ctx context.Context, record repository.Chara
 	_, hasStats := dirty[repository.CharacterFieldStats]
 	query := s.router.characterUpsertQuery(table, hasBase, hasStats)
 
-	return withMySQLWriteExecutor(ctx, s.router.db, func(database SQLDB) error {
+	err = withMySQLWriteExecutor(ctx, s.router.db, func(database SQLDB) error {
 		if _, execErr := database.ExecContext(ctx, query, args...); execErr != nil {
 			return execErr
 		}
@@ -505,6 +513,42 @@ func (s *mysqlCharStore) SaveFields(ctx context.Context, record repository.Chara
 		}
 		return saveErr
 	})
+	if err == nil && s.trackStatChanges && previous != nil {
+		if s.loadedSnapshots == nil {
+			s.loadedSnapshots = make(map[string]repository.CharacterRecord)
+		}
+		snapshotRecord := record
+		snapshotRecord.UpdatedAt = updatedAt
+		merged := repository.MergeCharacterFields(*previous, snapshotRecord, fields...)
+		// created_at is immutable on the upsert conflict path. Keep the loaded
+		// value even when a partial base record leaves it zero.
+		merged.CreatedAt = previous.CreatedAt
+		s.loadedSnapshots[characterID] = merged
+		// Keep the legacy alias cleared after a write. The per-character map
+		// remains available for another role in the same transaction.
+		s.loadedSnapshot = nil
+	}
+	return err
+}
+
+func (s *mysqlCharStore) characterSnapshot(characterID string) (repository.CharacterRecord, bool) {
+	if s.loadedSnapshots != nil {
+		if snapshot, ok := s.loadedSnapshots[characterID]; ok {
+			return snapshot, true
+		}
+	}
+	if s.loadedSnapshot != nil && s.loadedSnapshot.CharacterID == characterID {
+		return *s.loadedSnapshot, true
+	}
+	return repository.CharacterRecord{}, false
+}
+
+func (s *mysqlCharStore) storeCharacterSnapshot(characterID string, snapshot repository.CharacterRecord) {
+	if s.loadedSnapshots == nil {
+		s.loadedSnapshots = make(map[string]repository.CharacterRecord)
+	}
+	s.loadedSnapshots[characterID] = snapshot
+	s.loadedSnapshot = &snapshot
 }
 
 func updateMonotonicValue(column string) string {

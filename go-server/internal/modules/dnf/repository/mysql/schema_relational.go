@@ -124,6 +124,7 @@ func mysqlRelationalTableSchema(database, prefix string) []string {
   character_id VARCHAR(128) NOT NULL,
   skill_id BIGINT NOT NULL,
   skill_level INT NOT NULL DEFAULT 0,
+  steel_paid_from INT NOT NULL DEFAULT 0,
   enabled TINYINT UNSIGNED NOT NULL DEFAULT 0,
   PRIMARY KEY (character_id, skill_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`, table(mysqlSkillStatesTable)),

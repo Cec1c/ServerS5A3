@@ -12,29 +12,37 @@ import (
 )
 
 func (s *Service) currentGuildForSelectedCharacter(session *gameSession) (*dnfguild.Guild, error) {
+	membership, owner, err := s.currentGuildMembershipForSelectedCharacter(session)
+	if err != nil || membership == nil {
+		return nil, err
+	}
+	return membership.RosterProjection(owner)
+}
+
+// Check the selected character even on a grade packet cache hit.
+func (s *Service) currentGuildMembershipForSelectedCharacter(session *gameSession) (*dnfguild.GuildReadMembership, dnfrepo.GuildOwner, error) {
+	var owner dnfrepo.GuildOwner
 	if session == nil || session.selectedCharacterID == 0 {
-		return nil, nil
+		return nil, owner, nil
 	}
 	ctx, cancel := s.currentGuildContext()
 	defer cancel()
 	repos, ok := s.repositoryGroup()
 	if !ok || repos.Settings == nil {
-		return nil, dnfguild.ErrRepositoryUnavailable
+		return nil, owner, dnfguild.ErrRepositoryUnavailable
 	}
 	started := s.performanceStart()
 	membership, member, err := dnfguild.ReadGuildMembership(ctx, repos.Settings, strconv.Itoa(int(session.selectedCharacterID)))
 	if err != nil || !member {
 		s.performanceEnd(perfGuildRegistryRead, started, err)
-		return nil, err
+		return nil, owner, err
 	}
 	character, err := s.currentGuildOwnedSelectedIdentity(session)
-	if err != nil {
-		s.performanceEnd(perfGuildRegistryRead, started, err)
-		return nil, err
-	}
-	g, err := membership.RosterProjection(dnfrepo.GuildOwner{CharacterID: character.CharacterID, AccountID: character.AccountID})
 	s.performanceEnd(perfGuildRegistryRead, started, err)
-	return g, err
+	if err != nil {
+		return nil, owner, err
+	}
+	return membership, dnfrepo.GuildOwner{CharacterID: character.CharacterID, AccountID: character.AccountID}, nil
 }
 
 func currentGuildMemberChannelByte(channel int) byte {
@@ -90,6 +98,33 @@ func (s *Service) writeCurrentGuildManagementProjection(session *gameSession, g 
 	return s.writeCurrentGuildManagementProjectionWithOnline(session, g, s.currentGuildOnlineCount(g, session), s.gameplayNow(), notifyMembership)
 }
 
+type guildManagementCounts struct {
+	guildID         uint32
+	members, online int
+}
+
+// Record only delivered NOTI70 snapshots. Explicit queries and structural
+// updates always send, even when the counts equal a previous presence update.
+// Never hold guild.mu across a socket write.
+func (s *Service) sendCurrentGuildManagementCounts(session *gameSession, g *dnfguild.Guild, online int, at time.Time, grade byte, presenceOnly bool) error {
+	counts := guildManagementCounts{g.ID, len(g.Members), online}
+	if presenceOnly && counts.members > largeGuildMemberThreshold {
+		session.guild.mu.Lock()
+		duplicate := session.guild.lastManagement == counts
+		session.guild.mu.Unlock()
+		if duplicate {
+			return nil
+		}
+	}
+	if err := s.sendGameUpperRawClass(session, 70, buildCurrentGuildManagementBody(g, online, at, grade), 0); err != nil {
+		return err
+	}
+	session.guild.mu.Lock()
+	session.guild.lastManagement = counts
+	session.guild.mu.Unlock()
+	return nil
+}
+
 var (
 	testBeforeGuildManagementProjectionHook      func(*gameSession)
 	testBeforeGuildManagementProjectionAdmitHook func(*gameSession)
@@ -108,7 +143,7 @@ func (s *Service) writeCurrentGuildManagementProjectionWithOnline(session *gameS
 		}
 	}
 	if g != nil {
-		if err := s.sendGameUpperRawClass(session, 70, buildCurrentGuildManagementBody(g, onlineCount, sampledAt, grade), 0); err != nil {
+		if err := s.sendCurrentGuildManagementCounts(session, g, onlineCount, sampledAt, grade, false); err != nil {
 			return err
 		}
 	}
@@ -156,7 +191,7 @@ func (s *Service) sendCurrentGuildManagementProjectionWithOnline(session *gameSe
 	}
 	if sessionInDungeonNonBlocking(session) {
 		if !notifyMembership && g != nil {
-			return s.writeCurrentGuildManagementModelOnlyLocked(session, g, onlineCount, sampledAt)
+			return s.writeCurrentGuildManagementModelOnlyLocked(session, g, onlineCount, sampledAt, false)
 		}
 		return nil
 	}
@@ -165,7 +200,7 @@ func (s *Service) sendCurrentGuildManagementProjectionWithOnline(session *gameSe
 
 // writeCurrentGuildManagementModelOnlyLocked writes only NOTI70 while the
 // caller already holds session.townMu. Safe during active dungeon combat.
-func (s *Service) writeCurrentGuildManagementModelOnlyLocked(session *gameSession, g *dnfguild.Guild, onlineCount int, sampledAt time.Time) error {
+func (s *Service) writeCurrentGuildManagementModelOnlyLocked(session *gameSession, g *dnfguild.Guild, onlineCount int, sampledAt time.Time, presenceOnly bool) error {
 	if session == nil || g == nil || session.channelExitAcknowledged || session.townSceneReadyCharacterID != session.selectedCharacterID || session.selectedCharacterID == 0 {
 		return nil
 	}
@@ -173,19 +208,19 @@ func (s *Service) writeCurrentGuildManagementModelOnlyLocked(session *gameSessio
 	if !ok || m.AccountID != s.accountIDForSession(session) {
 		return nil
 	}
-	return s.sendGameUpperRawClass(session, 70, buildCurrentGuildManagementBody(g, onlineCount, sampledAt, m.Grade), 0)
+	return s.sendCurrentGuildManagementCounts(session, g, onlineCount, sampledAt, m.Grade, presenceOnly)
 }
 
 // sendCurrentGuildManagementModelOnlyWithOnline sends only NOTI70 (guild UI
 // model metadata: notice, online count, mileage, benefits list) without
 // triggering actor buff rebuilds (op487/op488), expiry timer mutations, or
 // login/membership notifications. Safe during active dungeon combat.
-func (s *Service) sendCurrentGuildManagementModelOnlyWithOnline(session *gameSession, g *dnfguild.Guild, onlineCount int, sampledAt time.Time) error {
+func (s *Service) sendCurrentGuildManagementModelOnlyWithOnline(session *gameSession, g *dnfguild.Guild, onlineCount int, sampledAt time.Time, presenceOnly bool) error {
 	if session == nil || g == nil || !session.townMu.TryLock() {
 		return nil
 	}
 	defer session.townMu.Unlock()
-	return s.writeCurrentGuildManagementModelOnlyLocked(session, g, onlineCount, sampledAt)
+	return s.writeCurrentGuildManagementModelOnlyLocked(session, g, onlineCount, sampledAt, presenceOnly)
 }
 
 func (s *Service) refreshCurrentGuildMembership(ctx context.Context, session *gameSession, g *dnfguild.Guild) error {
@@ -333,7 +368,7 @@ func (s *Service) handleCurrentGuildMemberListObservedShared(session *gameSessio
 	bound, ok := s.boundGameSessionCharacterSnapshot(session)
 	if !ok {
 		if source == "client" {
-			s.markCurrentGuildMemberListRequested(session)
+			s.markCurrentGuildMemberListRequested(session, opcode)
 		}
 		return s.sendGameUpperFailure(session, opcode, currentGuildGenericError)
 	}
@@ -361,7 +396,7 @@ func (s *Service) handleCurrentGuildMemberListObservedBoundShared(bound boundGam
 	s.logInfo("dnfbridge guild roster request", "conn_id", session.connID,
 		"char_id", session.selectedCharacterID, "opcode", opcode)
 	if source == "client" && !sessionInitialTownLoading(session, bound.character) {
-		s.markCurrentGuildMemberListRequested(session)
+		s.markCurrentGuildMemberListRequested(session, opcode)
 	}
 	if !s.boundGameSessionCharacterCurrent(bound) {
 		return nil
@@ -473,9 +508,10 @@ func (s *Service) sendCurrentGuildRosterDisplayWithCache(ctx context.Context, bo
 		if !inDungeon {
 			inDungeon = sessionInDungeon(session)
 		}
-		if inDungeon {
+		presenceOnly := source == "presence" && g != nil && len(g.Members) > largeGuildMemberThreshold
+		if inDungeon || presenceOnly {
 			if full && g != nil {
-				if err := s.sendCurrentGuildManagementModelOnlyWithOnline(session, g, len(online), sampledAt); err != nil {
+				if err := s.sendCurrentGuildManagementModelOnlyWithOnline(session, g, len(online), sampledAt, presenceOnly); err != nil {
 					return err
 				}
 			}
@@ -568,7 +604,7 @@ func (s *Service) broadcastCurrentGuildMembers(g *dnfguild.Guild, skip uint16) {
 	if g == nil {
 		return
 	}
-	shared := &guildPresenceReadCache{}
+	shared := &guildPresenceReadCache{memberCount: len(g.Members)}
 	for id, m := range g.Members {
 		key := uint16(currentGuildNumericID(id))
 		if key == skip {
@@ -582,7 +618,7 @@ func (s *Service) broadcastCurrentGuildMembers(g *dnfguild.Guild, skip uint16) {
 			continue
 		}
 		// 优先投递到接收方事件循环并复用共享读缓存，避免慢连接阻塞发起方，
-		// 同时纳入 250ms 防抖合并与副本战斗期延迟。
+		// 大公会结构变更不等待在线状态的合并窗口。
 		if peer.session.events != nil && peer.session.events.loop != nil {
 			s.requestCurrentGuildMembershipRefresh(peer, shared)
 			continue
@@ -591,7 +627,7 @@ func (s *Service) broadcastCurrentGuildMembers(g *dnfguild.Guild, skip uint16) {
 			s.guildRosterCounter(guildRefreshDeferred, 1)
 			continue
 		}
-		if err := s.handleCurrentGuildMemberListObservedShared(peer.session, uint16(dnfenum.CmdPacketGuildAllMemberList), "membership", shared); err != nil {
+		if err := s.handleCurrentGuildMemberListObservedShared(peer.session, currentGuildSubscribedOpcode(peer.session), "membership", shared); err != nil {
 			s.logGameEvent(peer.session, "game-guild-member-refresh-failed", "error", err)
 		}
 	}
@@ -683,11 +719,11 @@ func (s *Service) handleCurrentGuildApplicationNotice(session *gameSession, _ []
 }
 
 func (s *Service) handleCurrentGuildGrades(session *gameSession, op uint16) error {
-	g, err := s.currentGuildForSelectedCharacter(session)
+	chunks, err := s.currentGuildGradeChunks(session, op)
 	if err != nil {
 		return err
 	}
-	for _, chunk := range buildCurrentGuildGradeChunks(g, op) {
+	for _, chunk := range chunks {
 		if err := s.sendGameUpperSuccess(session, chunk.opcode, chunk.body); err != nil {
 			return err
 		}

@@ -43,6 +43,8 @@ func TestCurrentCargoInsertRulesFollowPVFAndInstanceRestrictions(t *testing.T) {
 		{name: "账号不可交易拒绝", list: 12, attach: "[untradable]", wantError: true},
 		{name: "装备锁允许个人", list: 2, extra: map[string]string{"equipment_lock_state": "1"}},
 		{name: "装备锁拒绝账号", list: 12, extra: map[string]string{"equipment_lock_state": "1"}, wantError: true},
+		{name: "位置锁允许个人", list: 2, extra: map[string]string{"sort_lock": "1"}},
+		{name: "位置锁拒绝账号", list: 12, extra: map[string]string{"sort_lock": "1"}, wantError: true},
 		{name: "实例禁止交易拒绝账号", list: 12, extra: map[string]string{"trade_restriction": "1"}, wantError: true},
 		{name: "实例禁止交易仍可存个人", list: 2, extra: map[string]string{"trade_restriction": "1"}},
 		{name: "过期拒绝", list: 2, expiry: now.Add(-time.Second), wantError: true},

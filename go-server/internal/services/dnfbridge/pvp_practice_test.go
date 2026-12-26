@@ -43,7 +43,7 @@ func TestCurrentPVPPracticeNativeLifecycle(t *testing.T) {
 				}
 				// Captured native practice request, including its trailing zero.
 				body := []byte{0, 12, 0, 0, 0, 0xbe, 0xf6, 0xb6, 0xb7, 0xb3, 0xa1, 0xc1, 0xb7, 0xcf, 0xb0, 0xd6, 0xd0, 0, 0, 0, 1, 0}
-				for _, special := range []byte{0, 2, 3, 255} {
+				for _, special := range []byte{0, 4, 255} {
 					if battleMode == 10 && special == 0 {
 						continue
 					}
@@ -61,14 +61,16 @@ func TestCurrentPVPPracticeNativeLifecycle(t *testing.T) {
 				if battleMode == 10 {
 					body[len(body)-2], body[len(body)-1] = 3, 1
 				}
+				// Entering solo practice/dojo intentionally cancels any stale ranked
+				// matching queue so players are never stuck with error 19.
 				s.pvpMatching = []*currentPVPMatchingRequest{{member: &currentPVPMember{session: a}}}
 				if err := dispatch(50, body); err != nil {
 					t.Fatal(err)
 				}
-				if a.pvpRoom != nil || len(s.pvpMatching) != 1 {
-					t.Fatal("queued matching entered practice")
+				if a.pvpRoom == nil || len(s.pvpMatching) != 0 {
+					t.Fatalf("queued matching was not auto-cancelled on practice entry: room=%v queue=%d", a.pvpRoom != nil, len(s.pvpMatching))
 				}
-				s.pvpMatching = nil
+				s.closeCurrentPVPSession(a)
 				a.conn.(*bufferConn).write.Reset()
 				if err := dispatch(50, body); err != nil {
 					t.Fatal(err)

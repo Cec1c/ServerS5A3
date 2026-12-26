@@ -2,6 +2,7 @@ package dnfbridge
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"strconv"
 	"strings"
@@ -626,6 +627,19 @@ func (s *Service) runCurrentWeddingCeremonyRecovery(identity boundGameSessionCha
 	}()
 	if err != nil || !active {
 		return err
+	}
+	// Reserved/InCeremony 登录恢复路径下，客户端 0x251 未打开，但玩家可能直接
+	// 打开大司祭发邀请函窗口(0xf9)，其内部 wcscmp 直接解引用 GetSpouseName(0x1ad6c80)。
+	// 在 C0/1004 之前按当前 Info1000 的 token 补发 C1/1035 填充全局配偶对象。
+	if info, infoErr := s.currentWeddingInfoBody(pair.Actor); infoErr == nil && len(info) >= 4 {
+		s.wedding.mu.Lock()
+		profile, profErr := s.currentWeddingPartnerProfile(ctx, pair.Actor, binary.LittleEndian.Uint32(info))
+		s.wedding.mu.Unlock()
+		if profErr == nil && len(profile) != 0 && s.boundGameSessionCharacterCurrent(identity) {
+			if err := s.sendGameUpperRawClass(identity.session, currentWeddingCharacterOpcode, profile, 1); err != nil {
+				return err
+			}
+		}
 	}
 	return s.writeCurrentWeddingCeremony(identity.session, pair.Actor, pair.Partner)
 }

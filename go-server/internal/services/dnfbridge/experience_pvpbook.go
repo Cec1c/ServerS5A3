@@ -16,30 +16,30 @@ import (
 
 // tryCurrentPVPExperienceBook handles the verified duel experience book on op30.
 func (s *Service) tryCurrentPVPExperienceBook(ctx context.Context, p *gameSession, slot int16, itemID int64) (bool, error) {
-	if itemID != experienceitem.PVPBookItemID {
-		return false, nil
-	}
-	items, err := s.currentPVFItemCatalog()
-	if err != nil || items == nil || items.source == nil {
-		return false, nil
-	}
-	item, err := items.ResolveItem(uint32(itemID))
-	if err != nil || item.Kind != dungeonDropItemStackable {
-		return false, nil
-	}
-	doc, err := parseDungeonCardPVFDocument(items.source, item.PVFPath)
-	if err != nil {
-		return false, nil
-	}
-	amount, recognized, err := experienceitem.ParsePVPBook(itemID, doc)
-	if !recognized {
+	if !experienceitem.IsPVPBook(itemID) {
 		return false, nil
 	}
 	reject := func(cause error) (bool, error) {
 		return true, s.answerRejectedExperienceItem(p, slot, itemID, "pvp_experience_book_rejected", cause)
 	}
+	items, err := s.currentPVFItemCatalog()
+	if err != nil || items == nil || items.source == nil {
+		return reject(errors.New("duel book catalog unavailable"))
+	}
+	item, err := items.ResolveItem(uint32(itemID))
+	if err != nil || item.Kind != dungeonDropItemStackable {
+		return reject(experienceitem.ErrBookInvalid)
+	}
+	doc, err := parseDungeonCardPVFDocument(items.source, item.PVFPath)
 	if err != nil {
 		return reject(err)
+	}
+	amount, recognized, err := experienceitem.ParsePVPBook(itemID, doc)
+	if err != nil {
+		return reject(err)
+	}
+	if !recognized {
+		return reject(experienceitem.ErrBookInvalid)
 	}
 	// Total Match uses a separate three-actor certification. Do not debit
 	// a solo book in that mode or manufacture a partial team snapshot.
@@ -70,6 +70,7 @@ func (s *Service) tryCurrentPVPExperienceBook(ctx context.Context, p *gameSessio
 	now := s.gameplayNow().UTC()
 	characterID := strconv.Itoa(int(identity.character))
 	result, err := owner.UsePVPBook(ctx, experienceitem.PVPCommand{
+		SyncGrade:       s.syncCurrentPVPRank,
 		AccountID:       s.accountIDForSession(p),
 		CharacterID:     characterID,
 		SourceListType:  dnfrepo.MainInventoryListType,
@@ -101,6 +102,11 @@ func (s *Service) tryCurrentPVPExperienceBook(ctx context.Context, p *gameSessio
 	}
 	if err = s.sendGameUpperRawClass(p, 48, body, 0); err != nil {
 		return true, err
+	}
+	if result.GradeBefore != result.GradeAfter {
+		if err := s.sendCurrentPVPGradeRefresh(p, result.Character); err != nil {
+			return true, err
+		}
 	}
 	s.logGameEvent(p, "game-pvp-experience-book-committed",
 		"msg_id", uint16(30),

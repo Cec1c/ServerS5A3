@@ -51,6 +51,8 @@ type dungeonDropItemDefinition struct {
 	// drop or new grant, never back into itemCache.
 	AikenInitial             *aiken.InitialCatalog
 	AikenInitialState        [5]byte
+	DropAmplifyType          byte
+	AmplifyForbidden         bool
 	CeraOnly, TokenCeraOnly  bool
 	AuctionUsableJobs        []string
 	AuctionRecipeOutputID    uint32
@@ -133,6 +135,8 @@ type dungeonDropWeightedItem struct {
 // not decide how often a monster drops, allocate a scene slot, or mutate the
 // player's inventory. Those are separate runtime/asset transactions.
 type pvfDungeonDropCatalog struct {
+	amplifyDropOnce   sync.Once
+	amplifyDropRules  dungeonAmplifyDropRules
 	aikenInitial      *aiken.InitialCatalog
 	despairPoolLoaded bool
 	despairPools      [2]map[dungeonDropGradeRarityKey][]dungeonDropWeightedItem
@@ -338,6 +342,8 @@ func (c *pvfDungeonDropCatalog) ResolveItem(itemID uint32) (dungeonDropItemDefin
 	if usablePeriod, found := document.Int("usable period"); found && usablePeriod > 0 {
 		definition.UsablePeriodDays = usablePeriod
 	}
+	definition.MinimumLevel, _ = document.Int("minimum level")
+	definition.Rarity, _ = document.Int("rarity")
 	if reference.kind == dungeonDropItemEquipment {
 		definition.SlotStart, definition.SlotEnd = 9, 64
 		if aikenString(document, "custom ability type", "warriors dungeon") {
@@ -354,8 +360,7 @@ func (c *pvfDungeonDropCatalog) ResolveItem(itemID uint32) (dungeonDropItemDefin
 		}
 		definition.EquipmentType, _ = document.Text("equipment type")
 		definition.Grade, _ = document.Int("grade")
-		definition.MinimumLevel, _ = document.Int("minimum level")
-		definition.Rarity, _ = document.Int("rarity")
+		definition.AmplifyForbidden = pvfDocumentHasImpossibleContent(document, "amplify upgrade", "upgrade")
 		for _, name := range []string{"durability", "maximum durability", "max durability"} {
 			value, found := document.Int(name)
 			if !found || value <= 0 {
@@ -402,6 +407,26 @@ func (c *pvfDungeonDropCatalog) ResolveItem(itemID uint32) (dungeonDropItemDefin
 	}
 	c.itemCache[itemID] = definition
 	return definition, nil
+}
+
+func pvfDocumentHasImpossibleContent(doc *dnfpvf.Document, targets ...string) bool {
+	if doc == nil || len(targets) == 0 {
+		return false
+	}
+	for _, section := range []string{"impossible contents", "impossible content"} {
+		for _, text := range doc.Texts(section) {
+			normalized := strings.ToLower(strings.Trim(strings.TrimSpace(text), "` []"))
+			if normalized == "" {
+				continue
+			}
+			for _, target := range targets {
+				if normalized == target {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func parseCurrentDamageFontDefinition(document *dnfpvf.Document, definition *dungeonDropItemDefinition) error {

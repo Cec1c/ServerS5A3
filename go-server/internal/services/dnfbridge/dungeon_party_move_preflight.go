@@ -29,7 +29,7 @@ func (s *Service) prepareRuntimePartyRoomMoveTargets(leader *gameSession, reques
 		leader.dungeon.mu.Unlock()
 		return nil, nil // The established local move handler owns this refusal.
 	}
-	scene, ok := runtime.Session.Scene()
+	scene, ok := runtime.Session.RuntimeScene()
 	if !ok || (scene.Coordinate.X == int64(request.NextX) && scene.Coordinate.Y == int64(request.NextY)) {
 		leader.dungeon.mu.Unlock()
 		return nil, nil // Keep the existing same-coordinate layer/ACK path unchanged.
@@ -86,7 +86,7 @@ func validateRuntimePartyRoomOwner(runtime *runtimeDungeonState, source runtimeD
 	if runtime == nil || runtime.Session == nil || runtime.Room == nil {
 		return errDungeonWorldMapUnavailable
 	}
-	scene, ok := runtime.Session.Scene()
+	scene, ok := runtime.Session.RuntimeScene()
 	if !ok || runtimeDungeonRoomKeyFromScene(scene) != source ||
 		runtime.Dungeon.ID != dungeonID || runtime.MazeIndex != mazeIndex || runtime.Seed != seed ||
 		(instance != nil && runtime.partyInstance != instance) {

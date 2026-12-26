@@ -1,6 +1,8 @@
 package dnfbridge
 
 import (
+	"golang.org/x/text/encoding/simplifiedchinese"
+	"strings"
 	"testing"
 
 	dnfenum "longheng.io/server/internal/modules/dnf/dnfenum"
@@ -68,6 +70,10 @@ func TestPVPStandaloneRoomRejectsDuelRequests(t *testing.T) {
 			packets := drainGameSessionPackets(t, session)
 			if len(packets) == 0 {
 				t.Fatal("拒绝时必须回失败包，否则客户端界面一直转圈")
+			}
+			text, _ := simplifiedchinese.GBK.NewDecoder().Bytes(packets[0].Body)
+			if len(packets) != 2 || packets[0].Header.MsgID != currentAreaChatNotifyOpcode || !strings.Contains(string(text), "决斗场广场（区域 1）") {
+				t.Fatalf("missing plaza directions %q", text)
 			}
 			last := packets[len(packets)-1]
 			if last.Header.MsgID != tc.opcode || len(last.Body) < 2 || last.Body[0] != 0 {

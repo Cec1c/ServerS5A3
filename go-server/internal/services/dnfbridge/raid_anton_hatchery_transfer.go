@@ -48,7 +48,7 @@ func (s *Service) captureCurrentAntonHatcheryTransferWithOwnersLocked(session *g
 	if old == nil || old.Session == nil || old.Room == nil || old.raidEntry == nil || old.lifecycleToken == 0 || old.lifecycleToken != session.dungeon.runToken || old.Dungeon.ID != 218 || old.Request.DungeonID != 218 || old.Request.Difficulty != 2 || !session.postStartMapPlayerStateSent || old.deathStateSent || old.deathReturnWaiting || old.townReturnPending || !dungeonRuntimeOwnsCharacter(old, session.selectedCharacterID) {
 		return nil
 	}
-	scene, ok := old.Session.Scene()
+	scene, ok := old.Session.RuntimeScene()
 	if !ok || old.Session.Snapshot().Run.Status != worldmap.DungeonRunActive {
 		return nil
 	}
@@ -186,7 +186,7 @@ func (s *Service) commitCurrentAntonHatcheryTransferGroup(leader *gameSession, r
 			if oldEntry.RunID != base.RunID || !sameRaidParticipants(oldEntry.Participants, base.Participants) || e == nil || e.RunID == "" || e.RunID == base.RunID || e.RunID != newEntry.RunID || e.RaidKey != base.RaidKey || e.InstanceID != base.InstanceID || e.Phase != base.Phase || e.Attempt != base.Attempt || e.ChannelID != base.ChannelID || e.ChannelType != base.ChannelType || !sameRaidParticipants(e.Participants, base.Participants) || r.Dungeon.ID != runtime.Dungeon.ID {
 				return fmt.Errorf("Anton hatchery transfer prepared group changed")
 			}
-			if _, ok := r.Session.Scene(); !ok {
+			if _, ok := r.Session.RuntimeScene(); !ok {
 				return errDungeonWorldMapUnavailable
 			}
 		}
@@ -213,7 +213,7 @@ func (s *Service) commitCurrentAntonHatcheryTransferGroup(leader *gameSession, r
 		s.cancelCurrentCrystalContractTimerLocked(member.session, old, "anton_hatchery_transfer_committed")
 		s.cancelCurrentDungeonCardAutoFlipLocked(member.session, old, "anton_hatchery_transfer_committed")
 		s.releasePartyDungeonInstance(old, member.session.selectedCharacterID, "anton_hatchery_transfer_committed")
-		scene, _ := member.runtime.Session.Scene()
+		scene, _ := member.runtime.Session.RuntimeScene()
 		s.adoptPartyDungeonInstance(member.session, member.runtime, scene)
 	}
 	return nil

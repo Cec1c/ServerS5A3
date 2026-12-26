@@ -35,6 +35,13 @@ func (s *Service) scheduleCurrentGuildBenefitExpiry(session *gameSession, g *gui
 	return queue.ScheduleAfter(name, deadline.Sub(now), func(time.Time) { s.expireCurrentGuildBenefit(peer) })
 }
 
+func (s *Service) stopCurrentGuildBenefitExpiry(session *gameSession) {
+	if s == nil || session == nil {
+		return
+	}
+	s.ensureGameplayTimeQueue().Cancel(guildBenefitTimerName(session))
+}
+
 func (s *Service) expireCurrentGuildBenefit(peer boundGameSessionCharacter) {
 	ctx, cancel := s.currentGuildContext()
 	defer cancel()

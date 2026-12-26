@@ -100,13 +100,16 @@ func (s *Service) maintainCurrentAuctionLocked(ctx context.Context) (bool, error
 	if !ok || r.Inventory == nil || r.Character == nil {
 		return false, nil
 	}
-	escrow, found, err := r.Inventory.Load(ctx, auction.EscrowCharacterID)
-	if err != nil || !found || len(escrow.Slots) == 0 {
+	escrowSlots, err := loadCurrentAuctionMaintenanceSlots(ctx, r.Inventory)
+	if err != nil {
 		return false, err
+	}
+	if len(escrowSlots) == 0 {
+		return false, nil
 	}
 	subjects := map[string]bool{}
 	now := time.Now()
-	for key, item := range escrow.Slots {
+	for key, item := range escrowSlots {
 		if !currentAuctionPendingKey(key) {
 			continue
 		}
@@ -139,7 +142,7 @@ func (s *Service) maintainCurrentAuctionLocked(ctx context.Context) (bool, error
 	if err != nil {
 		return true, err
 	}
-	s.settleCurrentAuctionWonListingsWithContextLocked(ctx, nil)
+	settled := s.settleCurrentAuctionWonListingsWithContextLocked(ctx, nil)
 	var deferred []error
 	for index, id := range ids {
 		if err := ctx.Err(); err != nil {
@@ -169,9 +172,8 @@ func (s *Service) maintainCurrentAuctionLocked(ctx context.Context) (bool, error
 			deferred = append(deferred, err)
 		}
 	}
-	escrow, _, err = r.Inventory.Load(ctx, auction.EscrowCharacterID)
 	pending := false
-	for key := range escrow.Slots {
+	for key := range escrowSlots {
 		pending = pending || currentAuctionPendingKey(key)
 	}
 	gold, ownerErr := s.currentGoldConsignOwner()
@@ -179,11 +181,51 @@ func (s *Service) maintainCurrentAuctionLocked(ctx context.Context) (bool, error
 		goldPending, e := gold.Maintain(ctx)
 		pending = pending || goldPending
 		deferred = append(deferred, e)
-	} else if currentGoldConsignPending(escrow.Slots) {
+	} else if currentGoldConsignPending(escrowSlots) {
 		pending = true
 		deferred = append(deferred, ownerErr)
 	}
+	// A second escrow read is only needed after a settlement or a recipient
+	// attempt could have changed the active prefixes. The prefix projection
+	// below never scans auction history or sold gold-consignment rows.
+	if settled || len(ids) > 0 {
+		refreshed, refreshErr := loadCurrentAuctionMaintenanceSlots(ctx, r.Inventory)
+		if refreshErr != nil {
+			deferred = append(deferred, refreshErr)
+		} else {
+			pending = false
+			for key := range refreshed {
+				pending = pending || currentAuctionPendingKey(key) || strings.HasPrefix(key, "goldconsign:listing:") || strings.HasPrefix(key, "goldconsign:payout:")
+			}
+		}
+	}
 	return pending, errors.Join(append(deferred, err)...)
+}
+
+func loadCurrentAuctionMaintenanceSlots(ctx context.Context, inventory dnfrepo.InventoryRepository) (map[string]dnfrepo.ItemStack, error) {
+	if reader, ok := inventory.(dnfrepo.InventorySlotPrefixReader); ok {
+		merged := make(map[string]dnfrepo.ItemStack)
+		for _, prefix := range []string{
+			"auction:listing:", "auction:payout:", "auction:delivery:",
+			"goldconsign:listing:", "goldconsign:payout:",
+		} {
+			slots, err := reader.LoadInventorySlotPrefix(ctx, auction.EscrowCharacterID, prefix)
+			if err != nil {
+				return nil, err
+			}
+			for key, item := range slots {
+				merged[key] = item
+			}
+		}
+		return merged, nil
+	}
+	// Keep test and non-MySQL repositories functional. Production MySQL uses
+	// the prefix reader above, so this fallback is not on its hot path.
+	record, found, err := dnfrepo.LoadInventorySlots(ctx, inventory, auction.EscrowCharacterID)
+	if err != nil || !found {
+		return nil, err
+	}
+	return record.Slots, nil
 }
 
 func currentAuctionPendingKey(key string) bool {

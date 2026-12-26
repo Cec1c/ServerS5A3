@@ -15,7 +15,11 @@ const mysqlBagTable = "inventories"
 type mysqlBagStore struct {
 	mysqlStoreBase
 	trackSlotChanges bool
-	loadedSnapshot   *repository.InventoryRecord
+	// loadedSnapshot remains the compatibility alias used by existing tests and
+	// diagnostics. Production delta comparisons use the per-character map so a
+	// multi-role transaction keeps independent before-images.
+	loadedSnapshot  *repository.InventoryRecord
+	loadedSnapshots map[string]repository.InventoryRecord
 }
 
 // Load 按角色 ID 从 MySQL 读取 DNF 背包记录。
@@ -59,6 +63,10 @@ func (s *mysqlBagStore) Load(ctx context.Context, characterID string) (repositor
 	if s.trackSlotChanges {
 		snapshot := repository.CloneInventory(record)
 		s.loadedSnapshot = &snapshot
+		if s.loadedSnapshots == nil {
+			s.loadedSnapshots = make(map[string]repository.InventoryRecord)
+		}
+		s.loadedSnapshots[record.CharacterID] = snapshot
 	}
 	// The record and all nested maps were allocated by this Load. The tracked
 	// snapshot owns its own clone; no second copy is needed for the caller.

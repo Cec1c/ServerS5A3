@@ -154,8 +154,12 @@ func (s *Service) handleTownSetUserAreaWithCommit(session *gameSession, body []b
 	session.townMu.Lock()
 	completedTailOwner := captureCurrentCompletedTownSceneTailOwnerLocked(session)
 	returnRaidGateAfterScopeLoss := false
+	cancelPVPMatchingAfterMove := false
 	defer func() {
 		session.townMu.Unlock()
+		if cancelPVPMatchingAfterMove {
+			s.cancelCurrentPVPMatchingOnAreaMove(session)
+		}
 		if returnRaidGateAfterScopeLoss {
 			if err := s.returnCurrentAntonMemberToGate(session); err != nil {
 				s.logWarn("raid waiting scope loss gate return failed", "error", err)
@@ -587,6 +591,9 @@ func (s *Service) handleTownSetUserAreaWithCommit(session *gameSession, body []b
 		}
 	}
 
+	if isPVPChannel(session.channel) && request.TownID == 10 {
+		cancelPVPMatchingAfterMove = true
+	}
 	s.logGameEvent(session, "game-town-set-user-area-committed",
 		"char_id", session.selectedCharacterID,
 		"town_id", request.TownID,

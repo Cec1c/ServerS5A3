@@ -101,7 +101,7 @@ func (s *Service) fiendWarPartyAdmissionSessionFields(session *gameSession, char
 	if runtime != nil {
 		runtimePresent = true
 		if runtime.Session != nil {
-			if scene, ok := runtime.Session.Scene(); ok {
+			if scene, ok := runtime.Session.RuntimeScene(); ok {
 				scenePresent = true
 				// This is the raw dungeon scene, independent of a managed
 				// party run key. Solo runtimes need this most.

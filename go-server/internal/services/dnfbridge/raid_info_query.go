@@ -41,12 +41,19 @@ func (s *Service) currentRaidInfoSnapshot(viewer currentRaidViewer, key uint32) 
 	s.raidMu.Lock()
 	defer s.raidMu.Unlock()
 	live := s.raids[key]
-	if live == nil || key == 0 || live.RaidKey != key || !s.currentRaidInfoContextVisible(viewer.bound.session,*live) {
-		return currentRaidInfoQuery{},false
+	if live == nil || key == 0 || live.RaidKey != key {
+		return currentRaidInfoQuery{}, false
 	}
-	member := runtimeRaidMemberIndex(*live,viewer.bound.character)>=0
-	if member && live.Battle != nil && live.Battle.MemberAccounts[viewer.bound.character]!=viewer.account {
-		return currentRaidInfoQuery{},false
+	member := runtimeRaidMemberIndex(*live, viewer.bound.character) >= 0
+	if member {
+		if !s.currentRaidInfoContextVisible(viewer.bound.session, *live) {
+			return currentRaidInfoQuery{}, false
+		}
+		if live.Battle != nil && live.Battle.MemberAccounts[viewer.bound.character] != viewer.account {
+			return currentRaidInfoQuery{}, false
+		}
+	} else if !s.currentRaidDirectoryViewContextVisible(viewer.bound.session, *live) {
+		return currentRaidInfoQuery{}, false
 	}
 	status, phase := currentRuntimeRaidStatus(*live)
 	return currentRaidInfoQuery{viewer:viewer,live:live,state:cloneRuntimeRaidQueryState(*live),status:status,phase:phase,member:member},true
@@ -60,7 +67,15 @@ func (q *currentRaidInfoQuery) current(s *Service) bool {
 	s.raidMu.Lock()
 	defer s.raidMu.Unlock()
 	live := s.raids[state.RaidKey]
-	if live != q.live || live.RaidKey != state.RaidKey || !s.currentRaidInfoContextVisible(q.viewer.bound.session,*live) ||
+	visible := false
+	if live != nil {
+		if q.member {
+			visible = s.currentRaidInfoContextVisible(q.viewer.bound.session, *live)
+		} else {
+			visible = s.currentRaidDirectoryViewContextVisible(q.viewer.bound.session, *live)
+		}
+	}
+	if live != q.live || live.RaidKey != state.RaidKey || !visible ||
 		live.rosterGeneration != state.rosterGeneration || live.Started != state.Started ||
 		live.LeaderID != state.LeaderID || live.CurrentUIFlags != state.CurrentUIFlags ||
 		!bytes.Equal(live.NameBytes,state.NameBytes) || !slices.Equal(live.Members,state.Members) ||
@@ -97,8 +112,12 @@ func (s *Service) handleCurrentRaidInfoQuery(viewer currentRaidViewer, body []by
 	defer cancel()
 	batch := newCurrentRaidProfileBatch(s,ctx)
 	batch.useVerifiedRaidViewer(viewer.bound,viewer.account,current)
-	if err:=s.sendCurrentRuntimeRaidProfilesIncrementalWithBatchForActors(session,projected,batch,nil);err!=nil {
-		return s.currentRaidProfileRequestError(session,err)
+	// Opening the raid roster UI only needs compact NOTI 752 (57B/member) and
+	// ACK 1359; synchronous full-roster mode8 priming (N-1 full equipment/avatar/
+	// skill packets) causes ~1s stalls and is loaded on demand when inspecting a
+	// specific member. Non-member directory views also allow cross-channel raids.
+	if err := s.sendCurrentRaidProfileDeltaWithOptions(session, projected, batch, nil, 0, !query.member, false); err != nil {
+		return s.currentRaidProfileRequestError(session, err)
 	}
 	var roster []byte
 	if query.member {
@@ -114,7 +133,9 @@ func (s *Service) handleCurrentRaidInfoQuery(viewer currentRaidViewer, body []by
 		}
 		return nil
 	})
-	if err!=nil || !query.member || !current() { return err }
+	if err != nil || !query.member || !current() || query.state.Started {
+		return err
+	}
 	return s.sendCurrentRuntimeRaidEntryCostWithBatch(session,query.state,&currentRaidAdmissionBatch{ctx:batch.ctx,current:current})
 }
 

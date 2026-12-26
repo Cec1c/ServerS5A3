@@ -57,8 +57,11 @@ func SkillTreeWireIndex(record SkillRecord) byte {
 
 // SkillState 是单个技能的可变状态。
 type SkillState struct {
-	Level   int  `json:"level,omitempty"`
-	Enabled bool `json:"enabled,omitempty"`
+	// SteelPaidFrom is the first 1-based level bought under cross-class rules.
+	// Zero means all retained levels were learned at the original price.
+	SteelPaidFrom int  `json:"steel_paid_from,omitempty"`
+	Level         int  `json:"level,omitempty"`
+	Enabled       bool `json:"enabled,omitempty"`
 }
 
 // SkillPointState is the authoritative per-character SP/TP ledger.

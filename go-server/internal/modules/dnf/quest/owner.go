@@ -13,6 +13,7 @@ import (
 )
 
 var (
+	ErrPVPRankRequired    = errors.New("quest requires current PVP grade")
 	ErrOwnerUnavailable   = errors.New("quest owner unavailable")
 	ErrCharacterRequired  = errors.New("selected character id required")
 	ErrQuestIDRequired    = errors.New("quest id required")
@@ -43,6 +44,7 @@ type PlanResult struct {
 	// EchoOnly marks an authoritative persisted value that may be returned to
 	// the client once without treating the client trigger as progress.
 	EchoOnly          bool
+	RankEcho          bool
 	Status            string
 	TriggerType       byte
 	ProgressValue     int64
@@ -147,6 +149,19 @@ func (o *Owner) ApplyAcceptAt(ctx context.Context, catalog *Catalog, eligibility
 		return AcceptResult{}, ErrQuestIDRequired
 	}
 	definition, found := catalog.Find(int64(cmd.QuestID))
+	if found && isPVPRank(definition) && o.repositories.CharacterSettlement != nil {
+		// Serialize the grade read and activation against book/match promotion.
+		var result AcceptResult
+		err := o.repositories.CharacterSettlement.WithinCharacterSettlement(ctx, strconv.Itoa(int(cmd.SelectedCharacterID)), func(tx dnfrepo.Group) error {
+			scoped, err := NewOwner(tx)
+			if err != nil {
+				return err
+			}
+			result, err = scoped.applyAcceptAt(ctx, catalog, eligibility, cmd, now, false)
+			return err
+		})
+		return result, err
+	}
 	if found && catalog.IsStoryBookQuest(definition.ID) {
 		// Serialize the account check with op34 on every character.
 		if o.repositories.CharacterSettlement == nil {
@@ -310,6 +325,7 @@ func (o *Owner) applyAcceptAt(ctx context.Context, catalog *Catalog, eligibility
 			QuestType:   definition.Type,
 		}, nil
 	}
+	eligibility.PVPGrade = character.Stats["pvp_grade"]
 	plan, err := catalog.PlanAcceptAt(eligibility, record, int64(cmd.QuestID), now)
 	if err != nil {
 		return AcceptResult{}, err
@@ -325,6 +341,9 @@ func (o *Owner) applyAcceptAt(ctx context.Context, catalog *Catalog, eligibility
 			"pvf_path":   plan.Path,
 			"quest_type": plan.Type,
 		},
+	}
+	if isPVPRank(definition) {
+		record.States[plan.QuestID] = projectRank(record.States[plan.QuestID], definition, eligibility.PVPGrade, now)
 	}
 	if weddingPreparationDefinition(definition) {
 		record.States[int64(cmd.QuestID)].Extra["wedding_partner"] = eligibility.weddingPartner
@@ -542,6 +561,10 @@ func questGiveUpNeedsAssetTransaction(definition Definition) bool {
 
 // ApplySetTrigger 按旧客户端 SET_TRIGGER 语义更新任务进度，但不代表 handler 已允许成功 ACK。
 func (o *Owner) ApplySetTrigger(ctx context.Context, cmd Command) (PlanResult, error) {
+	return o.ApplySetTriggerWithCatalog(ctx, cmd, nil)
+}
+
+func (o *Owner) ApplySetTriggerWithCatalog(ctx context.Context, cmd Command, catalog *Catalog) (PlanResult, error) {
 	result, err := o.Plan(ctx, cmd)
 	if err != nil {
 		return PlanResult{}, err
@@ -563,6 +586,14 @@ func (o *Owner) ApplySetTrigger(ctx context.Context, cmd Command) (PlanResult, e
 	state, field, known := mutableQuestState(&record, int64(cmd.QuestID))
 	if !known {
 		return result, nil
+	}
+	if catalog != nil {
+		if def, ok := catalog.Find(int64(cmd.QuestID)); ok && isPVPRank(def) {
+			return o.applyRankTrigger(ctx, cmd, def, result)
+		}
+	}
+	if knownRankID(int64(cmd.QuestID)) || normalizeQuestTag(state.Extra["quest_type"]) == "pvp rank" || catalog == nil && normalizeQuestTag(state.Extra["quest_type"]) == "pvp quest" {
+		return PlanResult{}, ErrPVPRankRequired
 	}
 	if isRentalGuideQuestState(state) {
 		// A successful equipment rental is the only authority that advances

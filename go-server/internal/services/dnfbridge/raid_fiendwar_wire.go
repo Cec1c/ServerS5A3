@@ -295,11 +295,22 @@ func buildCurrentFiendWarBoard(state, previous currentFiendWarProjection, viewer
 		symbols = append(symbols, r)
 	}
 	if sharedChanged {
-		sharedBody, err := raid.BuildSymbolBody(shared)
-		if err != nil {
-			return nil, err
+		sharedOut := shared
+		if old != nil {
+			sharedOut = make(map[uint32]uint32)
+			for ukey, val := range shared {
+				if old.Symbols[ukey] != int(val) {
+					sharedOut[ukey] = val
+				}
+			}
 		}
-		packets = append(packets, currentFiendWarWire{583, sharedBody})
+		if len(sharedOut) > 0 {
+			sharedBody, err := raid.BuildSymbolBody(sharedOut)
+			if err != nil {
+				return nil, err
+			}
+			packets = append(packets, currentFiendWarWire{583, sharedBody})
+		}
 	}
 	appendRows(currentFiendWarSymbol, symbols)
 	ids := make([]int, 0, len(b.Config.Areas))
@@ -428,7 +439,6 @@ func buildCurrentFiendWarBoard(state, previous currentFiendWarProjection, viewer
 		packets = append(packets, currentFiendWarWire{currentFiendWarMerchant, []byte{byte(merchant)}})
 	}
 	var gates []raid.DungeonState
-	gatesChanged := old == nil
 	for _, id := range ids {
 		a := b.Config.Areas[id]
 		if a.Dungeon <= 0 {
@@ -438,13 +448,13 @@ func buildCurrentFiendWarBoard(state, previous currentFiendWarProjection, viewer
 		if b.AreaOpen(id) || b.Areas[id].Group != 0 {
 			status = 0
 		}
-		if !gatesChanged {
+		if old != nil {
 			priorStatus := byte(2)
 			if old.AreaOpen(id) || old.Areas[id].Group != 0 {
 				priorStatus = 0
 			}
-			if status != priorStatus {
-				gatesChanged = true
+			if status == priorStatus {
+				continue
 			}
 		}
 		gates = append(gates, raid.DungeonState{ID: uint32(a.Dungeon), State: status})
@@ -465,7 +475,7 @@ func buildCurrentFiendWarBoard(state, previous currentFiendWarProjection, viewer
 			packets = append(packets, currentFiendWarWire{596, raid.BuildTimerBody(1, uint32(a.Dungeon), end, duration)})
 		}
 	}
-	if gatesChanged {
+	if len(gates) > 0 {
 		gateBody, err := raid.BuildDungeonStateBody(gates, 0)
 		if err != nil {
 			return nil, err

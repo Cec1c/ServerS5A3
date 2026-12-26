@@ -70,6 +70,7 @@ type runtimeDungeonState struct {
 	settlementLuckyStar                      dnfdungeon.LuckyStarResult
 	settlementLuckyStarStateSent             bool
 	raidDeadlineReturn                       *currentRaidDeadlineReturn
+	raidClosedMapReturn                      *currentRaidClosedMapReturn
 	lukeSanctumMaze                          *currentLukeSanctumMazePreparation
 	dimensionHiddenAdmission                 *dnfdungeon.DimensionHiddenAdmission
 	dimensionHiddenHighReward                bool
@@ -763,7 +764,7 @@ func (s *Service) prepareDungeonRuntimePlanned(
 	if hellRoomErr != nil {
 		return nil, worldmap.DungeonRoomScene{}, hellRoomErr
 	}
-	topology, err := worldmap.BuildDungeonLayout(resolver, dungeon.ID, mazeIndex, chooser)
+	topology, err := worldmap.BuildDungeonLayoutRuntime(resolver, dungeon.ID, mazeIndex, chooser)
 	if err != nil {
 		return nil, worldmap.DungeonRoomScene{}, fmt.Errorf("build dungeon layout: %w", err)
 	}
@@ -869,7 +870,7 @@ func (s *Service) prepareDungeonRuntimePlanned(
 	if err != nil {
 		return nil, worldmap.DungeonRoomScene{}, fmt.Errorf("create dungeon session: %w", err)
 	}
-	scene, ok := dungeonSession.Scene()
+	scene, ok := dungeonSession.RuntimeScene()
 	if !ok {
 		return nil, worldmap.DungeonRoomScene{}, errors.New("created dungeon session has no current scene")
 	}
@@ -1006,7 +1007,7 @@ func (s *Service) prepareDungeonRuntimePlanned(
 	); err != nil {
 		return nil, worldmap.DungeonRoomScene{}, fmt.Errorf("apply tutorial basic-action initial room: %w", err)
 	}
-	scene, _ = dungeonSession.Scene()
+	scene, _ = dungeonSession.RuntimeScene()
 	if isPVFTutorialDungeon(runtime) && hasPersistedDungeonTutorialCompletion(character) {
 		runtime.tutorialCompletionPersisted = true
 		runtime.tutorialCompletedReentry = true
@@ -1111,7 +1112,7 @@ func (s *Service) commitDungeonRuntimeWithPetClock(session *gameSession, runtime
 		s.releasePartyDungeonInstance(session.dungeon.runtime, session.selectedCharacterID, "runtime_replaced_by_new_run")
 	}
 	session.dungeon.runToken = nextCurrentDungeonDeathGeneration(session.dungeon.runToken)
-	scene, hasScene := runtime.Session.Scene()
+	scene, hasScene := runtime.Session.RuntimeScene()
 	dailyCountEntry, err := s.currentDailyCountEntryEnabled(runtime.Dungeon)
 	if err != nil {
 		return err
@@ -1140,7 +1141,7 @@ func (s *Service) commitDungeonRuntimeWithPetClock(session *gameSession, runtime
 	// 阶段二：同一队伍的成员进图时解析到同一个实例键（队伍+副本+迷宫+房间+地图+种子）
 	// 就接入同一个共享实例；单人/无队伍/房间对不上时返回 nil，per-session 路径不变。
 	// 这里只改共享对象归属，不额外发包，op24/op29 的既有顺序不受影响。
-	if scene, ok := runtime.Session.Scene(); ok {
+	if scene, ok := runtime.Session.RuntimeScene(); ok {
 		s.adoptPartyDungeonInstance(session, runtime, scene)
 		attachCurrentSemesterPartyMember(session, runtime)
 	}

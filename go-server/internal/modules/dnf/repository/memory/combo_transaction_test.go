@@ -69,7 +69,7 @@ func TestComboSettingsWriteFailureRestoresSkillLayoutAndBothPages(t *testing.T) 
 
 func TestComboSettingsSettlementRejectsForeignAndUnrelatedScopes(t *testing.T) {
 	r := NewMemoryGroup()
-	for _, scope := range []string{"character:78:dark_knight_combo", "character:77:skill_commands", "account:acc:settings", "global:guild_registry:v1"} {
+	for _, scope := range []string{"character:78:dark_knight_combo", "character:78:skill_commands", "character:77:unrelated_scope", "account:acc:settings", "global:guild_registry:v1"} {
 		t.Run(scope, func(t *testing.T) {
 			err := r.CharacterSettlement.WithinCharacterSettlement(context.Background(), "77", func(tx dnfrepo.Group) error {
 				if _, _, err := tx.Settings.Load(context.Background(), scope); !errors.Is(err, dnfrepo.ErrCharacterSettlementTransactionUnavailable) {

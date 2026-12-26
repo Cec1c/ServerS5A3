@@ -111,7 +111,7 @@ func (s *Service) persistPrivateActivityHellKill(ctx context.Context, session *g
 	if session == nil || session.selectedCharacterID == 0 || runtime == nil || runtime.Room == nil || runtime.Session == nil || session.dungeon.runtime != runtime || !currentDungeonHellPartyAbyssRun(runtime) {
 		return nil
 	}
-	scene, ok := runtime.Session.Scene()
+	scene, ok := runtime.Session.RuntimeScene()
 	if !ok || !currentHellPartySceneIsHellRoom(runtime, scene) {
 		return nil
 	}

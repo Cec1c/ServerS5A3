@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -404,11 +405,36 @@ func (s *Service) prepareCurrentAuctionMutationLocked(session *gameSession, opco
 }
 
 func (s *Service) currentAuctionOwner() (*dnfauction.Owner, error) {
+	s.auctionOwnerMu.Lock()
+	defer s.auctionOwnerMu.Unlock()
 	repositories, ok := s.repositoryGroup()
 	if !ok {
 		return nil, dnfauction.ErrUnavailable
 	}
-	return dnfauction.NewOwner(repositories)
+	if s.auctionOwner != nil && sameAuctionRepositoryHandle(s.auctionOwnerCharacterRepo, repositories.Character) && sameAuctionRepositoryHandle(s.auctionOwnerInventoryRepo, repositories.Inventory) && sameAuctionRepositoryHandle(s.auctionOwnerCharacterTrade, repositories.CharacterTrade) && sameAuctionRepositoryHandle(s.auctionOwnerCharacterCreate, repositories.CharacterCreate) {
+		return s.auctionOwner, nil
+	}
+	owner, err := dnfauction.NewOwner(repositories)
+	if err != nil {
+		return nil, err
+	}
+	s.auctionOwner = owner
+	s.auctionOwnerCharacterRepo = repositories.Character
+	s.auctionOwnerInventoryRepo = repositories.Inventory
+	s.auctionOwnerCharacterTrade = repositories.CharacterTrade
+	s.auctionOwnerCharacterCreate = repositories.CharacterCreate
+	return owner, nil
+}
+
+func sameAuctionRepositoryHandle(left, right any) bool {
+	if left == nil || right == nil {
+		return left == nil && right == nil
+	}
+	leftValue, rightValue := reflect.ValueOf(left), reflect.ValueOf(right)
+	if leftValue.Type() != rightValue.Type() || !leftValue.Type().Comparable() {
+		return false
+	}
+	return leftValue.Interface() == rightValue.Interface()
 }
 
 // currentAuctionRegisterFailureCode names a registration refusal for the client
@@ -582,7 +608,7 @@ func (s *Service) registerCurrentAuctionItemLocked(session *gameSession, body []
 	if duration > maximumDuration {
 		return reject("duration", dnfauction.ErrInvalidRequest)
 	}
-	owner, err := dnfauction.NewOwner(repositories)
+	owner, err := s.currentAuctionOwner()
 	if err != nil {
 		return reject("owner", err)
 	}
@@ -1208,6 +1234,7 @@ func (s *Service) prepareCurrentAuctionCategoryLocked(session *gameSession, body
 	}
 	offset := binary.LittleEndian.Uint32(body[1:5])
 	category := currentAuctionCategoryRequestCode(body)
+	rarity := currentAuctionRarityRequestCode(body)
 	owner, err := s.currentAuctionOwner()
 	if err != nil {
 		return currentAuctionReadFailure(responseOpcode, currentAuctionFailureCode)
@@ -1219,7 +1246,9 @@ func (s *Service) prepareCurrentAuctionCategoryLocked(session *gameSession, body
 		return currentAuctionReadFailure(responseOpcode, currentAuctionFailureCode)
 	}
 	eligible := func(itemID uint32) bool {
-		return s.currentAuctionItemEligible(itemID) && s.currentAuctionCategoryEligible(category, itemID)
+		return s.currentAuctionItemEligible(itemID) &&
+			s.currentAuctionCategoryEligible(category, itemID) &&
+			s.currentAuctionRarityEligible(rarity, itemID)
 	}
 	bodyOut := buildCurrentAuctionSearchBodyWindow(listings, eligible, offset, currentAuctionSearchBatchSize)
 	// A code the client sends but this build cannot place is worth a log line: it is
@@ -1867,18 +1896,18 @@ func (s *Service) settleCurrentAuctionPayoutLocked(ctx context.Context, owner *d
 // duration with a bid standing on it and sends both halves - the item to the
 // winner, the proceeds to the seller. Neither party has to be online: the rows
 // are durable, so a mail failure only defers the delivery.
-func (s *Service) settleCurrentAuctionWonListingsWithContextLocked(ctx context.Context, session *gameSession) {
+func (s *Service) settleCurrentAuctionWonListingsWithContextLocked(ctx context.Context, session *gameSession) bool {
 	if s == nil {
-		return
+		return false
 	}
 	owner, err := s.currentAuctionOwner()
 	if err != nil {
-		return
+		return false
 	}
 	result, err := owner.SettleWonListings(ctx)
 	if err != nil {
 		s.logGameEvent(session, "game-auction-bid-settlement-deferred", "error", err)
-		return
+		return false
 	}
 	for _, settlement := range result.Settlements {
 		s.logGameEvent(session, "game-auction-bid-won",
@@ -1934,6 +1963,7 @@ func (s *Service) settleCurrentAuctionWonListingsWithContextLocked(ctx context.C
 		// 新建的，延后重发的轮次不记。
 		s.recordAuction(session, "payout", auctionPayoutRecordFields(s, settlement.Payout, payoutMailed))
 	}
+	return len(result.Settlements) > 0
 }
 
 func (s *Service) retryCurrentAuctionMailsLocked(session *gameSession) {

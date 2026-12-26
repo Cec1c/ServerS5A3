@@ -23,6 +23,19 @@ func (o *Owner) moveAccountCargo(ctx context.Context, characterID string, cmd Co
 	if o == nil || o.repo == nil || o.accountRepo == nil || o.accountItems == nil || o.accounts == nil {
 		return MoveResult{}, ErrAccountSharedOwnerUnavailable
 	}
+	var privateCharacter dnfrepo.CharacterRecord
+	if o.characters != nil {
+		character, exists, err := o.characters.Load(ctx, characterID)
+		if err != nil {
+			return MoveResult{}, err
+		}
+		if exists {
+			privateCharacter = character
+		}
+		if exists && dnfrepo.IsPVPPrivateCharacter(character) && cmd.SourceListType == listTypeAccountCargo {
+			return MoveResult{}, fmt.Errorf("private character cannot withdraw account cargo")
+		}
+	}
 	account, found, err := o.accounts.Load(ctx, accountID)
 	if err != nil {
 		return MoveResult{}, err
@@ -86,6 +99,9 @@ func (o *Owner) moveAccountCargo(ctx context.Context, characterID string, cmd Co
 		if err != nil {
 			return err
 		}
+		if err := validatePVPPrivateAccountCargoMove(privateCharacter, cmd, srcItems, dstItems); err != nil {
+			return err
+		}
 		result, err = moveAccountCargoMaps(characterID, cmd, srcItems, dstItems, capacity, character.ContainerState)
 		if err != nil || !result.Changed {
 			return err
@@ -116,6 +132,24 @@ func (o *Owner) moveAccountCargo(ctx context.Context, characterID string, cmd Co
 		return MoveResult{}, err
 	}
 	return result, nil
+}
+
+func validatePVPPrivateAccountCargoMove(character dnfrepo.CharacterRecord, cmd Command, srcItems, dstItems map[string]dnfrepo.ItemStack) error {
+	if !dnfrepo.IsPVPPrivateCharacter(character) || cmd.DestinationListType != listTypeAccountCargo {
+		return nil
+	}
+	source, sourceOK := srcItems[slotKey(cmd.SourceListType, cmd.SourceSlotIndex)]
+	if !sourceOK {
+		return fmt.Errorf("private character cannot withdraw account cargo")
+	}
+	if dnfrepo.IsPVPPrivateInitialEquipmentSource(source.Extra["source"]) {
+		return fmt.Errorf("private character cannot store initial equipment in account cargo")
+	}
+	destination, destinationOK := dstItems[slotKey(cmd.DestinationListType, cmd.DestinationSlotIndex)]
+	if destinationOK && !canStack(source, destination, normalizeMoveCount(source, int64(cmd.MoveCount))) {
+		return fmt.Errorf("private character cannot exchange account cargo")
+	}
+	return nil
 }
 
 func accountCargoCapacity(account dnfrepo.AccountRecord) (int16, bool) {

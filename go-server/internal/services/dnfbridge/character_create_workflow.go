@@ -62,13 +62,9 @@ func (s *Service) createCharacter(session *gameSession, req createCharacterReque
 	if challenge {
 		stats[onlineevent.LevelChallengeRoleStat] = 1
 	}
-	grow, private := currentPrivateCreationGrow(req.options)
-	if !private && session.pvpPrivateCreate != nil && time.Now().Before(session.pvpPrivateCreate.expires) && session.pvpPrivateCreate.job == req.job && session.pvpPrivateCreate.grow == 0 && len(req.options) == 8 {
-		zero := true
-		for _, b := range req.options {
-			zero = zero && b == 0
-		}
-		grow, private = 0, zero
+	grow, private := currentPrivateCreationGrow(req.options, req.job)
+	if !private && session.pvpPrivateCreate != nil && session.pvpPrivateCreate.grow == 0 && time.Now().Before(session.pvpPrivateCreate.expires) && session.pvpPrivateCreate.job == req.job && ordinaryCreateRequestMatchesPVPPrivateIntent(req.options) {
+		grow, private = session.pvpPrivateCreate.grow, true
 	}
 	session.pvpPrivateCreate = nil
 	if private {
@@ -141,8 +137,20 @@ func (s *Service) createCharacter(session *gameSession, req createCharacterReque
 	return nil
 }
 
-func currentPrivateCreationGrow(options []byte) (byte, bool) {
-	if len(options) != 8 || options[6] < 1 || options[6] > 5 || options[7] != 0 {
+func ordinaryCreateRequestMatchesPVPPrivateIntent(options []byte) bool {
+	if len(options) != 8 && len(options) != 9 || options[6] != 0 || options[7] != 0 {
+		return false
+	}
+	for _, b := range options[:6] {
+		if b != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func currentPrivateCreationGrow(options []byte, job ...byte) (byte, bool) {
+	if len(options) != 8 && len(options) != 9 {
 		return 0, false
 	}
 	for _, b := range options[:6] {
@@ -150,5 +158,12 @@ func currentPrivateCreationGrow(options []byte) (byte, bool) {
 			return 0, false
 		}
 	}
-	return options[6], true
+	if options[7] != 0 || options[6] < 1 || options[6] > 5 {
+		return 0, false
+	}
+	grow := options[6]
+	if len(job) > 0 && job[0] == 9 && grow == 1 {
+		grow = 0
+	}
+	return grow, true
 }

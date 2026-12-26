@@ -88,6 +88,7 @@ type gameSession struct {
 	accountID                           string
 	clientPID                           uint32
 	pvpPrivateCreate                    *currentPVPPrivateIntent
+	pendingPVPPrivateChannelSwitch      bool
 	pvpRoom                             *currentPVPRoom // 由 Service.pvpMu 保护。
 	// clientIP 只用于日志与排查（连接来源），**绝不参与账号判定** ——
 	// 见 repository_access.go 的 accountIDForSession 与 client_account_ip.go。
@@ -119,6 +120,9 @@ type gameSession struct {
 	upperSeq                  uint16
 	weddingCeremonyProjection currentWeddingCeremonyProjection
 	ctx                       context.Context
+	transientPacketMu         sync.Mutex
+	transientPacketErrors     []time.Time
+	transientPacketLastLog    time.Time
 
 	goldDiagnosticSnapshot atomic.Pointer[currentGoldDiagnosticSnapshot]
 
@@ -225,6 +229,7 @@ type gameSession struct {
 	mirrorReequipItemID int32
 	mirrorReequipSlot   int16
 	mirrorReequipAt     time.Time
+	quickSwapTarget     atomic.Pointer[pendingQuickSwapTarget]
 	// op19QuietPending / op19QuietResolving 是「静默窗」挂起态：一条 `tail==1` 的 op19 先挂起，
 	// 只有它之后 quiet_ms 内没有第二条 op19 时才按厂商口径执行（否则按门禁路径吞掉）。
 	// **只在读 goroutine 上读写**（挂起、结算、读循环都在同一条 goroutine）⇒ 不需要锁、
@@ -629,6 +634,8 @@ func (s *Service) handleGameConn(ctx context.Context, conn net.Conn) {
 			residentChannel = candidate
 		}
 	}
+	sessionCtx, sessionCancel := context.WithCancel(ctx)
+	defer sessionCancel()
 	session := &gameSession{
 		conn:            conn,
 		connID:          connID,
@@ -638,7 +645,7 @@ func (s *Service) handleGameConn(ctx context.Context, conn net.Conn) {
 		// current EXE commits a different scene context through its native
 		// protocol, the selected local actor is owned by context zero.
 		townActorOwnerChannel: currentSceneObjectContext,
-		ctx:                   ctx,
+		ctx:                   sessionCtx,
 	}
 	if residentChannel.ID != channel.ID {
 		s.logPacketEvent("game-resident-channel-replaced",

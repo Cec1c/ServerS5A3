@@ -3,6 +3,7 @@ package dnfbridge
 import (
 	"context"
 	"encoding/binary"
+	repo "longheng.io/server/internal/modules/dnf/repository"
 	"sync/atomic"
 	"testing"
 )
@@ -24,6 +25,10 @@ func TestCurrentDuelBookCommitsAndRefreshesDuelGrade(t *testing.T) {
 			atomic.StoreUint32(&session.pvpClientGameType, 7)
 		}
 		ctx := context.Background()
+		s.questCatalog = buildPVPResultQuestCatalog(t)
+		if err := repos.Quest.Save(ctx, repo.QuestRecord{CharacterID: "29", States: map[int64]repo.QuestState{349: {Status: "active", ProgressValue: 1}}}); err != nil {
+			t.Fatal(err)
+		}
 		bag, _, err := repos.Inventory.Load(ctx, "29")
 		if err != nil {
 			t.Fatal(err)
@@ -50,8 +55,12 @@ func TestCurrentDuelBookCommitsAndRefreshesDuelGrade(t *testing.T) {
 			}
 			continue
 		}
-		if len(packets) != 3 || packets[0].Header.MsgID != 30 || packets[1].Header.MsgID != 14 || packets[2].Header.MsgID != 48 || packets[2].Header.Classification != 0 {
+		if len(packets) < 5 || packets[3].Header.MsgID != 574 || packets[len(packets)-1].Body[0] != 3 || packets[0].Header.MsgID != 30 || packets[1].Header.MsgID != 14 || packets[2].Header.MsgID != 48 || packets[2].Header.Classification != 0 {
 			t.Fatalf("duel book sequence %v", experienceCapsuleBridgeOpIDs(packets))
+		}
+		q, _, err := repos.Quest.Load(ctx, "29")
+		if err != nil || q.States[349].ProgressValue != 0 || q.States[349].Extra["reward_state"] != "pending" {
+			t.Fatalf("rank %+v %v", q, err)
 		}
 		body := packets[2].Body
 		if len(body) != 51 || binary.LittleEndian.Uint32(body[8:]) != 50000 || binary.LittleEndian.Uint32(body[12:]) != 47000 || binary.LittleEndian.Uint32(body[16:]) != 77000 || body[20] != 3 || binary.LittleEndian.Uint32(body[22:]) != 0 {

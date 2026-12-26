@@ -41,8 +41,11 @@ func (s *Service) bindGameSessionCharacter(session *gameSession, charID uint16) 
 	var guildObservations []currentGuildPresenceObservation
 	defer func() { s.persistCurrentGuildPresence(guildObservations...) }()
 	if oldID := session.selectedCharacterID; oldID != 0 && oldID != charID {
+		s.stopCurrentFatigueDailyRefresh(session)
+		s.stopCurrentGuildBenefitExpiry(session)
 		if p := session.battlePassPush; p != nil {
 			p.stop(s)
+			session.battlePassPush = nil
 		}
 		s.closeCurrentPVPSession(session)
 		s.closeCurrentGuildCreateSession(session)
@@ -224,6 +227,8 @@ func (s *Service) unbindGameSession(session *gameSession) {
 		guildClock.Cancel(session.experiencePotionEffects.timerName)
 	}
 	s.closeCurrentGuildCreateSession(session)
+	s.stopCurrentFatigueDailyRefresh(session)
+	s.stopCurrentGuildBenefitExpiry(session)
 	s.unregisterLiveGameSession(session)
 	s.mu.Lock()
 	canonical := session.selectedCharacterID != 0 && s.gameSessions[session.selectedCharacterID] == session
@@ -243,9 +248,12 @@ func (s *Service) unbindGameSession(session *gameSession) {
 	}
 	s.cancelCurrentDungeonDeathReturn(session, "game_session_unbound_or_disconnected")
 	session.dungeon.mu.Lock()
-	s.cancelCurrentDungeonCardAutoFlipLocked(session, session.dungeon.runtime, "game_session_unbound_or_disconnected")
-	s.cancelCurrentCrystalContractTimerLocked(session, session.dungeon.runtime, "game_session_unbound_or_disconnected")
-	s.cancelCurrentTournamentRewardAutoSelectTimerLocked(session, session.dungeon.runtime, "game_session_unbound_or_disconnected")
+	runtime := session.dungeon.runtime
+	s.cancelCurrentDungeonCardAutoFlipLocked(session, runtime, "game_session_unbound_or_disconnected")
+	s.cancelCurrentCrystalContractTimerLocked(session, runtime, "game_session_unbound_or_disconnected")
+	s.cancelCurrentTournamentRewardAutoSelectTimerLocked(session, runtime, "game_session_unbound_or_disconnected")
+	s.releasePartyDungeonInstance(runtime, session.selectedCharacterID, "game_session_unbound_or_disconnected")
+	setSessionDungeonRuntimeLocked(session, nil)
 	session.dungeon.mu.Unlock()
 	s.stopCurrentPetGrowthClock(session, "game_session_unbound_or_disconnected")
 	s.stopCurrentDailyDeleteClock(session)

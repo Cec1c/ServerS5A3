@@ -139,6 +139,12 @@ func currentPlanDisjointItemSource(
 	if !found || source.ItemID <= 0 || source.ItemID > math.MaxUint32 || !validCount || currentNPCShopItemLocked(source) || dnfrepo.IsSortLocked(source) {
 		return plan, errCurrentDisjointSourceInvalid
 	}
+	if listType == dnfrepo.MainInventoryListType {
+		kind, _ := currentEquipmentAmplifyState(source)
+		if currentDisjointAmplifyState(kind) != 0 {
+			return plan, errCurrentDisjointAmplifyForbidden
+		}
+	}
 	if currentAikenSupportTitleDisjointForbidden(source.ItemID) {
 		return plan, errCurrentDisjointSourceInvalid
 	}

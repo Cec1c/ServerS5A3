@@ -14,6 +14,7 @@ import (
 	"longheng.io/server/internal/modules/dnf/alignedcmd"
 	"longheng.io/server/internal/modules/dnf/dnfenum"
 	dnfexpertjob "longheng.io/server/internal/modules/dnf/expertjob"
+	dnfinventory "longheng.io/server/internal/modules/dnf/inventory"
 	dnfproto "longheng.io/server/internal/modules/dnf/protocol"
 	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 )
@@ -383,7 +384,7 @@ func projectCurrentExpertJobExtraction(assets *dnfexpertjob.Assets, jobCatalog *
 	if metadata.DisjointForbidden || metadata.AttachType == "trade delete" {
 		return result, dnfexpertjob.Changes{}, dnfexpertjob.ErrExtractionInvalid
 	}
-	metadata.State = currentExpertJobEquipmentState(target)
+	metadata.State = currentExtractorEquipmentState(target)
 	plan, err := jobCatalog.PlanExtraction(jobType, experience, extractor.ItemID, metadata, rand.IntN)
 	if err != nil {
 		return result, dnfexpertjob.Changes{}, err
@@ -542,7 +543,33 @@ func (s *Service) consumeCurrentExpertJobRecipe(character *dnfrepo.CharacterReco
 	return nil
 }
 
+func currentEquipmentAmplifyState(stack dnfrepo.ItemStack) (ampType byte, ampLevel int) {
+	return dnfinventory.AmplifyTypeOfStack(stack), int(dnfinventory.UpgradeLevelOfStack(stack))
+}
+
+func currentDisjointAmplifyState(ampType byte) dnfexpertjob.AmplifyState {
+	switch {
+	case ampType&dnfinventory.UnidentifiedAmplifyFlag != 0:
+		return dnfexpertjob.AmplifyUnidentified
+	case ampType >= 1 && ampType <= 4:
+		return dnfexpertjob.AmplifyPurified
+	}
+	return dnfexpertjob.AmplifyNone
+}
+
 func currentExpertJobEquipmentState(stack dnfrepo.ItemStack) int {
+	kind, _ := currentEquipmentAmplifyState(stack)
+	if currentDisjointAmplifyState(kind) != dnfexpertjob.AmplifyNone {
+		return 1
+	}
+	if sceneInventoryExtraUint32(stack.Extra, "chronicle_option_count", "chronicle_count") > 0 {
+		return 2
+	}
+	return 0
+}
+
+// Extractors use their own EXJ state keys, independent of the disjointer gate.
+func currentExtractorEquipmentState(stack dnfrepo.ItemStack) int {
 	if sceneInventoryExtraUint32(stack.Extra, "chronicle_option_count", "chronicle_count") > 0 {
 		return 2
 	}
