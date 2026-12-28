@@ -645,6 +645,155 @@ func TestCommitCurrentEpicProductionCompoundKeepsMultiOutputBatch(t *testing.T) 
 	}
 }
 
+// TestCommitCurrentEpicProductionCompoundGrantAvoidsVacatedMaterialSlot 钉住
+// 2026-12-19 现场：材料页几乎占满时合成普通催化剂，产物不得落回刚被扣空的
+// 材料格。官方抓包（TestDoc136RealPVFNativeCapturedCompound）里产物落在别的
+// 空格，op14 是"材料格空行 + 产物新行"两行；而现场产物落回 0:151 后只剩
+// "同一格直接换物品"一行，客户端不刷新该格（背包仍显示旧材料）。这里用
+// 121..150 占满、151 放凯丽的杂物×800 复现现场布局，断言两行更新且产物落 152。
+func TestCommitCurrentEpicProductionCompoundGrantAvoidsVacatedMaterialSlot(t *testing.T) {
+	t.Setenv(emptySlotRowEncodingEnv, "")
+	ctx := context.Background()
+	repositories := dnfrepomemory.NewMemoryGroup()
+	if err := repositories.Character.Save(ctx, dnfrepo.CharacterRecord{
+		CharacterID: "2", AccountID: "account-1", Level: 55, Stats: map[string]int64{},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repositories.AccountInventory.Save(ctx, dnfrepo.AccountInventoryRecord{
+		AccountID: "account-1", Slots: map[string]dnfrepo.ItemStack{},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	slots := make(map[string]dnfrepo.ItemStack, 31)
+	for slot := int16(121); slot <= 150; slot++ {
+		slots[currentCeraShopInventorySlotKey(dnfrepo.MainInventoryListType, slot)] = dnfrepo.ItemStack{
+			ItemID: 1000001, Count: 1, Extra: map[string]string{"item_kind": "stackable"},
+		}
+	}
+	slots["0:151"] = dnfrepo.ItemStack{ItemID: 10302667, Count: 800, Extra: map[string]string{"item_kind": "stackable"}}
+	if err := repositories.Inventory.Save(ctx, dnfrepo.InventoryRecord{CharacterID: "2", Slots: slots}); err != nil {
+		t.Fatal(err)
+	}
+	service := Service{options: options{accountID: "account-1"}, repositoryProvider: func() (dnfrepo.Group, bool) { return repositories, true }}
+	request := currentEpicProductionCompoundRequest{
+		CatalystItemID: 10163130,
+		Materials:      []currentEpicProductionCompoundMaterial{{ItemID: 10302667, Slot: 151, Count: 800}},
+	}
+	plan := currentEpicProductionCompoundPlan{
+		Recipe: currentEpicProductionTestCatalog().catalysts[10163130],
+		OutputDefinition: dungeonDropItemDefinition{
+			ItemID: 10163130, Kind: dungeonDropItemStackable, StackableType: "[material]", SlotStart: 121, SlotEnd: 176,
+		},
+		Contribution: 80000,
+	}
+	result, err := service.commitCurrentEpicProductionCompound(ctx, &gameSession{selectedCharacterID: 2}, plan, request, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.OutputCount != 1 || result.GroupSelector != 2 || result.CarryValue != 5000 {
+		t.Fatalf("result=%+v, want output=1 group=2 carry=5000", result)
+	}
+	if len(result.Updates) != 2 {
+		t.Fatalf("updates=%d, want 2 rows (vacated material empty row + granted catalyst row)", len(result.Updates))
+	}
+	vacated, granted := result.Updates[0], result.Updates[1]
+	if got := binary.LittleEndian.Uint16(vacated.data[0:2]); got != 151 {
+		t.Fatalf("first row slot=%d, want vacated material slot 151", got)
+	}
+	if got := binary.LittleEndian.Uint32(vacated.data[2:6]); got != emptySlotItemID() {
+		t.Fatalf("vacated material row itemID=%#x, want empty sentinel %#x", got, emptySlotItemID())
+	}
+	if got := binary.LittleEndian.Uint32(vacated.data[6:10]); got != 0 {
+		t.Fatalf("vacated material row count=%d, want 0", got)
+	}
+	if got := binary.LittleEndian.Uint16(granted.data[0:2]); got != 152 {
+		t.Fatalf("grant row slot=%d, want 152 (must not reuse the just-vacated material slot)", got)
+	}
+	if got := binary.LittleEndian.Uint32(granted.data[2:6]); got != 10163130 {
+		t.Fatalf("grant row itemID=%#x, want catalyst 10163130", got)
+	}
+	if got := binary.LittleEndian.Uint32(granted.data[6:10]); got != 1 {
+		t.Fatalf("grant row count=%d, want 1", got)
+	}
+	inventory, _, _ := repositories.Inventory.Load(ctx, "2")
+	if _, still := inventory.Slots["0:151"]; still {
+		t.Fatal("vacated material slot 151 must be gone from the repository")
+	}
+	if got := inventory.Slots["0:152"]; got.ItemID != 10163130 || got.Count != 1 {
+		t.Fatalf("catalyst stack=%+v, want 10163130 x1 in slot 152", got)
+	}
+	if got := inventory.Slots["0:121"]; got.ItemID != 1000001 || got.Count != 1 {
+		t.Fatalf("untouched material slot 121=%+v", got)
+	}
+}
+
+// TestCommitCurrentEpicProductionCompoundFallsBackWhenNoOtherFreeSlot 钉住材料页
+// （含快捷格）除刚扣空格以外确实全满时的退路：仍按旧行为把产物放回该格，合成
+// 成功（只是那一格客户端要重选角色/重登才刷新），不能因为排除策略让合成失败。
+func TestCommitCurrentEpicProductionCompoundFallsBackWhenNoOtherFreeSlot(t *testing.T) {
+	t.Setenv(emptySlotRowEncodingEnv, "")
+	ctx := context.Background()
+	repositories := dnfrepomemory.NewMemoryGroup()
+	if err := repositories.Character.Save(ctx, dnfrepo.CharacterRecord{
+		CharacterID: "2", AccountID: "account-1", Level: 55, Stats: map[string]int64{},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repositories.AccountInventory.Save(ctx, dnfrepo.AccountInventoryRecord{
+		AccountID: "account-1", Slots: map[string]dnfrepo.ItemStack{},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	slots := make(map[string]dnfrepo.ItemStack, 64)
+	for slot := int16(121); slot <= 176; slot++ {
+		if slot == 151 {
+			continue
+		}
+		slots[currentCeraShopInventorySlotKey(dnfrepo.MainInventoryListType, slot)] = dnfrepo.ItemStack{
+			ItemID: 1000001, Count: 1, Extra: map[string]string{"item_kind": "stackable"},
+		}
+	}
+	for slot := int16(3); slot <= 8; slot++ {
+		slots[currentCeraShopInventorySlotKey(dnfrepo.MainInventoryListType, slot)] = dnfrepo.ItemStack{
+			ItemID: 1000002, Count: 1, Extra: map[string]string{"item_kind": "stackable"},
+		}
+	}
+	slots["0:151"] = dnfrepo.ItemStack{ItemID: 10302667, Count: 800, Extra: map[string]string{"item_kind": "stackable"}}
+	if err := repositories.Inventory.Save(ctx, dnfrepo.InventoryRecord{CharacterID: "2", Slots: slots}); err != nil {
+		t.Fatal(err)
+	}
+	service := Service{options: options{accountID: "account-1"}, repositoryProvider: func() (dnfrepo.Group, bool) { return repositories, true }}
+	request := currentEpicProductionCompoundRequest{
+		CatalystItemID: 10163130,
+		Materials:      []currentEpicProductionCompoundMaterial{{ItemID: 10302667, Slot: 151, Count: 800}},
+	}
+	plan := currentEpicProductionCompoundPlan{
+		Recipe: currentEpicProductionTestCatalog().catalysts[10163130],
+		OutputDefinition: dungeonDropItemDefinition{
+			ItemID: 10163130, Kind: dungeonDropItemStackable, StackableType: "[material]", SlotStart: 121, SlotEnd: 176,
+		},
+		Contribution: 80000,
+	}
+	result, err := service.commitCurrentEpicProductionCompound(ctx, &gameSession{selectedCharacterID: 2}, plan, request, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("full material page compound should fall back instead of failing: %v", err)
+	}
+	if result.OutputCount != 1 || result.CarryValue != 5000 || len(result.Updates) != 1 {
+		t.Fatalf("result=%+v, want output=1 carry=5000 with 1 merged row", result)
+	}
+	if got := binary.LittleEndian.Uint16(result.Updates[0].data[0:2]); got != 151 {
+		t.Fatalf("fallback grant row slot=%d, want 151", got)
+	}
+	if got := binary.LittleEndian.Uint32(result.Updates[0].data[2:6]); got != 10163130 {
+		t.Fatalf("fallback grant row itemID=%#x, want catalyst 10163130", got)
+	}
+	inventory, _, _ := repositories.Inventory.Load(ctx, "2")
+	if got := inventory.Slots["0:151"]; got.ItemID != 10163130 || got.Count != 1 {
+		t.Fatalf("fallback catalyst stack=%+v, want 10163130 x1 in slot 151", got)
+	}
+}
+
 func TestCommitCurrentEpicProductionProcessValidatesAndConsumesAtomically(t *testing.T) {
 	ctx := context.Background()
 	repositories := dnfrepomemory.NewMemoryGroup()

@@ -1695,6 +1695,11 @@ func (s *Service) commitCurrentEpicProductionCompound(
 				character.Stats = make(map[string]int64)
 			}
 			updates := make(map[int16]currentItemListEntry, len(request.Materials)+2)
+			// 本次合成扣空的主背包格。产物不能落回这些格：客户端对"同一格直接换
+			// 物品"的单行更新（op14）不会刷新那一格（现场 2026-12-19：凯丽的杂物
+			// ×800 → 普通催化剂×1 同落 0:151，背包一直显示旧物品）。排除后产物落
+			// 到别的空格，下发"材料格空行 + 产物新行"两行，客户端立即刷新。
+			excludedSlots := make(map[int16]struct{}, len(request.Materials)+1)
 			accountChanged := false
 			for _, material := range request.Materials {
 				var entry currentItemListEntry
@@ -1711,6 +1716,11 @@ func (s *Service) commitCurrentEpicProductionCompound(
 					return consumeErr
 				}
 				updates[material.Slot] = entry
+				if !dnfrepo.IsAccountSharedInventorySlot(dnfrepo.MainInventoryListType, material.Slot) {
+					if _, occupied := inventory.Slots[currentCeraShopInventorySlotKey(dnfrepo.MainInventoryListType, material.Slot)]; !occupied {
+						excludedSlots[material.Slot] = struct{}{}
+					}
+				}
 			}
 
 			carryStat, groupSelector := currentEpicProductionCarryStat(plan.Recipe.GroupKey)
@@ -1759,6 +1769,9 @@ func (s *Service) commitCurrentEpicProductionCompound(
 						return consumeErr
 					}
 					updates[slot] = entry
+					if _, occupied := inventory.Slots[currentCeraShopInventorySlotKey(dnfrepo.MainInventoryListType, slot)]; !occupied {
+						excludedSlots[slot] = struct{}{}
+					}
 				}
 			}
 
@@ -1769,7 +1782,14 @@ func (s *Service) commitCurrentEpicProductionCompound(
 				character.UpdatedAt = now.UTC()
 			}
 
-			grantedSlots, grantErr := grantCurrentCeraShopProduct(&inventory, plan.OutputDefinition, uint32(output64))
+			// 优先把产物放到别的空格（两行更新）；材料页恰好只剩刚扣空的格时退回
+			// 旧行为（同格发放：能成功，但该格要重选角色/重登才刷新），不让合成失败。
+			beforeGrant := dnfrepo.CloneInventory(inventory)
+			grantedSlots, grantErr := grantCurrentCeraShopProductExcluding(&inventory, plan.OutputDefinition, uint32(output64), excludedSlots)
+			if errors.Is(grantErr, errDungeonPickupInventoryFull) {
+				inventory = beforeGrant
+				grantedSlots, grantErr = grantCurrentCeraShopProduct(&inventory, plan.OutputDefinition, uint32(output64))
+			}
 			if grantErr != nil {
 				return grantErr
 			}
