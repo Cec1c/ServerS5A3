@@ -19,8 +19,8 @@ import (
 // 它的 body 换成会话权威投影（钱包行 0:0、账号共享格 0:354..0:365、品级种子/孔位/符文都在
 // 里面），故未打补丁的当前客户端也能立刻看到蓝锁，且不会退回会抹金币/降品级的模块快照。
 // 本用例钉住结果形状：
-//   - DOC-067 支持列表 0/1/2：ACK 在前、被点名的整容器刷新在后；
-//   - 其它列表（宠物/账号金库/穿戴栏）没有位置锁语义，只回单条 ACK。
+//   - 支持列表 0/1/2/12：ACK 在前、被点名的整容器刷新在后；
+//   - 其它列表（宠物/穿戴栏）没有位置锁语义，只回单条 ACK。
 //
 // 旧代码（无整容器刷新）在本用例上 RED：713/714 只回 class1 一条，客户端准入位图又会把
 // 它丢掉，玩家要重选角色才看得到蓝锁。
@@ -35,7 +35,7 @@ func TestSortLockAckSchedulesAuthoritativeContainerRefreshForSupportedLists(t *t
 		{"avatar", listTypeAvatar, true},
 		{"personal cargo", listTypePersonalCargo, true},
 		{"pet inventory", listTypePet, false},
-		{"account cargo", listTypeAccountCargo, false},
+		{"account cargo", listTypeAccountCargo, true},
 		{"equipment/worn", listTypeEquipment, false},
 	}
 	for _, tc := range cases {

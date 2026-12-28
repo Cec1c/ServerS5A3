@@ -31,11 +31,12 @@ func writeCurrentTagTournamentSkillCommands(w *packetWriter, row currentTagTourn
 		if settings.Scope != skillcmd.SkillCommandScope(row.character.CharacterID) {
 			return fmt.Errorf("帝国竞技场技能指令记录不属于该队员")
 		}
+		prefix := skillcmd.SkillCommandPrefix(int(row.skillTree))
 		for key, value := range settings.Values {
-			if !strings.HasPrefix(key, "command_") || key == "command_count" {
+			if !strings.HasPrefix(key, prefix) || key == "command_count" {
 				continue
 			}
-			id, err := strconv.ParseUint(strings.TrimPrefix(key, "command_"), 10, 16)
+			id, err := strconv.ParseUint(strings.TrimPrefix(key, prefix), 10, 16)
 			if err != nil {
 				return fmt.Errorf("帝国竞技场技能指令编号损坏")
 			}

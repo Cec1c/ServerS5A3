@@ -83,7 +83,11 @@ func TestGuildRosterSnapshotReadUsesRequestedBatch(t *testing.T) {
 					}
 				}
 				_, at, ok := readCurrentRawDstr(body, 5)
-				if !ok || len(body) < at+2 || binary.LittleEndian.Uint16(body[at:at+2]) != 190 {
+				wantTotal := uint16(190)
+				if tc.opcode == uint16(dnfenum.CmdPacketGuildMemerList) {
+					wantTotal = 1
+				}
+				if !ok || len(body) < at+2 || binary.LittleEndian.Uint16(body[at:at+2]) != wantTotal {
 					t.Fatalf("op%d full snapshot emitted %x", tc.opcode, body)
 				}
 			} else {
@@ -244,6 +248,11 @@ func (u *guildRosterReadUOW) WithinGuildRead(ctx context.Context, fn func(dnfrep
 
 func guildRosterLargeFixture(t *testing.T, online int) (*Service, []*gameSession, dnfrepo.Group) {
 	t.Helper()
+	return guildRosterSizedFixture(t, 190, online)
+}
+
+func guildRosterSizedFixture(t *testing.T, size, online int) (*Service, []*gameSession, dnfrepo.Group) {
+	t.Helper()
 	s, _, repos, now := guildPresenceFixture(t)
 	r, err := dnfguild.Load(context.Background(), repos.Settings)
 	if err != nil {
@@ -254,7 +263,10 @@ func guildRosterLargeFixture(t *testing.T, online int) (*Service, []*gameSession
 	prototype := g.Members["2"]
 	s.gameSessions = map[uint16]*gameSession{}
 	var peers []*gameSession
-	for i := 1; i <= 190; i++ {
+	if size > 190 {
+		g.MemberLimit = 5000
+	}
+	for i := 1; i <= size; i++ {
 		id, account := fmt.Sprint(i), fmt.Sprint("a", i)
 		c := dnfrepo.CharacterRecord{CharacterID: id, AccountID: account, Name: fmt.Sprint("member", i), Job: "1", Level: 90, Stats: map[string]int64{"grow_type": 33}}
 		if err := repos.Character.Save(context.Background(), c); err != nil {

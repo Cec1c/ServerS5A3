@@ -241,6 +241,9 @@ func saveRealPVFBeadEquipmentFixture(
 	targetSlot int16,
 ) {
 	t.Helper()
+	if err := repos.Character.Save(ctx, dnfrepo.CharacterRecord{CharacterID: characterID, AccountID: "acc"}); err != nil {
+		t.Fatal(err)
+	}
 	if err := repos.Inventory.Save(ctx, dnfrepo.InventoryRecord{
 		CharacterID: characterID,
 		Slots: map[string]dnfrepo.ItemStack{

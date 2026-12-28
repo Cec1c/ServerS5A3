@@ -162,6 +162,33 @@ func (s *Service) handleGameStreamInput(ctx context.Context, session *gameSessio
 				processed = span
 				return s.handleCurrentDungeonDeathBurstPackets(session, packets[index:index+span], readAhead != nil, packetsReadyAt)
 			}); err != nil {
+				if isTransientPacketRepositoryError(ctx, session, err) {
+					count, emit := session.noteTransientPacketError(time.Now())
+					s.transientPacketErrors.Add(1)
+					if emit {
+						s.logWarn("dnfbridge transient repository packet error",
+							"conn_id", session.connID, "channel_id", channel.ID,
+							"count_10s", count, "error", err)
+					}
+					if count >= 20 {
+						s.logWarn("dnfbridge transient repository packet circuit opened",
+							"conn_id", session.connID, "channel_id", channel.ID,
+							"count_10s", count)
+						return
+					}
+					if processed <= 0 {
+						processed = 1
+					}
+					index += processed
+					if session.hasOp19QuietPending() {
+						if readAhead != nil {
+							readAhead.changeDeadline(func() { armOp19QuietReadDeadline(conn, op19PlayerFlagQuietWindow()) })
+						} else {
+							armOp19QuietReadDeadline(conn, op19PlayerFlagQuietWindow())
+						}
+					}
+					continue
+				}
 				if !isNonFatalPacketError(ctx, session, err) {
 					s.logWarn("dnfbridge handle game packet failed", "remote", conn.RemoteAddr().String(), "error", err)
 					return

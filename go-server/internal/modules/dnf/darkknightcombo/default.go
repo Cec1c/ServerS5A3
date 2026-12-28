@@ -26,11 +26,7 @@ func BuildDefaultPages(source TextSource, catalog *dnfskill.Table, record dnfrep
 	}
 	pages := make([]Page, 0, MaximumPageCount)
 	for pageIndex := 0; pageIndex < MaximumPageCount; pageIndex++ {
-		state, found := LearnedProfile(record, pageIndex)
-		if !found || len(state.Skills) == 0 {
-			continue
-		}
-		page, ok, err := buildDefaultPage(source, catalog, byte(pageIndex), state, record.Layouts[pageIndex])
+		page, ok, err := BuildDefaultPage(source, catalog, record, pageIndex)
 		if err != nil {
 			return nil, err
 		}
@@ -39,6 +35,19 @@ func BuildDefaultPages(source TextSource, catalog *dnfskill.Table, record dnfrep
 		}
 	}
 	return pages, nil
+}
+
+// BuildDefaultPage derives a single default combo page from PVF and learned
+// skills for the requested page index without rebuilding unrelated pages.
+func BuildDefaultPage(source TextSource, catalog *dnfskill.Table, record dnfrepo.SkillRecord, pageIndex int) (Page, bool, error) {
+	if source == nil || catalog == nil {
+		return Page{}, false, fmt.Errorf("dark knight combo PVF resources are unavailable")
+	}
+	state, found := LearnedProfile(record, pageIndex)
+	if !found || len(state.Skills) == 0 {
+		return Page{}, false, nil
+	}
+	return buildDefaultPage(source, catalog, byte(pageIndex), state, record.Layouts[pageIndex])
 }
 
 func buildDefaultPage(source TextSource, catalog *dnfskill.Table, pageIndex byte, state dnfrepo.SkillProfile, layout dnfrepo.SkillLayout) (Page, bool, error) {
@@ -63,10 +72,19 @@ func buildDefaultPage(source TextSource, catalog *dnfskill.Table, pageIndex byte
 			return Page{}, false, fmt.Errorf("load dark knight combo root %d (%s): %w", skillID, definition.Path, err)
 		}
 		root := Root{SkillID: skillID}
+		seenChild := make(map[uint16]struct{}, MaximumStageCount)
 		for _, child := range children {
-			if _, found := learned[child]; found {
-				root.Children = append(root.Children, child)
+			if _, found := learned[child]; !found {
+				continue
 			}
+			if _, dup := seenChild[child]; dup {
+				continue
+			}
+			if len(root.Children) >= MaximumStageCount {
+				break
+			}
+			seenChild[child] = struct{}{}
+			root.Children = append(root.Children, child)
 		}
 		page.Roots = append(page.Roots, root)
 	}

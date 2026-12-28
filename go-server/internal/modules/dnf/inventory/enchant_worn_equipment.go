@@ -15,7 +15,7 @@ func wornEnchantEntry(record dnfrepo.EquipmentRecord, slot int16) (string, dnfre
 	var found dnfrepo.EquipmentEntry
 	for candidate, entry := range record.Entries {
 		actor := entry.SlotIndex
-		initial := strings.EqualFold(strings.TrimSpace(entry.Extra["source"]), "pvf_create_equipment_list")
+		initial := dnfrepo.IsPVFInitialEquipmentSource(entry.Extra["source"])
 		runtime := strings.TrimSpace(strings.ToLower(entry.Extra["current_exe_runtime_move"]))
 		legacy := initial && (runtime == "" || runtime == "0" || runtime == "false" || runtime == "no" || runtime == "off")
 		if legacy {

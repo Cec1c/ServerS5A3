@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/hex"
 	alignedcmd "longheng.io/server/internal/modules/dnf/alignedcmd"
+	pvp "longheng.io/server/internal/modules/dnf/pvp"
 	repo "longheng.io/server/internal/modules/dnf/repository"
 	"longheng.io/server/internal/modules/dnf/skillcmd"
 	"os"
@@ -85,7 +86,10 @@ func TestPVPDojoSkillsWireUsesCurrentTwoPagesAndTwelveQuickSlots(t *testing.T) {
 }
 
 func TestPVPDojoModeRequiresOwnedCompletedScene(t *testing.T) {
-	s, g, _, _ := dojoSlotTestScene(t, 6)
+	s, g, r, _ := dojoSlotTestScene(t, 6)
+	if err := r.Quest.Save(context.Background(), completedWindbellQuestRecord("31")); err != nil {
+		t.Fatal(err)
+	}
 	g.pvpRoom = nil
 	g.channel.Group = "pvp"
 	g.townPositionSnapshot = currentTownPositionSnapshot{}
@@ -111,5 +115,48 @@ func TestPVPDojoModeRequiresOwnedCompletedScene(t *testing.T) {
 	active, err := s.currentPVPDojoSkillsActive(g)
 	if err != nil || active {
 		t.Fatal("已退出临时加点仍写道场技能")
+	}
+}
+
+func completedWindbellQuestRecord(id string) repo.QuestRecord {
+	q := repo.QuestRecord{CharacterID: id, States: map[int64]repo.QuestState{}}
+	for n := int64(2670); n <= 2674; n++ {
+		q.States[n] = repo.QuestState{Status: "completed"}
+	}
+	return q
+}
+
+func TestPVPDojoReopensIncompleteOrdinaryTrainingWithLegacyChoice(t *testing.T) {
+	ctx := context.Background()
+	for _, mode := range []int64{1, 2} {
+		for _, activeID := range []int64{2672, 2674} {
+			s, g, r, _ := dojoSlotTestScene(t, 6)
+			g.pvpRoom = nil
+			c, _, _ := r.Character.Load(ctx, "31")
+			c.Stats = map[string]int64{pvp.DojoSkillModeKey: mode}
+			if err := r.Character.Save(ctx, c); err != nil {
+				t.Fatal(err)
+			}
+			q := completedWindbellQuestRecord("31")
+			for n := activeID + 1; n <= 2674; n++ {
+				delete(q.States, n)
+			}
+			q.States[activeID] = repo.QuestState{Status: "active", ProgressValue: 262657}
+			for n := int64(2675); n <= 2678; n++ {
+				q.States[n] = repo.QuestState{Status: "completed"}
+			}
+			if err := r.Quest.Save(ctx, q); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.sendCurrentPVPDojoSkillMode(g); err != nil {
+				t.Fatal(err)
+			}
+			packet, rest := splitCurrentGameServerUpperPacketAuto(t, g.conn.(*bufferConn).write.Bytes())
+			active, err := s.currentPVPDojoSkillsActive(g)
+			saved, _, _ := r.Character.Load(ctx, "31")
+			if err != nil || !active || packet.Header.MsgID != 1229 || !bytes.Equal(packet.Body, []byte{0}) || len(rest) != 0 || saved.Stats[pvp.DojoSkillModeKey] != mode {
+				t.Fatalf("mode=%d quest=%d active=%v body=%x err=%v", mode, activeID, active, packet.Body, err)
+			}
+		}
 	}
 }

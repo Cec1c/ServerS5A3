@@ -2,7 +2,6 @@ package dnfbridge
 
 import (
 	"encoding/binary"
-	"strings"
 	"time"
 
 	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
@@ -154,7 +153,7 @@ func currentEquippedCreatureInstance(equipped dnfrepo.EquipmentEntry) uint32 {
 const legacyCSharpInitialEquipmentInstanceValue = 999999998
 
 func isPVFInitialEquipment(equipped dnfrepo.EquipmentEntry) bool {
-	return strings.EqualFold(strings.TrimSpace(equipped.Extra["source"]), "pvf_create_equipment_list")
+	return dnfrepo.IsPVFInitialEquipmentSource(equipped.Extra["source"])
 }
 
 func normalizeLegacyInitialEquipmentCreateValue(equipped dnfrepo.EquipmentEntry, value uint32) uint32 {

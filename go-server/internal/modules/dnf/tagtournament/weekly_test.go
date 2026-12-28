@@ -70,7 +70,7 @@ func TestWeeklyClaimReadsPVFAndIsOncePerAccountAcrossCharactersAndRestart(t *tes
 		box, _, _ := g.Mailbox.Load(ctx, id)
 		for _, m := range box.Mails {
 			if m.Metadata["source"] == "tag_tournament_weekly" {
-				if len(m.Attachments) != 1 || m.Attachments[0].Count != 1 || !m.Attachments[0].Bind || !m.Attachments[0].ExpireAt.Equal(now.Add(3*24*time.Hour)) ||
+				if len(m.Attachments) != 1 || m.Attachments[0].Count != 1 || m.Attachments[0].Bind || !m.Attachments[0].ExpireAt.Equal(now.Add(3*24*time.Hour)) ||
 					!strings.Contains(m.Body, "3天") || !strings.Contains(m.Body, "9天") {
 					t.Fatal("相对有效期未使用PVF", m)
 				}

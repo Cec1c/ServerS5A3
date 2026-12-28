@@ -24,7 +24,14 @@ type currentRaidDisconnectSeat struct {
 }
 
 func (s *Service) raidPresenceContext(session *gameSession, state runtimeRaidState, account string) bool {
-	if session == nil || !state.CurrentLayout || session.channel.ID < 0 || session.channel.ID > 255 {
+	if session == nil {
+		return false
+	}
+	return s.raidPresenceContextForCharacter(session, session.selectedCharacterID, state, account)
+}
+
+func (s *Service) raidPresenceContextForCharacter(session *gameSession, charID uint16, state runtimeRaidState, account string) bool {
+	if session == nil || charID == 0 || !state.CurrentLayout || session.channel.ID < 0 || session.channel.ID > 255 {
 		return false
 	}
 	route, ok := currentRaidRouteForChannel(int(session.channel.Type))
@@ -33,9 +40,123 @@ func (s *Service) raidPresenceContext(session *gameSession, state runtimeRaidSta
 		return false
 	}
 	if b := state.Battle; b != nil {
-		return b.ChannelID == session.channel.ID && b.ChannelType == session.channel.Type && b.MemberAccounts[session.selectedCharacterID] == account
+		return b.ChannelID == session.channel.ID && b.ChannelType == session.channel.Type && b.MemberAccounts[charID] == account
 	}
 	return true
+}
+
+func currentRaidBattleTerminal(b *runtimeRaidBattle) bool {
+	if b == nil {
+		return false
+	}
+	if b.TimedOut {
+		return true
+	}
+	return b.PhaseCompleted && (b.Single || b.Phase == 1 || b.FiendWar != nil)
+}
+
+func currentRaidBattleTerminalTime(b *runtimeRaidBattle) time.Time {
+	if !currentRaidBattleTerminal(b) {
+		return time.Time{}
+	}
+	if b.TimedOut {
+		if !b.FiendWarEndedAt.IsZero() {
+			return b.FiendWarEndedAt
+		}
+		return b.Deadline
+	}
+	return b.PhaseCompletedAt
+}
+
+// handleCurrentRaidReturnSelect reconciles raid directory ownership when a
+// canonical session leaves the town/dungeon scene via op7 (返回选择角色).
+// Terminal raids (final phase cleared or timed out) release the member's
+// directory seat immediately while preserving the frozen Battle/settlement
+// journal; active or unstarted raids enter the normal disconnect grace flow
+// so re-selecting the same character on the same raid channel restores the
+// seat, while switching characters/channels retires it after the grace window.
+func (s *Service) handleCurrentRaidReturnSelect(identity boundGameSessionCharacter) {
+	session := identity.session
+	if s == nil || s.options.currentClientVersion != "official-24.9" || session == nil || identity.character == 0 || identity.generation == 0 || !session.loginPacketSeen || !session.accountFromToken {
+		return
+	}
+	account := strings.TrimSpace(session.accountID)
+	if account == "" {
+		return
+	}
+	g, ok := s.repositoryGroup()
+	if !ok || g.Character == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), currentRepositorySnapshotTimeout)
+	owner, found, err := dnfrepo.LoadCharacterIdentity(ctx, g.Character, strconv.Itoa(int(identity.character)))
+	cancel()
+	if err != nil || !found || owner.CharacterID != strconv.Itoa(int(identity.character)) || owner.AccountID != account {
+		return
+	}
+	snapshot, found := s.runtimeRaidForMember(identity.character)
+	if !found || !s.raidPresenceContextForCharacter(session, identity.character, snapshot, account) {
+		return
+	}
+	if !snapshot.Started || snapshot.Starting || !currentRaidBattleTerminal(snapshot.Battle) {
+		s.noteCurrentRaidDisconnect(identity)
+		return
+	}
+	s.raidMu.Lock()
+	state := s.runtimeRaidByMemberLocked(identity.character)
+	if state == nil || state.RaidKey != snapshot.RaidKey || !s.raidPresenceContextForCharacter(session, identity.character, *state, account) {
+		s.raidMu.Unlock()
+		return
+	}
+	if state.Starting || !state.Started || !currentRaidBattleTerminal(state.Battle) {
+		s.raidMu.Unlock()
+		s.noteCurrentRaidDisconnect(identity)
+		return
+	}
+	s.mu.Lock()
+	canonical := s.gameSessions[identity.character]
+	online := canonical != nil && (canonical != session || canonical.characterGeneration > identity.generation) && canonical.selectedCharacterID == identity.character && canonical.loginPacketSeen && canonical.accountFromToken && strings.TrimSpace(canonical.accountID) == account && s.raidPresenceContextForCharacter(canonical, identity.character, *state, account)
+	if online {
+		s.mu.Unlock()
+		s.raidMu.Unlock()
+		return
+	}
+	delete(s.currentRaidDisconnects, identity.character)
+	departedLeader := state.LeaderID == identity.character
+	_, removed, disbanded := s.removeRuntimeRaidMemberLocked(identity.character)
+	if disbanded && state.Battle != nil {
+		state.LeaderID = 0
+		s.raids[state.RaidKey] = state
+	}
+	s.mu.Unlock()
+	var copy runtimeRaidState
+	if removed && !disbanded {
+		if departedLeader && state.LeaderID != 0 {
+			promoteCurrentRaidOnlineLeaderLocked(state)
+		}
+		copy = cloneRuntimeRaidState(*state)
+	}
+	s.raidMu.Unlock()
+	if removed && !disbanded {
+		s.publishCurrentRaidPresence(copy, 0)
+	}
+}
+
+func promoteCurrentRaidOnlineLeaderLocked(state *runtimeRaidState) {
+	if state == nil || state.LeaderID == 0 {
+		return
+	}
+	leaderIdx := runtimeRaidMemberIndex(*state, state.LeaderID)
+	if leaderIdx >= 0 && state.Members[leaderIdx].UserState == 0 {
+		members := append([]runtimeRaidMemberState(nil), state.Members...)
+		runtimeRaidSortMembers(members)
+		for _, m := range members {
+			if m.UserState != 0 {
+				state.LeaderID = m.CharID
+				break
+			}
+		}
+	}
 }
 func (s *Service) noteCurrentRaidDisconnect(identity boundGameSessionCharacter) {
 	session := identity.session
@@ -57,7 +178,7 @@ func (s *Service) noteCurrentRaidDisconnect(identity boundGameSessionCharacter) 
 		return
 	}
 	snapshot, found := s.runtimeRaidForMember(identity.character)
-	if !found || !s.raidPresenceContext(session, snapshot, account) {
+	if !found || !s.raidPresenceContextForCharacter(session, identity.character, snapshot, account) {
 		return
 	}
 	var seconds uint32
@@ -92,21 +213,22 @@ func (s *Service) noteCurrentRaidDisconnect(identity boundGameSessionCharacter) 
 	now := s.gameplayNow()
 	s.raidMu.Lock()
 	state := s.runtimeRaidByMemberLocked(identity.character)
-	if state == nil || state.RaidKey != snapshot.RaidKey || !s.raidPresenceContext(session, *state, account) {
+	if state == nil || state.RaidKey != snapshot.RaidKey || !s.raidPresenceContextForCharacter(session, identity.character, *state, account) {
 		s.raidMu.Unlock()
 		return
 	}
 	s.mu.Lock()
 	canonical := s.gameSessions[identity.character]
 	// unbind may have handed the directory to the other live same-character
-	// transport. It still owns this raid; an auxiliary close is not a disconnect.
-	online := canonical != nil && canonical != session && canonical.selectedCharacterID == identity.character && canonical.loginPacketSeen && canonical.accountFromToken && strings.TrimSpace(canonical.accountID) == account && s.raidPresenceContext(canonical, *state, account)
+	// transport, or op7 return-select may already have been superseded by a
+	// fresh re-selection on the same connection.
+	online := canonical != nil && (canonical != session || canonical.characterGeneration > identity.generation) && canonical.selectedCharacterID == identity.character && canonical.loginPacketSeen && canonical.accountFromToken && strings.TrimSpace(canonical.accountID) == account && s.raidPresenceContextForCharacter(canonical, identity.character, *state, account)
 	if online {
 		s.mu.Unlock()
 		s.raidMu.Unlock()
 		return
 	}
-	if old, exists := s.currentRaidDisconnects[identity.character]; exists && (old.Session == session || old.Generation >= identity.generation) {
+	if old, exists := s.currentRaidDisconnects[identity.character]; exists && (old.Session != session || old.Generation >= identity.generation) {
 		s.mu.Unlock()
 		s.raidMu.Unlock()
 		return
@@ -214,7 +336,7 @@ func (s *Service) expireCurrentRaidDisconnectSeats(now time.Time) {
 		}
 		s.mu.Lock()
 		current := s.gameSessions[id]
-		online := current != nil && current != seat.Session && current.selectedCharacterID == id && current.loginPacketSeen && current.accountFromToken && strings.TrimSpace(current.accountID) == seat.AccountID && s.raidPresenceContext(current, *state, seat.AccountID)
+		online := current != nil && (current != seat.Session || current.characterGeneration > seat.Generation) && current.selectedCharacterID == id && current.loginPacketSeen && current.accountFromToken && strings.TrimSpace(current.accountID) == seat.AccountID && s.raidPresenceContextForCharacter(current, id, *state, seat.AccountID)
 		if online && !now.Before(seat.DisconnectedAt) && now.Before(seat.ExpiresAt) {
 			delete(s.currentRaidDisconnects, id)
 			state.Members[runtimeRaidMemberIndex(*state, id)].UserState = 1
@@ -246,17 +368,7 @@ func (s *Service) expireCurrentRaidDisconnectSeats(now time.Time) {
 		s.mu.Unlock()
 		if removed && !disbanded {
 			if departedLeader && state.LeaderID != 0 {
-				leaderIdx := runtimeRaidMemberIndex(*state, state.LeaderID)
-				if leaderIdx >= 0 && state.Members[leaderIdx].UserState == 0 {
-					members := append([]runtimeRaidMemberState(nil), state.Members...)
-					runtimeRaidSortMembers(members)
-					for _, m := range members {
-						if m.UserState != 0 {
-							state.LeaderID = m.CharID
-							break
-						}
-					}
-				}
+				promoteCurrentRaidOnlineLeaderLocked(state)
 			}
 			changed[state.RaidKey] = cloneRuntimeRaidState(*state)
 			if hadParticipation {

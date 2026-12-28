@@ -142,6 +142,11 @@ func (s *Service) sendSelectedIncrementalItemSlotRefreshes(
 	if session == nil || session.selectedCharacterID == 0 {
 		return fmt.Errorf("aligned item-slot refresh requires a selected character")
 	}
+	// Every successful item mutation that uses the authoritative incremental
+	// refresh path invalidates the character-scoped combat snapshot before the
+	// client sees the new slot contents. This also covers collectbox and the
+	// direct strengthen/amplify/enchant/forge/badge/upgrade routes.
+	s.invalidatePrivateCombatSnapshot(session.selectedCharacterID)
 	repos, ok := s.repositoryGroup()
 	if !ok || repos.Inventory == nil {
 		return fmt.Errorf("aligned item-slot refresh requires inventory repository")

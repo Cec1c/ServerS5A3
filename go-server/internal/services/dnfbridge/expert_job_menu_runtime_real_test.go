@@ -287,13 +287,13 @@ func TestRealPVFExpertJobMenuRuntimeEnchant(t *testing.T) {
 			if rejected {
 				wantCode := byte(19)
 				if tc.shortMaterial != 0 {
-					wantCode = currentExpertJobStoreError(errCurrentExpertJobInsufficientMaterials)
+					wantCode = currentExpertJobEnchantStoreError(errCurrentExpertJobInsufficientMaterials)
 				}
 				if tc.zeroEndurance {
-					wantCode = currentExpertJobStoreError(dnfexpertjob.ErrMachineEndurance)
+					wantCode = currentExpertJobEnchantStoreError(dnfexpertjob.ErrMachineEndurance)
 				}
 				if tc.lockedTarget {
-					wantCode = currentExpertJobStoreError(dnfexpertjob.ErrExtractionInvalid)
+					wantCode = currentExpertJobEnchantStoreError(dnfexpertjob.ErrExtractionInvalid)
 				}
 				if !bytes.Equal(ack, []byte{0, wantCode}) || !reflect.DeepEqual(before, after) {
 					t.Fatalf("rejection ACK=%x want=00%02x assets_unchanged=%t", ack, wantCode, reflect.DeepEqual(before, after))

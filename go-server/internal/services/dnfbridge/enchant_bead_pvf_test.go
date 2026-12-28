@@ -1,6 +1,8 @@
 package dnfbridge
 
 import (
+	"errors"
+	"slices"
 	"testing"
 )
 
@@ -84,5 +86,84 @@ func TestResolveCurrentEnchantBeadMetadataUnresolvedTarget(t *testing.T) {
 	}
 	if resolution.TargetKind != "" {
 		t.Fatalf("target kind = %q, want empty for unresolved target", resolution.TargetKind)
+	}
+}
+
+func TestResolveCurrentEnchantBeadCardPool(t *testing.T) {
+	_, source := newEnchantBeadTestCatalog(t)
+	source["stackable/stackable.lst"] += "9002 `card/second.stk`\n"
+	source["stackable/card/second.stk"] = "[string data] `[weapon]`\n[enchant index] 0 3\n"
+	const path = "stackable/bead/fire_bead.stk"
+	const pool = "[stackable type] `[enchant waste]` 0\n[bead limited usable item] 701\n[monster card id] "
+	source[path] = pool + "9001 9002 9001\n"
+	catalog, err := newPVFDungeonDropCatalog(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []int64{9001, 9002, 9001} {
+		calls := 0
+		got, err := resolveCurrentEnchantBeadWithPicker(catalog, source, 8801, 701, func(n int) (int, error) {
+			calls++
+			if n != 3 {
+				t.Fatalf("pool length %d, want 3", n)
+			}
+			return i, nil
+		})
+		if err != nil || calls != 1 || got.CardItemID != want || !slices.Equal(got.TargetWhitelist, []int64{701}) {
+			t.Fatalf("index=%d calls=%d got=%+v err=%v", i, calls, got, err)
+		}
+		if i == 1 && (got.CardPVFPath != "stackable/card/second.stk" || !slices.Equal(got.AllowedEquipmentTypes, []string{"[weapon]"}) || !slices.Equal(got.UpgradeCounts, []int64{0, 3})) {
+			t.Fatalf("wrong card metadata: %+v", got)
+		}
+	}
+	for _, bad := range []int{-1, 3} {
+		got, err := resolveCurrentEnchantBeadWithPicker(catalog, source, 8801, 701, func(int) (int, error) { return bad, nil })
+		if err == nil || got.CardItemID != 0 {
+			t.Fatalf("invalid index %d resolved: %+v err=%v", bad, got, err)
+		}
+	}
+	fail := errors.New("draw failed")
+	got, err := resolveCurrentEnchantBeadWithPicker(catalog, source, 8801, 701, func(int) (int, error) { return 0, fail })
+	if !errors.Is(err, fail) || got.CardItemID != 0 {
+		t.Fatalf("draw failed open: %+v err=%v", got, err)
+	}
+	source[path] = pool + "9001 9999\n[enchant index] 9001\n"
+	got, err = resolveCurrentEnchantBeadWithPicker(catalog, source, 8801, 701, func(int) (int, error) { return 1, nil })
+	if err != nil || got.CardItemID != 0 {
+		t.Fatalf("unresolved card fell back: %+v err=%v", got, err)
+	}
+}
+
+func TestResolveCurrentEnchantBeadPreservesFixedCards(t *testing.T) {
+	const kind = "[stackable type] `[enchant waste]` 0\n"
+	for _, script := range []string{
+		kind + "[bead limited usable item] 701\n[monster card id] 9001",
+		kind + "[enchant index] 9001",
+		kind + "[monster card id] 9001 9999",
+		kind + "[bead limited usable item] 700 701\n[monster card id] 9001 9999",
+		kind + "[target item id] 701\n[monster card id] 9001 9999",
+		"[stackable type] `[material]` 0\n[bead limited usable item] 701\n[monster card id] 9001 9999",
+	} {
+		catalog, source := newEnchantBeadTestCatalog(t)
+		source["stackable/bead/fire_bead.stk"] = script + "\n"
+		got, err := resolveCurrentEnchantBeadWithPicker(catalog, source, 8801, 701, func(int) (int, error) { t.Fatal("unexpected draw"); return 0, nil })
+		if err != nil || got.CardItemID != 9001 {
+			t.Fatalf("script=%q got=%+v err=%v", script, got, err)
+		}
+	}
+}
+
+func TestEnchantBeadCardDrawBounds(t *testing.T) {
+	if _, err := randomBeadCardIndex(0); err == nil {
+		t.Fatal("accepted an empty draw")
+	}
+	if _, err := chooseBeadCard([]int64{1, 2}, nil); err == nil {
+		t.Fatal("accepted a nil picker")
+	}
+	for _, n := range []int{1, 3, 282, 546} {
+		i, err := randomBeadCardIndex(n)
+		if err != nil || i < 0 || i >= n {
+			t.Fatalf("n=%d index=%d err=%v", n, i, err)
+		}
 	}
 }

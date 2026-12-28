@@ -5,9 +5,11 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
-	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 	"strconv"
 	"strings"
+
+	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
+	"longheng.io/server/internal/modules/dnf/skillcmd"
 )
 
 func (s *Service) selectedSceneStageCharacter(session *gameSession) (dnfrepo.CharacterRecord, bool, string) {
@@ -138,11 +140,23 @@ func (s *Service) buildCurrentSceneObjectListBodyForSessionInContextWithPolicy(
 		character.Stats["name_tag_expire_time"] = int64(expireTime)
 	}
 	if repositories, ok := s.repositoryGroupFor(ctx); ok && repositories.Skill != nil {
-		record, found, err := repositories.Skill.Load(ctx, strconv.Itoa(int(charID)))
+		id := strconv.Itoa(int(charID))
+		load := func(ctx context.Context) (dnfrepo.SkillRecord, bool, error) {
+			if session == nil || !isPVPChannel(session.channel) {
+				return repositories.Skill.Load(ctx, id)
+			}
+			if session.selectedCharacterID == charID && character.AccountID != "" && character.AccountID == s.accountIDForSession(session) {
+				record, err := skillcmd.PreparePVPSkills(ctx, repositories, character.AccountID, id)
+				return record, err == nil, err
+			}
+			// 同屏角色只读，不能替他人创建独立存档。
+			return skillcmd.PVPRepositories(repositories, character.AccountID, id).Skill.Load(ctx, id)
+		}
+		record, found, err := load(ctx)
 		if strict {
 			err = retryPacketReadDeadline(ctx, session, err, func(retryCtx context.Context) error {
 				var retryErr error
-				record, found, retryErr = repositories.Skill.Load(retryCtx, strconv.Itoa(int(charID)))
+				record, found, retryErr = load(retryCtx)
 				return retryErr
 			})
 		}

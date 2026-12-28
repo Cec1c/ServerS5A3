@@ -172,6 +172,16 @@ func NewGoldConsignOwner(r dnfrepo.Group) (*GoldConsignOwner, error) {
 	if err != nil {
 		return nil, err
 	}
+	return NewGoldConsignOwnerFromOwner(r, o)
+}
+
+// NewGoldConsignOwnerFromOwner reuses the ordinary auction owner so both
+// surfaces share its escrowEnsured state and repository snapshot. This keeps
+// the maintenance clock and gold-consignment commands on one escrow fast path.
+func NewGoldConsignOwnerFromOwner(r dnfrepo.Group, o *Owner) (*GoldConsignOwner, error) {
+	if o == nil {
+		return nil, ErrUnavailable
+	}
 	if _, ok := r.MailboxAssets.(dnfrepo.AccountTradeMailboxUnitOfWork); !ok {
 		return nil, ErrUnavailable
 	}

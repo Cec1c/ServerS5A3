@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	dnfdisjoint "longheng.io/server/internal/modules/dnf/disjoint"
 	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 )
 
@@ -219,10 +220,11 @@ func (r currentDisjointBatchRequest) SlotListText() string {
 }
 
 var (
-	errCurrentDisjointRequestInvalid = errors.New("dnf current disjoint request is invalid")
-	errCurrentDisjointUnavailable    = errors.New("dnf current disjoint source or PVF mapping is unavailable")
-	errCurrentDisjointSourceInvalid  = errors.New("dnf current disjoint source item is invalid")
-	errCurrentDisjointRewardInvalid  = errors.New("dnf current disjoint reward mapping is invalid")
+	errCurrentDisjointRequestInvalid   = errors.New("dnf current disjoint request is invalid")
+	errCurrentDisjointUnavailable      = errors.New("dnf current disjoint source or PVF mapping is unavailable")
+	errCurrentDisjointAmplifyForbidden = errors.New("dnf system disjoint forbids amplified or tainted equipment")
+	errCurrentDisjointSourceInvalid    = errors.New("dnf current disjoint source item is invalid")
+	errCurrentDisjointRewardInvalid    = errors.New("dnf current disjoint reward mapping is invalid")
 )
 
 // 分解/合成的结果码。4 是当前客户端唯一渲染成
@@ -241,6 +243,9 @@ const (
 // PlacePickupItem 按运行时 PVF 的段区间逐槽判定（放不下时返回
 // errDungeonPickupInventoryFull），这里不再另造第二套空间判定。
 func currentDisjointFailureCode(err error) byte {
+	if errors.Is(err, errCurrentDisjointAmplifyForbidden) {
+		return currentDisjointFailureInvalid
+	}
 	if errors.Is(err, errDungeonPickupInventoryFull) {
 		return currentDisjointFailureInventoryFull
 	}
@@ -331,11 +336,7 @@ func currentDisjointErrorSlot(err error) int16 {
 	return -1
 }
 
-type currentDisjointAdditionalConst struct {
-	GreatDivisor  float64
-	NormalDivisor float64
-	GreatChance   float64
-}
+type currentDisjointAdditionalConst = dnfdisjoint.AdditionalConst
 
 type currentDisjointExpand struct {
 	Enabled      bool

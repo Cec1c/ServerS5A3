@@ -280,6 +280,19 @@ func (o Owner) Send(ctx context.Context, senderCharacterID string, req SendReque
 	if recipientID == senderCharacterID {
 		return SendResult{}, ErrMailboxSelfRecipient
 	}
+	senderSnapshot, senderFound, err := o.repos.Character.Load(ctx, senderCharacterID)
+	if err != nil || !senderFound {
+		return SendResult{}, ErrMailboxCharacterMissing
+	}
+	recipientSnapshot, recipientFound, err := o.repos.Character.Load(ctx, recipientID)
+	if err != nil || !recipientFound {
+		return SendResult{}, ErrMailboxRecipientMissing
+	}
+	if dnfrepo.IsPVPPrivateCharacter(recipientSnapshot) ||
+		(dnfrepo.IsPVPPrivateCharacter(senderSnapshot) && senderSnapshot.AccountID != recipientSnapshot.AccountID) {
+		return SendResult{}, ErrMailboxAssetMismatch
+	}
+	recipientAccountID := recipientSnapshot.AccountID
 	var mailID string
 	err = o.repos.MailboxAssets.WithinMailboxAssets(
 		ctx,
@@ -298,13 +311,19 @@ func (o Owner) Send(ctx context.Context, senderCharacterID string, req SendReque
 				if err != nil {
 					return err
 				}
-				if !found || recipient.CharacterID != recipientID || recipient.Stats["delete_flag"] != 0 ||
-					strings.TrimSpace(recipient.AccountID) == "" || recipient.AccountID != recipientAccount {
+				if !found || recipient.CharacterID != recipientID {
+					return ErrMailboxAssetMismatch
+				}
+				if dnfrepo.IsPVPPrivateCharacter(recipient) {
+					return ErrMailboxAssetMismatch
+				}
+				if hasAttachments && (recipient.Stats["delete_flag"] != 0 ||
+					strings.TrimSpace(recipient.AccountID) == "" || recipient.AccountID != recipientAccount) {
 					return ErrMailboxAssetMismatch
 				}
 				return nil
 			}
-			if hasAttachments && recipientID < senderCharacterID {
+			if recipientID < senderCharacterID {
 				if err := verifyRecipient(); err != nil {
 					return err
 				}
@@ -316,7 +335,10 @@ func (o Owner) Send(ctx context.Context, senderCharacterID string, req SendReque
 			if !senderFound {
 				return ErrMailboxCharacterMissing
 			}
-			if hasAttachments && recipientID > senderCharacterID {
+			if dnfrepo.IsPVPPrivateCharacter(sender) && sender.AccountID != recipientAccountID {
+				return ErrMailboxAssetMismatch
+			}
+			if recipientID > senderCharacterID {
 				if err := verifyRecipient(); err != nil {
 					return err
 				}

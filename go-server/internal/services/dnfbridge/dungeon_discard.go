@@ -220,7 +220,7 @@ func (s *Service) handleCurrentDungeonDiscard(session *gameSession, body []byte)
 			"error", err)
 		return true, nil
 	}
-	scene, ok := runtime.Session.Scene()
+	scene, ok := runtime.Session.RuntimeScene()
 	if !ok {
 		s.logGameEvent(session, "game-dungeon-discard-blocked",
 			"source_slot", request.SourceSlot,

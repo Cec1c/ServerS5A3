@@ -12,7 +12,11 @@ import (
 // 普通Skill仓储始终属于刷图；这里只替换当前请求的仓储视图。
 func PVPRepositories(base repo.Group, accountID, characterID string, requested ...byte) repo.Group {
 	out := DojoRepositories(base, accountID, characterID, requested...)
-	out.CharacterProgression = pvpSkillProgression{base: base, accountID: accountID, characterID: characterID}
+	var tree *byte
+	if len(requested) > 0 {
+		tree = &requested[0]
+	}
+	out.CharacterProgression = pvpSkillProgression{base: base, accountID: accountID, characterID: characterID, requestedTree: tree}
 	return out
 }
 
@@ -23,6 +27,7 @@ func PreparePVPSkills(ctx context.Context, base repo.Group, accountID, character
 type pvpSkillProgression struct {
 	base                   repo.Group
 	accountID, characterID string
+	requestedTree          *byte
 }
 
 func (u pvpSkillProgression) WithinCharacterProgression(ctx context.Context, id string, apply func(repo.CharacterRepository, repo.SkillRepository) error) error {
@@ -37,7 +42,7 @@ func (u pvpSkillProgression) WithinCharacterProgression(ctx context.Context, id 
 		if !found || before.AccountID != u.accountID {
 			return ErrCharacterOwner
 		}
-		view := dojoSkillStore{base: tx, accountID: u.accountID, characterID: id, writable: true}
+		view := dojoSkillStore{base: tx, accountID: u.accountID, characterID: id, writable: true, requestedTree: u.requestedTree}
 		if err := apply(tx.Character, view); err != nil {
 			return err
 		}

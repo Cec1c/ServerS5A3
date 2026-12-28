@@ -309,9 +309,30 @@ func (s *Service) ensureCurrentSceneSkillLayout(ctx context.Context, repos dnfre
 			return dnfrepo.SkillRecord{}, nil, false, err
 		}
 	}
+	record, layout, changed, err := s.ensureActiveSkillLayout(ctx, repos, character, job, catalog, record)
+	if err != nil {
+		return dnfrepo.SkillRecord{}, nil, false, err
+	}
+	if record.Trees.Expanded && len(record.Trees.Other.Skills) > 0 {
+		// op19 同时序列化两页。只补投影副本，不切换活动页或覆盖另一页已有快捷栏。
+		other := 1 - dnfrepo.ActiveSkillTree(record)
+		fallback, err := skillcmd.BuildCurrentSkillLayout(catalog, job, other, record.Trees.Other.Skills, record.Layouts[other])
+		if err != nil {
+			return dnfrepo.SkillRecord{}, nil, false, err
+		}
+		record = dnfrepo.CloneSkill(record)
+		if record.Layouts == nil {
+			record.Layouts = make(map[int]dnfrepo.SkillLayout)
+		}
+		record.Layouts[other] = fallback
+	}
+	return record, layout, normalized || changed, nil
+}
+
+func (s *Service) ensureActiveSkillLayout(ctx context.Context, repos dnfrepo.Group, character dnfrepo.CharacterRecord, job byte, catalog *dnfskill.Table, record dnfrepo.SkillRecord) (dnfrepo.SkillRecord, dnfrepo.SkillLayout, bool, error) {
 	if existing := record.Layouts[dnfrepo.ActiveSkillTree(record)]; len(existing) > 0 {
 		layout, err := skillcmd.BuildCurrentSkillLayout(catalog, job, dnfrepo.ActiveSkillTree(record), record.Skills, existing)
-		return record, layout, normalized, err
+		return record, layout, false, err
 	}
 	initial, err := s.initialCharacterSkills(ctx, job)
 	if err != nil {

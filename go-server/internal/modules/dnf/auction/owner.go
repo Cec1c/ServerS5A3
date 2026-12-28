@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
@@ -417,15 +418,16 @@ type ReturnedRow struct {
 }
 
 type Owner struct {
-	repositories dnfrepo.Group
-	now          func() time.Time
+	repositories  dnfrepo.Group
+	now           func() time.Time
+	escrowEnsured *atomic.Bool
 }
 
 func NewOwner(repositories dnfrepo.Group) (*Owner, error) {
 	if repositories.CharacterTrade == nil || repositories.Character == nil || repositories.Inventory == nil {
 		return nil, ErrUnavailable
 	}
-	return &Owner{repositories: repositories, now: time.Now}, nil
+	return &Owner{repositories: repositories, now: time.Now, escrowEnsured: new(atomic.Bool)}, nil
 }
 
 func (o *Owner) EnsureEscrow(ctx context.Context) error {
@@ -435,9 +437,15 @@ func (o *Owner) EnsureEscrow(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if o.escrowEnsured != nil && o.escrowEnsured.Load() {
+		return nil
+	}
 	// 首次创建在同一账户锁/SQL 事务中完成，已有托管快照只读。
 	// 不能在买卖事务外重新保存旧钱包，否则并发上架会覆盖最新托管余额。
-	return o.repositories.CharacterCreate.WithinCharacterCreation(ctx, EscrowCharacterID, o.repositories, func(tx dnfrepo.Group) error {
+	err := o.repositories.CharacterCreate.WithinCharacterCreation(ctx, EscrowCharacterID, o.repositories, func(tx dnfrepo.Group) error {
 		c, i := tx.Character, tx.Inventory
 		character, found, err := c.Load(ctx, EscrowCharacterID)
 		if err != nil {
@@ -454,15 +462,28 @@ func (o *Owner) EnsureEscrow(ctx context.Context) error {
 				return err
 			}
 		}
-		_, found, err = i.Load(ctx, EscrowCharacterID)
-		if err != nil {
-			return err
+		if presence, ok := i.(dnfrepo.RecordPresenceReader); ok {
+			found, err = presence.Exists(ctx, EscrowCharacterID)
+			if err != nil {
+				return err
+			}
+		} else {
+			_, found, err = i.Load(ctx, EscrowCharacterID)
+			if err != nil {
+				return err
+			}
 		}
 		if found {
 			return nil
 		}
 		return i.Save(ctx, dnfrepo.InventoryRecord{CharacterID: EscrowCharacterID, Slots: map[string]dnfrepo.ItemStack{}, UpdatedAt: o.clock()})
 	})
+	if err == nil {
+		if o.escrowEnsured != nil {
+			o.escrowEnsured.Store(true)
+		}
+	}
+	return err
 }
 
 func (o *Owner) Register(ctx context.Context, cmd RegisterCommand) (Result, error) {
@@ -606,6 +627,9 @@ func (o *Owner) registerWithin(
 	seller, found, err := characters.Load(ctx, cmd.SellerID)
 	if err != nil || !found {
 		return errors.Join(ErrInvalidRequest, err)
+	}
+	if dnfrepo.IsPVPPrivateCharacter(seller) {
+		return ErrInvalidRequest
 	}
 	if strings.TrimSpace(seller.AccountID) != cmd.AccountID {
 		return ErrInvalidRequest
@@ -1090,6 +1114,9 @@ func (o *Owner) Buy(ctx context.Context, cmd BuyCommand) (Result, error) {
 		buyer, found, err := characters.Load(ctx, cmd.BuyerID)
 		if err != nil || !found || strings.TrimSpace(buyer.AccountID) != cmd.AccountID {
 			return errors.Join(ErrInvalidRequest, err)
+		}
+		if dnfrepo.IsPVPPrivateCharacter(buyer) {
+			return ErrInvalidRequest
 		}
 		if buyer.Stats == nil {
 			buyer.Stats = make(map[string]int64)

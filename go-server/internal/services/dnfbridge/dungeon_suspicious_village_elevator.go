@@ -134,7 +134,7 @@ func (s *Service) startCurrentSuspiciousVillageElevator(session *gameSession, so
 	if runtime == nil || runtime.Session == nil || runtime.Room == nil {
 		return nil
 	}
-	scene, ok := runtime.Session.Scene()
+	scene, ok := runtime.Session.RuntimeScene()
 	if !ok || !currentSuspiciousVillageElevatorScope(runtime, scene, runtime.Room.Snapshot()) {
 		return nil
 	}
@@ -223,7 +223,7 @@ func (s *Service) fireCurrentSuspiciousVillageElevatorTick(
 		runtime.suspiciousVillageElevator.Generation != generation {
 		return
 	}
-	scene, ok := runtime.Session.Scene()
+	scene, ok := runtime.Session.RuntimeScene()
 	if !ok || !currentSuspiciousVillageElevatorScope(runtime, scene, runtime.Room.Snapshot()) {
 		return
 	}
@@ -260,7 +260,7 @@ func (s *Service) completeCurrentSuspiciousVillageElevatorLocked(
 	if s == nil || session == nil || runtime == nil || runtime.Session == nil || runtime.Room == nil {
 		return nil
 	}
-	scene, ok := runtime.Session.Scene()
+	scene, ok := runtime.Session.RuntimeScene()
 	room := runtime.Room.Snapshot()
 	if !ok || !currentSuspiciousVillageElevatorScope(runtime, scene, room) {
 		return nil

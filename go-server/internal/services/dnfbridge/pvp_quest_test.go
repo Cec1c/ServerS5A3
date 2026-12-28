@@ -17,7 +17,8 @@ import (
 func buildPVPResultQuestCatalog(t *testing.T) *dnfquest.Catalog {
 	t.Helper()
 	source := questListTestSource{
-		dnfquest.DefaultList:           "6688 `pvp/daily_pvp_02.qst`\n6689 `pvp/daily_pvp_03.qst`\n",
+		"n_quest/pvp/rank.qst":         "[type] `[pvp rank]`\n[int data] 2\n[/int data]\n",
+		dnfquest.DefaultList:           "349 `pvp/rank.qst`\n6688 `pvp/daily_pvp_02.qst`\n6689 `pvp/daily_pvp_03.qst`\n",
 		"n_quest/pvp/daily_pvp_02.qst": "[type] `[pvp quest]`\n[sub type] 1\n[int data] 3 0\n[/int data]\n",
 		"n_quest/pvp/daily_pvp_03.qst": "[type] `[pvp quest]`\n[sub type] 1\n[int data] 5 0\n[/int data]\n",
 	}

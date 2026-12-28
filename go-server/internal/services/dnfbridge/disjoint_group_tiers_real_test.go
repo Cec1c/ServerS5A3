@@ -2,8 +2,11 @@ package dnfbridge
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"math"
 	"os"
+	"reflect"
 	"testing"
 
 	dnfexpertjob "longheng.io/server/internal/modules/dnf/expertjob"
@@ -31,13 +34,34 @@ func TestRealPVFGroupDisjointerTiers(t *testing.T) {
 		t.Fatal(err)
 	}
 	config, _ := jobs.Disjointer()
+	town, err := items.currentDisjointPVFConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The previous legendary sample is now explicitly non-disjointable.
+	forbidden, err := jobs.Equipment(101000718)
+	if err != nil || !forbidden.DisjointForbidden {
+		t.Fatalf("legendary prohibition: %+v %v", forbidden, err)
+	}
+	testGroupDisjointerMonteCarlo(t, jobs, town)
 	for _, sample := range []struct {
-		item int64
-		base int64 // Approved level-7 result; the input PVF tables are unchanged.
+		item, core, soul int64
+		amp              byte
+		chronicle        bool
 	}{
-		{101000723, 89}, {101000722, 153}, {101000721, 10},
-		{101000724, 294}, {101000720, 364}, {500072, 9}, {101000718, 288},
+		{101000723, 0, 10100115, 0, false}, {101000722, 0, 10100116, 0, false},
+		{101000721, 3166, 10099773, 0, false}, {101000724, 3167, 10099774, 0, false},
+		{101000720, 0, 10158124, 0, false}, {500072, 3300, 0, 0, false},
+		{101000719, 3332, 10099775, 0, false}, {100050746, 3332, 0, 0, false},
+		{101000721, 0, 10099773, 128, false}, {101000721, 0, 10099773, 3, false},
+		{101000724, 10099777, 10099774, 131, true}, {101000724, 10099777, 10099774, 4, true},
+		{101000720, 0, 10158124, 1, false}, {500072, 3300, 0, 2, false}, {101000719, 3332, 10099775, 128, false},
 	} {
+		eq, err := jobs.Equipment(sample.item)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sysClear := math.Max(1, math.Floor(float64(eq.SellGold)*town.CubeMultipliers[eq.Rarity]/town.CubeBase))
 		def, err := items.ResolveItem(uint32(sample.item))
 		if err != nil {
 			t.Fatal(err)
@@ -50,11 +74,11 @@ func TestRealPVFGroupDisjointerTiers(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for grade := 7; grade <= 11; grade++ {
-			want := sample.base * int64(100+(grade-7)*5) / 100
+		for grade := 1; grade <= 11; grade++ {
+			base := sysClear * float64(88+3*grade) / 100
 			for _, self := range []bool{false, true} {
 				for _, batch := range []bool{false, true} {
-					t.Run(fmt.Sprintf("item%d/grade%d/self%t/batch%t", sample.item, grade, self, batch), func(t *testing.T) {
+					t.Run(fmt.Sprintf("item%d/amp%d/grade%d/self%t/batch%t", sample.item, sample.amp, grade, self, batch), func(t *testing.T) {
 						g := memory.NewMemoryGroup()
 						repair, ok := config.RepairRule(grade)
 						if !ok {
@@ -70,7 +94,18 @@ func TestRealPVFGroupDisjointerTiers(t *testing.T) {
 							bag := map[string]r.ItemStack{}
 							if id == "19" {
 								bag["0:10"] = r.ItemStack{ItemID: sample.item, Count: 1}
-								bag["0:11"] = r.ItemStack{ItemID: sample.item, Count: 1}
+								second := r.ItemStack{ItemID: sample.item, Count: 1}
+								if sample.amp != 0 {
+									second.RawEntry = make([]byte, 20)
+									second.RawEntry[19], second.RawEntry[10] = sample.amp, 0x49
+									if sample.chronicle {
+										second.Extra = map[string]string{"chronicle_option_count": "1"}
+									}
+									if grade >= 4 {
+										bag["0:10"] = second
+									}
+								}
+								bag["0:11"] = second
 							}
 							if err := g.Inventory.Save(ctx, r.InventoryRecord{CharacterID: id, Slots: bag}); err != nil {
 								t.Fatal(err)
@@ -87,30 +122,90 @@ func TestRealPVFGroupDisjointerTiers(t *testing.T) {
 						store := &currentExpertJobStore{OwnerCharacterID: owner, OwnerSession: &gameSession{selectedCharacterID: owner, accountID: fmt.Sprintf("account-%d", owner)}, MachineGrade: grade, Endurance: repair.MaxEndurance, Cost: 100}
 						service := &Service{repositoryProvider: func() (r.Group, bool) { return g, true }, expertJobCatalog: jobs, pvfItemCatalog: items}
 						requests := []currentExpertJobStoreDisjointRequest{{OwnerID: owner, TargetSlot: 10}, {OwnerID: owner, TargetSlot: 11}}
-						if batch {
-							_, err = service.commitCurrentExpertJobStoreDisjointBatch(ctx, session, store, requests)
+						settle := func(reqs []currentExpertJobStoreDisjointRequest) (currentExpertJobStoreUseResult, error) {
+							if batch {
+								return service.commitCurrentExpertJobStoreDisjointBatch(ctx, session, store, reqs)
+							}
+							return service.commitCurrentExpertJobStoreDisjoint(ctx, session, store, reqs[0])
+						}
+						if sample.amp != 0 && grade < 4 {
+							snapshot := func() []any {
+								c, _, _ := g.Character.Load(ctx, "19")
+								o, _, _ := g.Character.Load(ctx, "20")
+								bag, _, _ := g.Inventory.Load(ctx, "19")
+								inv, _, _ := g.Inventory.Load(ctx, "20")
+								wh, _, _ := g.AccountInventory.Load(ctx, "account-19")
+								a, _, _ := g.Account.Load(ctx, "account-19")
+								return []any{c, o, bag, inv, wh, a}
+							}
+							before := snapshot()
+							if !batch {
+								requests = requests[1:]
+							}
+							_, reject := settle(requests)
+							if !errors.Is(reject, dnfexpertjob.ErrMachineGradeTooLow) || currentExpertJobStoreError(reject) != 212 || !reflect.DeepEqual(before, snapshot()) {
+								t.Fatalf("grade gate did not roll back: %v", reject)
+							}
+							return
+						}
+						var gold int64
+						for len(requests) > 0 {
+							n := 1
+							if batch {
+								n = len(requests)
+							}
+							result, err := settle(requests[:n])
 							if err != nil {
 								t.Fatal(err)
 							}
-						} else {
-							for _, req := range requests {
-								result, err := service.commitCurrentExpertJobStoreDisjoint(ctx, session, store, req)
-								if err != nil {
-									t.Fatal(err)
+							for _, m := range result.Materials {
+								if m.ItemID == 3262 {
+									if m.Slot != 359 {
+										t.Fatalf("gold slot=%d", m.Slot)
+									}
+									gold += int64(m.Count)
 								}
-								store.Endurance = result.Endurance
 							}
+							store.Endurance = result.Endurance
+							requests = requests[n:]
 						}
 						warehouse, _, _ := g.AccountInventory.Load(ctx, "account-19")
 						cube := warehouse.Slots[currentCeraShopInventorySlotKey(0, currentDisjointWarehouseFixedSlots[3037])]
-						if cube.ItemID != 3037 || cube.Count != 2*want {
-							t.Fatalf("two items clear cubes = %+v, want %d", cube, 2*want)
+						lo, hi := 2*max(1, int64(math.Floor(base*.98))), 2*int64(math.Ceil(base*3))
+						if eq.WarriorsDungeon {
+							lo = 2 * max(1, int64(math.Floor(base)))
+							hi = lo
+						}
+						if cube.ItemID != 3037 || cube.Count < lo || cube.Count > hi {
+							t.Fatalf("clear=%+v want %d..%d", cube, lo, hi)
+						}
+						if stack := warehouse.Slots["0:359"]; stack.Count != gold || gold != 0 && stack.ItemID != 3262 {
+							t.Fatalf("gold=%d stack=%+v", gold, stack)
+						}
+						for slot, id := range []int64{10100115, 10100116, 10099773, 10099774, 10099775, 10158124} {
+							stack := warehouse.Slots[fmt.Sprintf("0:%d", 360+slot)]
+							if id == sample.soul && (stack.ItemID != id || stack.Count < 2) || id != sample.soul && stack.ItemID != 0 {
+								t.Fatalf("soul slot=%d stack=%+v want item=%d", 360+slot, stack, sample.soul)
+							}
+						}
+						if eq.Rarity == 1 && warehouse.Slots["0:354"].Count+warehouse.Slots["0:355"].Count+warehouse.Slots["0:356"].Count+warehouse.Slots["0:357"].Count < 2 {
+							t.Fatal("no colored cubes")
 						}
 						other, _, _ := g.AccountInventory.Load(ctx, "account-20")
 						if len(other.Slots) != 0 {
 							t.Fatal("rewards credited to machine owner")
 						}
 						bag, _, _ := g.Inventory.Load(ctx, "19")
+						counts := map[int64]int64{}
+						for _, stack := range bag.Slots {
+							counts[stack.ItemID] += stack.Count
+						}
+						if sample.core != 0 && counts[sample.core] < 2 || sample.amp != 0 && eq.Rarity == 2 && (counts[3166] != 0 || gold != 0) {
+							t.Fatalf("core placement: %v", counts)
+						}
+						if sample.amp >= 128 && counts[3242]+counts[3245] != 2 || sample.amp > 0 && sample.amp < 128 && (counts[3242] != 20 || counts[3245] != 0) {
+							t.Fatalf("amp placement: %v", counts)
+						}
 						if bag.Slots["0:10"].ItemID != 0 || bag.Slots["0:11"].ItemID != 0 {
 							t.Fatal("source not consumed")
 						}

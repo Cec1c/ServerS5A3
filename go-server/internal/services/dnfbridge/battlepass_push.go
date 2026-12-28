@@ -15,6 +15,7 @@ import (
 // 登录/换角读一次权威状态，领取改账号时只重读账号；跨期/疲劳变化只重读疲劳。
 type gameBattlePassPushState struct {
 	mu                         sync.Mutex
+	dataMu                     sync.Mutex
 	closed, scheduled          bool
 	pending                    map[string]map[string]int64
 	accountDirty, fatigueDirty bool
@@ -48,23 +49,41 @@ func (p *gameBattlePassPushState) stop(s *Service) {
 	p.pending = nil
 	cancel := p.unsubscribe
 	stopContext := p.stopContext
+	p.unsubscribe = nil
+	p.stopContext = nil
 	p.mu.Unlock()
+	p.dataMu.Lock()
+	p.account = repo.AccountRecord{}
+	p.characters = nil
+	p.fatigue = nil
+	p.dataMu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
 	if stopContext != nil {
 		stopContext()
 	}
-	p.clock.Cancel(p.key)
-	p.clock.Cancel(p.key + ":boundary")
+	if p.clock != nil {
+		p.clock.Cancel(p.key)
+		p.clock.Cancel(p.key + ":boundary")
+	}
 }
 func (p *gameBattlePassPushState) alive() bool { p.mu.Lock(); defer p.mu.Unlock(); return !p.closed }
-func battlePassPushCounters(ch repo.CharacterRecord) repo.CharacterRecord {
+func battlePassPushCounters(ch repo.CharacterRecord, policy bp.Policy, now time.Time) repo.CharacterRecord {
 	out := repo.CharacterRecord{AccountID: ch.AccountID, CharacterID: ch.CharacterID, Stats: map[string]int64{}}
 	for k, v := range ch.Stats {
-		if _, _, _, ok := repo.ReadBattlePassCounterKey(k); ok {
+		day, _, _, ok := repo.ReadBattlePassCounterKey(k)
+		if ok && day >= repo.ActivityDay(policy.Start) && day <= repo.ActivityDay(now) {
 			out.Stats[k] = v
 		}
+	}
+	return out
+}
+
+func compactBattlePassAccount(a repo.AccountRecord) repo.AccountRecord {
+	out := repo.AccountRecord{AccountID: a.AccountID}
+	if value, ok := a.Metadata[bp.MetadataKey]; ok {
+		out.Metadata = map[string]string{bp.MetadataKey: value}
 	}
 	return out
 }
@@ -190,9 +209,18 @@ func (s *Service) flushBattlePassPush(session *gameSession, p *gameBattlePassPus
 	p.accountDirty = false
 	p.fatigueDirty = false
 	p.mu.Unlock()
+	if !p.alive() {
+		return nil
+	}
+	p.dataMu.Lock()
+	if !p.alive() {
+		p.dataMu.Unlock()
+		return nil
+	}
 	for id, values := range pending {
 		mergeBattlePassPushCounters(p.characters, id, p.identity.AccountID, values)
 	}
+	p.dataMu.Unlock()
 	g, ok := s.repositoryGroup()
 	if !ok {
 		s.retryBattlePassPush(session, p, accountDirty, fatigueDirty)
@@ -209,14 +237,26 @@ func (s *Service) flushBattlePassPush(session *gameSession, p *gameBattlePassPus
 	mask := byte(0)
 	active := s.currentBattlePassEnabled() && policy.Active(now)
 	if active {
+		p.dataMu.Lock()
+		if !p.alive() {
+			p.dataMu.Unlock()
+			return nil
+		}
 		fatigueDirty = fatigueDirty || p.day != bp.DayNumber(now)
+		p.dataMu.Unlock()
 		if accountDirty {
 			a, found, err := g.Account.Load(ctx, p.identity.AccountID)
 			if err != nil || !found {
 				s.retryBattlePassPush(session, p, true, fatigueDirty)
 				return nil
 			}
-			p.account = a
+			p.dataMu.Lock()
+			if !p.alive() {
+				p.dataMu.Unlock()
+				return nil
+			}
+			p.account = compactBattlePassAccount(a)
+			p.dataMu.Unlock()
 		}
 		if fatigueDirty {
 			values, err := loadBattlePassFatigueCounters(ctx, g, p.identity.AccountID, policy, now)
@@ -224,20 +264,40 @@ func (s *Service) flushBattlePassPush(session *gameSession, p *gameBattlePassPus
 				s.retryBattlePassPush(session, p, false, true)
 				return nil
 			}
+			p.dataMu.Lock()
+			if !p.alive() {
+				p.dataMu.Unlock()
+				return nil
+			}
 			p.fatigue = values
+			p.dataMu.Unlock()
+		}
+		p.dataMu.Lock()
+		if !p.alive() {
+			p.dataMu.Unlock()
+			return nil
 		}
 		p.day = bp.DayNumber(now)
+		p.dataMu.Unlock()
 		c, fingerprint, err := s.currentBattlePassCatalog()
 		if err != nil {
 			s.retryBattlePassPush(session, p, false, false)
+			return nil
+		}
+		p.dataMu.Lock()
+		if !p.alive() {
+			p.dataMu.Unlock()
 			return nil
 		}
 		chars := make([]repo.CharacterRecord, 0, len(p.characters))
 		for _, ch := range p.characters {
 			chars = append(chars, ch)
 		}
-		counters := append(bp.Counters(chars, repo.ActivityDay(policy.Start), repo.ActivityDay(now)), p.fatigue...)
-		v, err := bp.Inspect(c, policy, p.account, bp.Command{AccountID: p.identity.AccountID, Now: now, Counters: counters, Fingerprint: fingerprint})
+		account := p.account
+		fatigue := append([]bp.Counter(nil), p.fatigue...)
+		p.dataMu.Unlock()
+		counters := append(bp.Counters(chars, repo.ActivityDay(policy.Start), repo.ActivityDay(now)), fatigue...)
+		v, err := bp.Inspect(c, policy, account, bp.Command{AccountID: p.identity.AccountID, Now: now, Counters: counters, Fingerprint: fingerprint})
 		if err != nil {
 			s.retryBattlePassPush(session, p, false, false)
 			return nil
@@ -367,18 +427,31 @@ func (s *Service) handleBattlePassPushSubscribe(session *gameSession, body []byt
 				p.stop(s)
 				return s.sendBattlePassPush(session, r, 4, 0, 0)
 			}
-			p.account = a
-			p.characters = map[string]repo.CharacterRecord{}
+			characters := map[string]repo.CharacterRecord{}
 			for _, ch := range chars {
 				if ch.AccountID != identity.AccountID {
 					p.stop(s)
 					return s.sendBattlePassPush(session, r, 4, 0, 0)
 				}
-				p.characters[ch.CharacterID] = battlePassPushCounters(ch)
+				characters[ch.CharacterID] = battlePassPushCounters(ch, policy, observedAt)
 			}
+			p.dataMu.Lock()
+			if !p.alive() {
+				p.dataMu.Unlock()
+				return nil
+			}
+			p.account = compactBattlePassAccount(a)
+			p.characters = characters
 			p.fatigue = fatigue
 			p.day = bp.DayNumber(observedAt)
+			p.dataMu.Unlock()
+			p.mu.Lock()
+			if p.closed {
+				p.mu.Unlock()
+				return nil
+			}
 			p.ready = true
+			p.mu.Unlock()
 			return s.flushBattlePassPush(session, p)
 		}}})
 	}()

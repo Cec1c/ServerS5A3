@@ -10,8 +10,7 @@
 //   - `Handle_RESET_ALL_SKILL_COMMANDS`（op332）：回 `0x01` 并清空全部指令。
 //
 // 存储复用既有 settings 家族（`dnf_settings` / `dnf_setting_values`），不新增表：
-// scope = `character:<id>:skill_commands`，entry_key = `command_<skillID>`，
-// entry_value = 指令字节的十六进制；另存 `command_count` / `source` / `updated_at`。
+// 普通树 0 保留 command_<id>。各频道的树 1 使用 t1_command_<id>，值为指令字节的十六进制。
 package skillcmd
 
 import (
@@ -31,24 +30,33 @@ func SkillCommandScope(characterID string) string {
 	return "character:" + strings.TrimSpace(characterID) + ":skill_commands"
 }
 
-func skillCommandEntryKey(skillID uint16) string {
-	return "command_" + strconv.FormatUint(uint64(skillID), 10)
+func PVPSkillCommandScope(characterID string) string {
+	return "character:" + strings.TrimSpace(characterID) + ":pvp_skill_commands_v1"
 }
 
-// isSkillCommandEntryKey keeps the metadata keys (`command_count`, `source`,
-// `updated_at`) out of the per-skill vector.
-func isSkillCommandEntryKey(key string) bool {
-	if !strings.HasPrefix(key, "command_") {
-		return false
+func SkillCommandPrefix(tree int) string {
+	if tree == 1 {
+		return "t1_command_"
 	}
-	_, err := strconv.ParseUint(strings.TrimPrefix(key, "command_"), 10, 16)
-	return err == nil
+	return "command_"
 }
 
-// SkillCommandSettings is the persisted per-skill custom command vector.
+func parseSkillCommandKey(key string) (int, uint16, bool) {
+	for tree := 0; tree < 2; tree++ {
+		if raw, ok := strings.CutPrefix(key, SkillCommandPrefix(tree)); ok {
+			id, err := strconv.ParseUint(raw, 10, 16)
+			return tree, uint16(id), err == nil
+		}
+	}
+	return 0, 0, false
+}
+
+type SkillCommandsByTree map[int]map[uint16][]byte
+
 type SkillCommandSettings struct {
 	CharacterID string
-	Commands    map[uint16][]byte
+	Commands    map[uint16][]byte // 树 0 兼容视图
+	Trees       SkillCommandsByTree
 	UpdatedAt   time.Time
 }
 
@@ -67,21 +75,22 @@ func LoadSkillCommands(ctx context.Context, repos dnfrepo.Group, characterID str
 	if err != nil || !found {
 		return SkillCommandSettings{}, false, err
 	}
-	commands := make(map[uint16][]byte)
+	commands := SkillCommandsByTree{0: {}, 1: {}}
 	for key, value := range record.Values {
-		if !isSkillCommandEntryKey(key) {
+		tree, skillID, ok := parseSkillCommandKey(key)
+		if !ok {
 			continue
 		}
-		skillID, _ := strconv.ParseUint(strings.TrimPrefix(key, "command_"), 10, 16)
 		decoded, err := hex.DecodeString(strings.TrimSpace(value))
 		if err != nil || len(decoded) == 0 {
 			continue
 		}
-		commands[uint16(skillID)] = decoded
+		commands[tree][skillID] = decoded
 	}
 	return SkillCommandSettings{
 		CharacterID: characterID,
-		Commands:    commands,
+		Commands:    commands[0],
+		Trees:       commands,
 		UpdatedAt:   record.UpdatedAt,
 	}, true, nil
 }
@@ -94,11 +103,20 @@ type SkillCommandMutationResult struct {
 	Cleared     int
 }
 
-// ApplySkillCommands 持久化 op331 的每个 (skillID, command bytes) 记录。
-// 技能号在该角色命名空间内必须是已学技能：未学技能的指令不会生效，落库只会
-// 在下一次技能信息投影里变成一个孤儿键，因此这里显式拒绝。
+// op331/332 都不带页码。和切页共用角色事务，让读取的活动页和指令写入一致。
 func (o *Owner) ApplySkillCommands(ctx context.Context, cmd Command) (SkillCommandMutationResult, error) {
-	if o == nil || o.skills == nil {
+	if len(cmd.SkillCommandRecords) == 0 {
+		return SkillCommandMutationResult{}, ErrSkillCommandEmpty
+	}
+	return o.mutateSkillCommands(ctx, cmd, false)
+}
+
+func (o *Owner) ClearSkillCommands(ctx context.Context, cmd Command) (SkillCommandMutationResult, error) {
+	return o.mutateSkillCommands(ctx, cmd, true)
+}
+
+func (o *Owner) mutateSkillCommands(ctx context.Context, cmd Command, clearPage bool) (SkillCommandMutationResult, error) {
+	if o == nil || o.skills == nil || o.characters == nil {
 		return SkillCommandMutationResult{}, ErrOwnerUnavailable
 	}
 	if o.settings == nil {
@@ -107,10 +125,29 @@ func (o *Owner) ApplySkillCommands(ctx context.Context, cmd Command) (SkillComma
 	if cmd.SelectedCharacterID == 0 {
 		return SkillCommandMutationResult{}, ErrCharacterRequired
 	}
-	if len(cmd.SkillCommandRecords) == 0 {
-		return SkillCommandMutationResult{}, ErrSkillCommandEmpty
+	id := strconv.FormatUint(uint64(cmd.SelectedCharacterID), 10)
+	if o.settlement == nil {
+		return o.updateCommandPage(ctx, cmd, id, clearPage)
 	}
-	characterID := strconv.FormatUint(uint64(cmd.SelectedCharacterID), 10)
+	var result SkillCommandMutationResult
+	err := o.settlement.WithinCharacterSettlement(ctx, id, func(tx dnfrepo.Group) error {
+		owner, err := NewOwner(tx)
+		if err != nil {
+			return err
+		}
+		if owner.settings == nil {
+			return ErrSkillCommandStorageUnavailable
+		}
+		result, err = owner.updateCommandPage(ctx, cmd, id, clearPage)
+		return err
+	})
+	if err != nil {
+		return SkillCommandMutationResult{}, err
+	}
+	return result, nil
+}
+
+func (o *Owner) updateCommandPage(ctx context.Context, cmd Command, characterID string, clearPage bool) (SkillCommandMutationResult, error) {
 	character, ok, err := o.characters.Load(ctx, characterID)
 	if err != nil {
 		return SkillCommandMutationResult{}, err
@@ -128,92 +165,58 @@ func (o *Owner) ApplySkillCommands(ctx context.Context, cmd Command) (SkillComma
 	if !ok {
 		return SkillCommandMutationResult{}, ErrSkillPointLedger
 	}
+	active := dnfrepo.ActiveSkillTree(record)
 	settings, found, err := o.loadSkillCommandSettings(ctx, characterID)
 	if err != nil {
 		return SkillCommandMutationResult{}, err
 	}
 	if !found {
-		settings = dnfrepo.SettingsRecord{Scope: SkillCommandScope(characterID), Values: map[string]string{}}
+		settings = dnfrepo.SettingsRecord{Scope: SkillCommandScope(characterID)}
 	}
 	settings = dnfrepo.CloneSettings(settings)
 	if settings.Values == nil {
 		settings.Values = map[string]string{}
 	}
 	result := SkillCommandMutationResult{CharacterID: characterID}
-	for _, entry := range cmd.SkillCommandRecords {
-		if state, learned := record.Skills[int64(entry.SkillID)]; !learned || state.Level <= 0 {
-			return SkillCommandMutationResult{}, fmt.Errorf("%w: skill=%d", ErrSkillCommandUnlearned, entry.SkillID)
+	if clearPage {
+		settings.Values["source"] = "current_exe_op332_skill_command_all_default"
+	} else {
+		// 原生客户端整批提交两页已学技能。只修改当前页，不能从另一页覆盖同名技能。
+		for _, entry := range cmd.SkillCommandRecords {
+			id := int64(entry.SkillID)
+			if record.Skills[id].Level <= 0 && (!record.Trees.Expanded || record.Trees.Other.Skills[id].Level <= 0) {
+				return SkillCommandMutationResult{}, fmt.Errorf("%w: skill=%d", ErrSkillCommandUnlearned, entry.SkillID)
+			}
+			if err := validateSkillCommandBytes(entry.CommandBytes); err != nil {
+				return SkillCommandMutationResult{}, err
+			}
+			key := SkillCommandPrefix(active) + strconv.FormatUint(uint64(entry.SkillID), 10)
+			if len(entry.CommandBytes) == 0 {
+				delete(settings.Values, key)
+			} else {
+				settings.Values[key] = hex.EncodeToString(entry.CommandBytes)
+			}
+			result.Applied = append(result.Applied, SkillCommandRecord{SkillID: entry.SkillID, CommandBytes: append([]byte(nil), entry.CommandBytes...)})
 		}
-		if err := validateSkillCommandBytes(entry.CommandBytes); err != nil {
-			return SkillCommandMutationResult{}, err
-		}
-		settings.Values[skillCommandEntryKey(entry.SkillID)] = hex.EncodeToString(entry.CommandBytes)
-		result.Applied = append(result.Applied, SkillCommandRecord{
-			SkillID:      entry.SkillID,
-			CommandBytes: append([]byte(nil), entry.CommandBytes...),
-		})
+		settings.Values["source"] = "current_exe_op331_skill_command_customizing"
 	}
-	total := 0
 	for key := range settings.Values {
-		if isSkillCommandEntryKey(key) {
-			total++
+		tree, _, ok := parseSkillCommandKey(key)
+		if !ok {
+			continue
+		}
+		if clearPage && tree == active {
+			delete(settings.Values, key)
+			result.Cleared++
+		} else {
+			result.Total++
 		}
 	}
-	settings.Values["command_count"] = strconv.Itoa(total)
-	settings.Values["source"] = "current_exe_op331_skill_command_customizing"
-	result.Total = total
+	settings.Values["command_count"] = strconv.Itoa(result.Total)
 	if err := o.saveSkillCommandSettings(ctx, settings); err != nil {
 		return SkillCommandMutationResult{}, err
 	}
 	return result, nil
-}
-
-// ClearSkillCommands 清空该角色的全部技能指令（op332 "全部默认"）。
-func (o *Owner) ClearSkillCommands(ctx context.Context, cmd Command) (SkillCommandMutationResult, error) {
-	if o == nil || o.skills == nil {
-		return SkillCommandMutationResult{}, ErrOwnerUnavailable
-	}
-	if o.settings == nil {
-		return SkillCommandMutationResult{}, ErrSkillCommandStorageUnavailable
-	}
-	if cmd.SelectedCharacterID == 0 {
-		return SkillCommandMutationResult{}, ErrCharacterRequired
-	}
-	characterID := strconv.FormatUint(uint64(cmd.SelectedCharacterID), 10)
-	character, ok, err := o.characters.Load(ctx, characterID)
-	if err != nil {
-		return SkillCommandMutationResult{}, err
-	}
-	if !ok {
-		return SkillCommandMutationResult{}, ErrCharacterNotFound
-	}
-	if accountID := strings.TrimSpace(cmd.AccountID); accountID != "" && accountID != strings.TrimSpace(character.AccountID) {
-		return SkillCommandMutationResult{}, ErrCharacterOwner
-	}
-	settings, found, err := o.loadSkillCommandSettings(ctx, characterID)
-	if err != nil {
-		return SkillCommandMutationResult{}, err
-	}
-	cleared := 0
-	values := map[string]string{
-		"command_count": "0",
-		"source":        "current_exe_op332_skill_command_all_default",
-	}
-	if found {
-		for key := range settings.Values {
-			if isSkillCommandEntryKey(key) {
-				cleared++
-			}
-		}
-	}
-	if err := o.saveSkillCommandSettings(ctx, dnfrepo.SettingsRecord{
-		Scope:     SkillCommandScope(characterID),
-		Values:    values,
-		UpdatedAt: time.Now().UTC(),
-	}); err != nil {
-		return SkillCommandMutationResult{}, err
-	}
-	return SkillCommandMutationResult{CharacterID: characterID, Cleared: cleared}, nil
 }
 
 func (o *Owner) loadSkillCommandSettings(ctx context.Context, characterID string) (dnfrepo.SettingsRecord, bool, error) {
@@ -238,9 +241,6 @@ func (o *Owner) saveSkillCommandSettings(ctx context.Context, record dnfrepo.Set
 // bound only has to stop a malformed length byte from growing the settings row
 // without limit.
 func validateSkillCommandBytes(command []byte) error {
-	if len(command) == 0 {
-		return ErrSkillCommandEmpty
-	}
 	if len(command) > maxSkillCommandBytes {
 		return fmt.Errorf("%w: len=%d max=%d", ErrSkillCommandTooLong, len(command), maxSkillCommandBytes)
 	}

@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"longheng.io/server/internal/modules/dnf/dnfenum"
 	guild "longheng.io/server/internal/modules/dnf/guild"
 	r "longheng.io/server/internal/modules/dnf/repository"
 )
@@ -83,6 +84,7 @@ type guildPresenceRosterBodyKey struct {
 // rosterChunks as immutable; each recipient still validates current membership
 // and owner in its own RR view.
 type guildPresenceReadCache struct {
+	memberCount     int // immutable scheduling hint from the originating broadcast
 	mu              sync.Mutex
 	version         guild.GuildReadVersion
 	g               *guild.Guild
@@ -92,6 +94,10 @@ type guildPresenceReadCache struct {
 	onlineSampled   int64
 	rosterChunksKey guildPresenceRosterBodyKey
 	rosterChunks    []currentGuildPacketChunk
+	// Mixed subscriptions share one broadcast. Alternating 67 and 140 must
+	// not evict each other's encoded packets.
+	onlineChunksKey guildPresenceRosterBodyKey
+	onlineChunks    []currentGuildPacketChunk
 	rosterBuildDone chan struct{}
 	// rosterChunksBuilder is a test seam; production leaves it nil and uses
 	// buildCurrentGuildMemberListChunks directly.
@@ -201,8 +207,12 @@ func (c *guildPresenceReadCache) sharedRosterChunks(s *Service, g *guild.Guild, 
 			region:    region,
 			sampledAt: sampledAt.UnixNano(),
 		}
-		if c.rosterChunks != nil && c.rosterChunksKey == key {
-			chunks := c.rosterChunks
+		bodyKey, bodies := &c.rosterChunksKey, &c.rosterChunks
+		if opcode == uint16(dnfenum.CmdPacketGuildMemerList) {
+			bodyKey, bodies = &c.onlineChunksKey, &c.onlineChunks
+		}
+		if *bodies != nil && *bodyKey == key {
+			chunks := *bodies
 			c.mu.Unlock()
 			return chunks
 		}
@@ -225,8 +235,7 @@ func (c *guildPresenceReadCache) sharedRosterChunks(s *Service, g *guild.Guild, 
 		chunks := builder(g, opcode, full, cursor, online, sampledAt, region)
 		c.mu.Lock()
 		if c.g == g && c.version == key.version {
-			c.rosterChunksKey = key
-			c.rosterChunks = chunks
+			*bodyKey, *bodies = key, chunks
 		}
 		c.rosterBuildDone = nil
 		close(done)
@@ -384,6 +393,7 @@ func (s *Service) readCurrentGuildDisplayShared(ctx context.Context, source boun
 			if shared.version != nextVersion || shared.g != g {
 				shared.online = nil
 				shared.rosterChunks = nil
+				shared.onlineChunks = nil
 			}
 			shared.g, shared.version = g, nextVersion
 		}

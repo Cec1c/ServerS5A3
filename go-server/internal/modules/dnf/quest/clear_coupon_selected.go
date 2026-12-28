@@ -93,7 +93,7 @@ func (c *Catalog) applySelectedCouponQuests(result *UseClearCouponResult, inv *r
 }
 
 func selectedCouponDefinition(d Definition, ch CharacterEligibility, coupon ClearCoupon, ids map[int64]bool) bool {
-	if d.LevelMin > ch.Level || !definitionMatchesCharacter(d, ch) || d.JobChangeQuest != 0 || normalizeQuestTag(d.Type) == "question" || d.DisableQuestClear {
+	if !pvpExposureAllows(d, ch) || d.LevelMin > ch.Level || !definitionMatchesCharacter(d, ch) || d.JobChangeQuest != 0 || normalizeQuestTag(d.Type) == "question" || d.DisableQuestClear {
 		return false
 	}
 	reward := normalizeQuestTag(d.RewardType)

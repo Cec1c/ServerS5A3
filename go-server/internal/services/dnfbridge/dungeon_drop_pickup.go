@@ -13,6 +13,7 @@ import (
 	"longheng.io/server/internal/modules/dnf/dnfenum"
 	dnfdungeon "longheng.io/server/internal/modules/dnf/dungeon"
 	"longheng.io/server/internal/modules/dnf/dungeoncmd"
+	"longheng.io/server/internal/modules/dnf/inventory"
 	"longheng.io/server/internal/modules/dnf/itemexpiration"
 	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 )
@@ -186,7 +187,7 @@ func (s *Service) handleCurrentDungeonPickup(session *gameSession, body []byte) 
 			"error", errDungeonPickupRuntimeMissing)
 		return nil
 	}
-	scene, ok := runtime.Session.Scene()
+	scene, ok := runtime.Session.RuntimeScene()
 	if !ok {
 		s.logGameEvent(session, "game-dungeon-pickup-blocked",
 			"drop_object_key", request.DropObjectKey,
@@ -861,10 +862,21 @@ func addCurrentDungeonPickupToInventory(
 	amount uint32,
 	qualitySeed ...uint32,
 ) (uint16, error) {
-	result, _, err := dnfdungeon.PlacePickupItem(
-		record,
-		currentDungeonPickupPlacement(definition, amount, qualitySeed...),
-	)
+	return addCurrentDungeonPickupToInventoryExcluding(record, definition, amount, nil, qualitySeed...)
+}
+
+// addCurrentDungeonPickupToInventoryExcluding 同 addCurrentDungeonPickupToInventory，
+// 但放置新行时跳过 excluded 槽位（见 PickupItemPlacement.ExcludeSlots）。
+func addCurrentDungeonPickupToInventoryExcluding(
+	record *dnfrepo.InventoryRecord,
+	definition dungeonDropItemDefinition,
+	amount uint32,
+	excluded map[int16]struct{},
+	qualitySeed ...uint32,
+) (uint16, error) {
+	placement := currentDungeonPickupPlacement(definition, amount, qualitySeed...)
+	placement.ExcludeSlots = excluded
+	result, _, err := dnfdungeon.PlacePickupItem(record, placement)
 	if err != nil {
 		return 0, mapCurrentDungeonPickupOwnerError(err)
 	}
@@ -968,6 +980,9 @@ func buildCurrentDungeonPickupStack(
 		}
 	}
 	if definition.Kind == dungeonDropItemEquipment {
+		if definition.DropAmplifyType == inventory.UnidentifiedAmplifyFlag {
+			inventory.InitializeUnidentifiedAmplify(&stack)
+		}
 		if err := applyCurrentEquipmentQualitySeed(&stack, binary.LittleEndian.Uint32(entry.data[6:10])); err != nil {
 			return dnfrepo.ItemStack{}, err
 		}

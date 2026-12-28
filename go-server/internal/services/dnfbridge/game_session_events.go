@@ -339,9 +339,14 @@ func (s *Service) shutdownGameSessionEvents(session *gameSession, closeDproto bo
 	var cleanupCompleted atomic.Bool
 	cleanup := func() error {
 		s.captureLauncherContext(session, true)
+		s.stopCurrentFatigueDailyRefresh(session)
+		s.stopCurrentGuildBenefitExpiry(session)
 		if p := session.battlePassPush; p != nil {
 			p.stop(s)
+			session.battlePassPush = nil
 		}
+		session.currentRenameRoster = nil
+		session.currentRenameRosterPrepared = nil
 		session.clearTownDisplayPeers()
 		s.retireCurrentLukeSessionRun(session)
 		s.releaseCurrentRaidParticipationSession(session)

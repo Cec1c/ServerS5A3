@@ -189,7 +189,7 @@ func TestGuildScale5000ChunkedRosterGradesAndHongbaoSafety(t *testing.T) {
 	s.gameSessions[5000] = viewer
 	_ = peers
 
-	// 1. op 140 streams op 140 + op 141 chunks totaling 5,000 unique members.
+	// 1. op140 returns every member. op67 includes only the live sessions.
 	for _, tc := range []struct {
 		op     uint16
 		cursor bool
@@ -238,8 +238,18 @@ func TestGuildScale5000ChunkedRosterGradesAndHongbaoSafety(t *testing.T) {
 				}
 				packets++
 			}
-			wantPackets := (totalMembers + currentGuildMemberListChunkSize - 1) / currentGuildMemberListChunkSize
-			if announcedTotal != totalMembers || len(seen) != totalMembers || packets != wantPackets {
+			wantMembers := totalMembers
+			if tc.op == uint16(dnfenum.CmdPacketGuildMemerList) {
+				live := s.currentGuildOnlineChannels(g, viewer)
+				wantMembers = len(live)
+				for id := range live {
+					if !seen[currentGuildNumericID(id)] {
+						t.Fatalf("missing online member %s", id)
+					}
+				}
+			}
+			wantPackets := (wantMembers + currentGuildMemberListChunkSize - 1) / currentGuildMemberListChunkSize
+			if int(announcedTotal) != wantMembers || len(seen) != wantMembers || packets != wantPackets {
 				t.Fatalf("announced=%d seen=%d packets=%d wantPackets=%d", announcedTotal, len(seen), packets, wantPackets)
 			}
 		})
@@ -395,8 +405,12 @@ func TestGuildPresenceReadCacheSharesChunkedRosterAndInvalidates(t *testing.T) {
 		t.Fatal("expected sharedRosterChunks cache hit to reuse identical chunk slice")
 	}
 	otherOp := cache.sharedRosterChunks(s, g, uint16(dnfenum.CmdPacketGuildMemerList), true, false, online, now, 1)
-	if len(otherOp) != 3 || otherOp[0].opcode != uint16(dnfenum.CmdPacketGuildMemerList) || &otherOp[0] == &first[0] {
+	if len(otherOp) != 1 || otherOp[0].opcode != uint16(dnfenum.CmdPacketGuildMemerList) || &otherOp[0] == &first[0] {
 		t.Fatal("expected distinct opcode key to rebuild chunk slice")
+	}
+	mixed := cache.sharedRosterChunks(s, g, uint16(dnfenum.CmdPacketGuildAllMemberList), true, true, online, now, 1)
+	if len(mixed) != 3 || &mixed[0] != &first[0] {
+		t.Fatal("online subscription evicted full broadcast packets")
 	}
 	later := cache.sharedRosterChunks(s, g, uint16(dnfenum.CmdPacketGuildAllMemberList), true, true, online, now.Add(time.Second), 1)
 	if len(later) != 3 || &later[0] == &first[0] {

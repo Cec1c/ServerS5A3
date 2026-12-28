@@ -3,6 +3,8 @@ package worldmap
 import (
 	"errors"
 	"testing"
+
+	dnfpvf "longheng.io/server/internal/modules/dnf/pvf"
 )
 
 func TestBuildDungeonLayoutAssignsExplicitCandidatesAndTypedPools(t *testing.T) {
@@ -54,6 +56,28 @@ func TestBuildDungeonLayoutAssignsExplicitCandidatesAndTypedPools(t *testing.T) 
 	}
 	if len(topology.UnresolvedRooms()) != 0 || len(topology.resolutionErrors) != 0 {
 		t.Fatalf("layout unresolved = %+v errors=%v", topology.UnresolvedRooms(), topology.resolutionErrors)
+	}
+}
+
+func TestBuildDungeonLayoutRuntimeStripsArchivalMapSections(t *testing.T) {
+	table := layoutTestTable()
+	table.maps[0].SourceSections = []RawSection{{Name: "large archival section", Tokens: make([]dnfpvf.Token, 256)}}
+	resolver, err := NewResolver(table)
+	if err != nil {
+		t.Fatal(err)
+	}
+	topology, err := BuildDungeonLayoutRuntime(resolver, 800, 0, func(choice DungeonMapChoice) (int64, error) {
+		if choice.Coordinate.X == 0 {
+			return 500, nil
+		}
+		return 502, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	room, ok := topology.Room(RoomCoordinate{X: 0, Y: 0})
+	if !ok || room.Map == nil || len(room.Map.Map.SourceSections) != 0 || !room.Map.Map.runtimeReadOnly {
+		t.Fatalf("runtime room=%+v ok=%v", room, ok)
 	}
 }
 

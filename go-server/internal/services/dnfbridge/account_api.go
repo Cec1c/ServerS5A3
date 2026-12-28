@@ -198,7 +198,7 @@ func (s *Service) startAccountAPI(ctx context.Context) error {
 	})
 	api.http = &http.Server{
 		Addr:              listen,
-		Handler:           mux,
+		Handler:           withWebviewPathsGzip(mux),
 		ReadHeaderTimeout: accountAPIReadHeaderTimeout,
 		ReadTimeout:       accountAPIReadTimeout,
 		WriteTimeout:      accountAPIWriteTimeout,
@@ -638,8 +638,8 @@ func writeAccountAPIError(w http.ResponseWriter, status int, message string) {
 func (a *accountAPIServer) webviewPublicHandler() http.Handler {
 	mux := http.NewServeMux()
 	a.registerFameRankRoutes(mux)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return withWebviewGzip(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		mux.ServeHTTP(w, r)
-	})
+	}))
 }

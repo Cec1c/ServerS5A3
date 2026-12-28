@@ -49,7 +49,7 @@ func (s *Service) sendInitialDungeonActorPlacements(session *gameSession, runtim
 		pr := peer.session.dungeon.runtime
 		valid := pr != nil && pr.Session != nil && pr.partyInstance == runtime.partyInstance && !pr.townReturnPending
 		if valid {
-			ps, present := pr.Session.Scene()
+			ps, present := pr.Session.RuntimeScene()
 			valid = present && ps.Coordinate == scene.Coordinate && ps.Map.Map.ID == scene.Map.Map.ID
 		}
 		epoch := peer.session.dungeonPlacementEpoch.Load()

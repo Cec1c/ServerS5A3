@@ -32,10 +32,10 @@ import (
 //	都会把这一字节投影给客户端。
 //
 // 语义边界（照 A21 InventoryLockService/InventorySortService/InventoryMoveService 口径，90CN 已证部分）：
-//   - 支持列表 = 主背包 / 时装 / 个人金库（与 checkSortListType 同一批，其余列表缺 owner 复用）；
+//   - 支持主背包、时装、个人金库及账号金库。账号金库使用独立的账号物品事务；
 //   - 主背包 0:354..0:365 是账号共享晶块/灵魂格，属于账号，不参与位置锁；
 //   - 整理跳过锁定物品，并且不把别的物品排进被锁槽位；
-//   - 搬运时：涉及穿戴栏、跨 list、主背包快捷槽 3..8 一律清锁；个人金库内部保留；
+//   - 搬运时：涉及穿戴栏、跨 list、主背包快捷槽 3..8 一律清锁；同一金库内部保留；
 //     其余要求源槽与目标槽落在同一个整理分段（同 kind 同 list）才保留。
 const (
 	// SortLockExtraKey 是物品栈上的持久化键；只有 "1" 表示锁定。
@@ -100,7 +100,7 @@ func clearSortLockStack(stack dnfrepo.ItemStack) dnfrepo.ItemStack {
 // 主背包 354..365 是账号共享晶块/灵魂格（dnfrepo.IsAccountSharedInventorySlot），
 // 它的持久归属是账号而不是角色，所以拒绝加锁，也不会被整理碰到。
 func SortLockCanApply(listType byte, slot int16) bool {
-	if checkSortListType(listType) != nil {
+	if listType != listTypeAccountCargo && checkSortListType(listType) != nil {
 		return false
 	}
 	if slot < 0 {
@@ -144,6 +144,8 @@ func sortLockSlotKind(listType byte, slot int16) string {
 			return "cargo"
 		}
 		return ""
+	case listTypeAccountCargo:
+		return "account_cargo" // 具体容量由账号的开通档位决定。
 	default:
 		return ""
 	}
@@ -154,7 +156,7 @@ func sortLockSlotKind(listType byte, slot int16) string {
 //
 //	涉及穿戴栏（list 3）→ 不携带（穿戴栏不展示位置锁，穿/脱一律清锁）；
 //	跨 list → 不携带；
-//	个人金库内部 → 携带；
+//	个人金库或账号金库内部 → 携带；
 //	主背包快捷槽 3..8 → 不携带；
 //	其余：源槽与目标槽必须落在同一个整理分段才携带（同 kind 同 list 保留）。
 func sortLockSurvivesMove(sourceList byte, sourceSlot int16, destinationList byte, destinationSlot int16) bool {
@@ -164,7 +166,7 @@ func sortLockSurvivesMove(sourceList byte, sourceSlot int16, destinationList byt
 	if sourceList != destinationList {
 		return false
 	}
-	if sourceList == listTypePersonalCargo {
+	if sourceList == listTypePersonalCargo || sourceList == listTypeAccountCargo {
 		return true
 	}
 	if isMainItemQuickSlot(sourceList, sourceSlot) || isMainItemQuickSlot(destinationList, destinationSlot) {
@@ -239,6 +241,10 @@ func (o *Owner) ApplySortLock(ctx context.Context, cmd Command) (SortLockResult,
 	if !cmd.SortLockRequested {
 		return SortLockResult{}, fmt.Errorf("sort lock command missing request intent")
 	}
+	characterID := fmt.Sprintf("%d", cmd.SelectedCharacterID)
+	if cmd.SourceListType == listTypeAccountCargo {
+		return o.applyAccountCargoSortLock(ctx, characterID, cmd)
+	}
 	if err := checkSortListType(cmd.SourceListType); err != nil {
 		return SortLockResult{}, fmt.Errorf("%w: %v", ErrSortLockUnsupportedList, err)
 	}
@@ -249,7 +255,6 @@ func (o *Owner) ApplySortLock(ctx context.Context, cmd Command) (SortLockResult,
 		return SortLockResult{}, fmt.Errorf("%w: list=%d slot=%d", ErrSortLockUnsupportedList, cmd.SourceListType, cmd.SourceSlotIndex)
 	}
 
-	characterID := fmt.Sprintf("%d", cmd.SelectedCharacterID)
 	if !o.inItemTransaction {
 		var result SortLockResult
 		err := o.withinInventoryTransaction(ctx, characterID, func(txOwner *Owner) error {
@@ -271,15 +276,8 @@ func (o *Owner) ApplySortLock(ctx context.Context, cmd Command) (SortLockResult,
 		return SortLockResult{}, ErrInventoryNotFound
 	}
 	if accountID := strings.TrimSpace(cmd.AccountID); accountID != "" {
-		if o.characters == nil {
-			return SortLockResult{}, ErrOwnerUnavailable
-		}
-		character, found, err := o.characters.Load(ctx, characterID)
-		if err != nil {
+		if err := o.checkSortLockCharacter(ctx, characterID, accountID); err != nil {
 			return SortLockResult{}, err
-		}
-		if !found || strings.TrimSpace(character.AccountID) != accountID {
-			return SortLockResult{}, fmt.Errorf("%w: char=%s account=%q", ErrSortLockForeignCharacter, characterID, accountID)
 		}
 	}
 
@@ -292,6 +290,87 @@ func (o *Owner) ApplySortLock(ctx context.Context, cmd Command) (SortLockResult,
 		record.Warehouse = make(map[string]dnfrepo.ItemStack)
 	}
 	items, field := itemMapForList(&record, cmd.SourceListType)
+	result, err := applySortLockToSlots(items, characterID, cmd)
+	if err != nil || !result.Changed {
+		return result, err
+	}
+	record.UpdatedAt = time.Now().UTC()
+	if err := dnfrepo.SaveInventoryFields(ctx, o.repo, record, field); err != nil {
+		return SortLockResult{}, err
+	}
+	return result, nil
+}
+
+func (o *Owner) checkSortLockCharacter(ctx context.Context, characterID, accountID string) error {
+	if o.characters == nil {
+		return ErrOwnerUnavailable
+	}
+	character, found, err := o.characters.Load(ctx, characterID)
+	if err != nil {
+		return err
+	}
+	if !found || strings.TrimSpace(character.AccountID) != accountID {
+		return fmt.Errorf("%w: char=%s account=%q", ErrSortLockForeignCharacter, characterID, accountID)
+	}
+	return nil
+}
+
+func (o *Owner) applyAccountCargoSortLock(ctx context.Context, characterID string, cmd Command) (SortLockResult, error) {
+	accountID := strings.TrimSpace(cmd.AccountID)
+	if accountID == "" {
+		return SortLockResult{}, ErrAccountRequired
+	}
+	if o.accountRepo == nil || o.accountItems == nil || o.accounts == nil {
+		return SortLockResult{}, ErrAccountSharedOwnerUnavailable
+	}
+	if err := o.checkSortLockCharacter(ctx, characterID, accountID); err != nil {
+		return SortLockResult{}, err
+	}
+	account, found, err := o.accounts.Load(ctx, accountID)
+	if err != nil {
+		return SortLockResult{}, err
+	}
+	if !found {
+		return SortLockResult{}, ErrAccountRequired
+	}
+	capacity, created := accountCargoCapacity(account)
+	if !created {
+		return SortLockResult{}, ErrAccountCargoNotCreated
+	}
+	if err := checkAccountCargoSlot(cmd.SourceListType, cmd.SourceSlotIndex, capacity); err != nil {
+		return SortLockResult{}, err
+	}
+
+	var result SortLockResult
+	err = o.accountItems.WithinAccountCharacterItems(ctx, accountID, characterID, func(accounts dnfrepo.AccountInventoryRepository, characters dnfrepo.InventoryRepository) error {
+		if _, exists, err := characters.Load(ctx, characterID); err != nil {
+			return err
+		} else if !exists {
+			return ErrInventoryNotFound
+		}
+		cargo, exists, err := accounts.Load(ctx, accountID)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			return ErrSortLockSlotEmpty
+		}
+		cargo = dnfrepo.CloneAccountInventory(cargo)
+		result, err = applySortLockToSlots(cargo.Slots, characterID, cmd)
+		if err != nil || !result.Changed {
+			return err
+		}
+		cargo.AccountID = accountID
+		cargo.UpdatedAt = time.Now().UTC()
+		return accounts.Save(ctx, cargo)
+	})
+	if err != nil {
+		return SortLockResult{}, err
+	}
+	return result, nil
+}
+
+func applySortLockToSlots(items map[string]dnfrepo.ItemStack, characterID string, cmd Command) (SortLockResult, error) {
 	key := slotKey(cmd.SourceListType, cmd.SourceSlotIndex)
 	stack, found := items[key]
 	// 仓储有效物品契约：CurrentInventoryItemProjects / item_stack_contract.go 都以
@@ -312,10 +391,6 @@ func (o *Owner) ApplySortLock(ctx context.Context, cmd Command) (SortLockResult,
 		return result, nil
 	}
 	items[key] = setSortLockStack(stack, cmd.SortLock)
-	record.UpdatedAt = time.Now().UTC()
-	if err := dnfrepo.SaveInventoryFields(ctx, o.repo, record, field); err != nil {
-		return SortLockResult{}, err
-	}
 	result.Changed = true
 	return result, nil
 }
@@ -336,8 +411,7 @@ func (o *Owner) ApplySortLock(ctx context.Context, cmd Command) (SortLockResult,
 // 权威投影一次带上——**不回退**模块快照（2026-10-14 的抹金币/降品级事故就是
 // 模块快照拼出来的，见 authoritative_list_refresh.go 顶部现场注）。
 //
-// 只对 DOC-067 支持的三个列表开刷新（与 checkSortListType 同一批）：
-// 主背包 / 时装 / 个人金库；宠物、账号金库、穿戴栏没有位置锁语义，保持单条 ACK。
+// 主背包、时装、个人金库和账号金库支持刷新。列表 12 由桥接从账号物品仓储重建。
 //
 // 返回的占位包体只用于让桥接认出「这条 class0/0x000D 要重建哪个列表」
 // （currentAuthoritativeListRefreshListType 读 body 首字节）。被点名的列表一定由
@@ -365,7 +439,7 @@ func sortLockContainerRefresh(listType byte) ([]byte, bool) {
 		return nil, false
 	}
 	switch listType {
-	case listTypeMain, listTypeAvatar, listTypePersonalCargo:
+	case listTypeMain, listTypeAvatar, listTypePersonalCargo, listTypeAccountCargo:
 		return []byte{listType}, true
 	}
 	return nil, false

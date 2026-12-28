@@ -311,7 +311,7 @@ func TestR4RealPVFEnchant601HandlerReplay(t *testing.T) {
 				t.Fatalf("actual handler emitted %d ACKs, want1", ackCount)
 			}
 			if test.short {
-				if !bytes.Equal(ackBody, []byte{0, currentExpertJobStoreError(errCurrentExpertJobInsufficientMaterials)}) {
+				if !bytes.Equal(ackBody, []byte{0, currentExpertJobEnchantStoreError(errCurrentExpertJobInsufficientMaterials)}) {
 					t.Fatalf("material rejection ACK=%x", ackBody)
 				}
 				if !reflect.DeepEqual(before, after) || !reflect.DeepEqual(beforeStore, store) || ownerConn.write.Len() != 0 {
