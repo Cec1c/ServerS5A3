@@ -1,6 +1,7 @@
 package dnfbridge
 
 import (
+	dnfpvp "longheng.io/server/internal/modules/dnf/pvp"
 	dnfquest "longheng.io/server/internal/modules/dnf/quest"
 	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 )
@@ -32,7 +33,7 @@ func writeOfficial249RosterEntryWithPermission(writer *packetWriter, index int, 
 	writeNoPackRosterEquipSummary(writer, characterEquipSummary(character))
 	writer.writeZero(24)
 	role := effectiveCharacterUserStateBits(character.Stats)
-	if character.Stats["level_aiming_222_role"] == 5 {
+	if character.Stats["level_aiming_222_role"] == 5 && !dnfpvp.IsPrivateCharacter(character) {
 		if _, hasBits := character.Stats["user_state_bits"]; !hasBits {
 			role = 5
 		} else {
@@ -43,7 +44,9 @@ func writeOfficial249RosterEntryWithPermission(writer *packetWriter, index int, 
 	writer.writeByte(0)
 	writer.writeByte(0)
 	writer.writeByte(4)
-	writer.writeZero(9)
+	writer.writeZero(6)
+	writer.writeByte(boolByte(dnfpvp.IsPrivateCharacter(character)))
+	writer.writeZero(2)
 	// 022BFC10 consumes this pre-raid byte; bit 0 is the native PVP
 	// entrance flag. listCharacters derives it from persisted quest 2670,
 	// independently of the later Windbell training/arcade requirements.

@@ -55,6 +55,6 @@ func (s *Service) currentSessionInCommittedTrainingRoom(session *gameSession, ac
 	if !currentPoongjinTrainingDungeon(runtime.Dungeon) {
 		return false
 	}
-	scene, ok := runtime.Session.Scene()
+	scene, ok := runtime.Session.RuntimeScene()
 	return ok && scene.Map.Map.ID == currentPoongjinTrainingMapID
 }

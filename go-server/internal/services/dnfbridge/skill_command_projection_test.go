@@ -43,7 +43,7 @@ func TestBuildCurrentSceneSkillInfoBodyEmitsPersistedCustomCommands(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	commands := map[uint16][]byte{47: {0x03, 0x04}}
+	commands := skillcmd.SkillCommandsByTree{0: {47: {0x03, 0x04}}}
 	with, _, err := buildCurrentSceneSkillInfoBody(record, layout, commands)
 	if err != nil {
 		t.Fatal(err)
@@ -93,7 +93,7 @@ func TestLoadSkillCommandProjectionReadsPersistedSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	projection := service.loadSkillCommandProjection(ctx, repos, "9")
-	if len(projection) != 1 || string(projection[46]) != string([]byte{0x03, 0x04}) {
+	if len(projection[0]) != 1 || string(projection[0][46]) != string([]byte{0x03, 0x04}) {
 		t.Fatalf("projection = %+v", projection)
 	}
 }

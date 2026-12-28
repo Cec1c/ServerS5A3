@@ -226,8 +226,11 @@ func (s *Service) currentExpertJobSettleStoreFee(
 	if self {
 		return requesterGold, ownerGold, nil
 	}
-	if requesterGold < cost || ownerGold > math.MaxInt32-cost {
+	if requesterGold < cost {
 		return 0, 0, dnfexpertjob.ErrInsufficientGold
+	}
+	if ownerGold > math.MaxInt32-cost {
+		return 0, 0, dnfexpertjob.ErrOwnerGoldOverflow
 	}
 	requesterGold -= cost
 	ownerGold += cost

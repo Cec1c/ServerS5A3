@@ -99,7 +99,7 @@ func (s *Service) currentFiendWarReadyEncounterParty(p, target *gameSession) (pa
 		r := peer.session.dungeon.runtime
 		valid := r != nil && r.Session != nil && peer.session.postStartMapPlayerStateSent
 		if valid {
-			scene, exists := r.Session.Scene()
+			scene, exists := r.Session.RuntimeScene()
 			actual, found := dungeonPartyRunKeyFrom(peer.session, r, scene)
 			valid = exists && found && actual == key
 		}

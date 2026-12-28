@@ -76,7 +76,7 @@ func (s *Service) reduceCurrentLukeSceneLocked(session *gameSession, runtime *ru
 		if runtime.Session.Snapshot().Run.Status != worldmap.DungeonRunActive || !luke.HasEnteredRun(e.RunID, uint32(runtime.Dungeon.ID)) {
 			return runtimeRaidState{}, false, fmt.Errorf("Luke map has no accepted active entry")
 		}
-		scene, ok := runtime.Session.Scene()
+		scene, ok := runtime.Session.RuntimeScene()
 		if !ok || scene.Map.Map.ID <= 0 || scene.Map.Map.ID > int64(^uint32(0)) {
 			return runtimeRaidState{}, false, fmt.Errorf("Luke committed map unavailable")
 		}

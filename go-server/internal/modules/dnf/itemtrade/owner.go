@@ -132,6 +132,18 @@ func (o *Owner) Exchange(ctx context.Context, first Participant, second Particip
 	result := Result{}
 	err := o.withTradeRepositories(ctx, participants,
 		func(characters dnfrepo.CharacterRepository, inventories dnfrepo.InventoryRepository, shared *crystalTradeState) error {
+			for _, participant := range participants {
+				character, found, err := characters.Load(ctx, participant.CharacterID)
+				if err != nil {
+					return err
+				}
+				if !found {
+					continue
+				}
+				if dnfrepo.IsPVPPrivateCharacter(character) {
+					return ErrInvalidParticipants
+				}
+			}
 			loaded := make(map[string]dnfrepo.InventoryRecord, 2)
 			for _, participant := range participants {
 				record, found, err := inventories.Load(ctx, participant.CharacterID)

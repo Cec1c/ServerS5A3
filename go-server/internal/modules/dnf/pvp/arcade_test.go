@@ -60,12 +60,12 @@ func TestArcadeRewardAtomicReceiptAndTrainingGate(t *testing.T) {
 	for id := int64(2670); id <= 2674; id++ {
 		q.States[id] = repo.QuestState{Status: "completed"}
 	}
-	if !ArcadeTrainingCompleted(q) {
+	if !ArcadeTrainingCompleted(repo.CharacterRecord{}, q) {
 		t.Fatal("completed training rejected")
 	}
 	q.States[2674] = repo.QuestState{Status: "active", ProgressValue: 262657}
 	q.Progress[2674] = repo.QuestState{Status: "completed"}
-	if ArcadeTrainingCompleted(q) {
+	if ArcadeTrainingCompleted(repo.CharacterRecord{}, q) {
 		t.Fatal("active canonical quest treated as completed")
 	}
 }

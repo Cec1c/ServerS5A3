@@ -343,3 +343,46 @@ func TestDailyRewardOverflowRollsBackProgressAndWins(t *testing.T) {
 		t.Fatal("overflow partially committed")
 	}
 }
+
+func TestDailyExperienceOnceAndAtomicGrade(t *testing.T) {
+	ctx := context.Background()
+	src := dailyTestSource()
+	src["etc/missionsystem.etc"] += "[mission reward exp table]\n10000 10000\n[/mission reward exp table]\n"
+	if _, err := Load(src); err == nil {
+		t.Fatal("accepted incomplete reward table")
+	}
+	r, c, now := dailyCompleteFixture(t, "hereafter winning count", 1, 1)
+	c.MissionRewardExperience = []uint32{10000, 10000}
+	ch, _, _ := r.Character.Load(ctx, "29")
+	ch.Stats = map[string]int64{ExperienceKey: 1500, "exp": 123}
+	if err := r.Character.Save(ctx, ch); err != nil {
+		t.Fatal(err)
+	}
+	match := Match{Key: "promotion", StartedAt: now, CompletedAt: now.Add(time.Minute), Won: true}
+	calls := 0
+	match.SyncGrade = func(context.Context, repo.Group, repo.CharacterRecord, time.Time) error {
+		calls++
+		return fmt.Errorf("rollback")
+	}
+	if _, err := Complete(ctx, r, c, "a", "29", match); err == nil {
+		t.Fatal("lost failed rank write")
+	}
+	ch, _, _ = r.Character.Load(ctx, "29")
+	if ch.Stats[ExperienceKey] != 1500 || ch.Stats[WinsKey] != 0 {
+		t.Fatalf("rollback %+v", ch.Stats)
+	}
+	match.SyncGrade = func(context.Context, repo.Group, repo.CharacterRecord, time.Time) error { calls++; return nil }
+	for range 2 {
+		got, err := Complete(ctx, r, c, "a", "29", match)
+		stats := got.Character.Stats
+		if err != nil || got.ExperienceDelta != 11000 || stats[ExperienceKey] != 12500 || stats[GradeKey] != 1 || stats["pvp_max_grade"] != 1 || stats["exp"] != 123 || stats[WinsKey] != 1 || stats[dailyKey(2, "exp_paid")] != 1 || calls != 2 {
+			t.Fatalf("state %+v calls %d %v", got, calls, err)
+		}
+	}
+	for _, offset := range []time.Duration{2 * time.Minute, 24 * time.Hour} {
+		got, err := Prepare(ctx, r, c, "a", "29", now.Add(offset))
+		if err != nil || got.Character.Stats[ExperienceKey] != 12500 || offset == 24*time.Hour && got.Character.Stats[dailyKey(2, "exp_paid")] != 0 {
+			t.Fatalf("reconnect/reset %+v %v", got, err)
+		}
+	}
+}

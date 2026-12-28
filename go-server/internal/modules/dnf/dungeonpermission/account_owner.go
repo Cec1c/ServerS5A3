@@ -108,8 +108,9 @@ func (o *Owner) MigrateAccount(ctx context.Context, accountID string) (Snapshot,
 	}
 	accountState := cloneStateMap(stateByDungeon)
 
-	characters, err := o.repositories.Character.ListByAccount(
+	characters, err := repository.ListAccountCharacterMirrorStats(
 		ctx,
+		o.repositories.Character,
 		accountID,
 		repository.DefaultCharacterSlotLimit,
 	)

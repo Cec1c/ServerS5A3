@@ -144,3 +144,29 @@ func (s *Service) mirrorReequipEchoForOp19(session *gameSession, body []byte) bo
 		"window_ms", mirrorReequipEchoWindow().Milliseconds())
 	return true
 }
+
+type pendingQuickSwapTarget struct {
+	owner              boundGameSessionCharacter
+	list, source, dest uint16
+	itemID             uint32
+	issuedAt           time.Time
+}
+
+// 仅下一条 op19 可以使用已成功回复的换装提示。错包、超时、切角和重放均走原门禁。
+func (s *Service) consumeQuickSwapTarget(session *gameSession, body []byte) bool {
+	if session == nil {
+		return false
+	}
+	hint := session.quickSwapTarget.Swap(nil)
+	if hint == nil || hint.owner.session != session || !s.boundGameSessionCharacterCurrent(hint.owner) {
+		return false
+	}
+	if elapsed := s.gameplayNow().Sub(hint.issuedAt); elapsed < 0 || elapsed >= 2*time.Second {
+		return false
+	}
+	move, err := dnfinventory.DecodeMoveItemspaceRequest(body)
+	return err == nil && move.MoveCount == 1 && move.DestinationListType == currentSocketListEquipment &&
+		move.SourceSlotIndex >= 0 && move.DestinationSlotIndex >= 0 && move.SourceInstanceValue > 0 && move.DestinationInstanceValue == 0 &&
+		uint16(move.SourceListType) == hint.list && uint16(move.SourceSlotIndex) == hint.source &&
+		uint16(move.DestinationSlotIndex) == hint.dest && uint32(move.SourceInstanceValue) == hint.itemID
+}

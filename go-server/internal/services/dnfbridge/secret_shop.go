@@ -185,7 +185,7 @@ func (s *Service) offerCurrentSecretShopLocked(session *gameSession, runtime *ru
 			if !s.boundGameSessionCharacterCurrent(identity) || r == nil || r.Session == nil || r.partyInstance != instance {
 				return nil
 			}
-			peerScene, ok := r.Session.Scene()
+			peerScene, ok := r.Session.RuntimeScene()
 			if !ok || !currentActivitySameRoom(peerScene, scene) {
 				return nil
 			}
@@ -402,7 +402,7 @@ func (s *Service) handleCurrentSecretShop(session *gameSession, r gameplayReques
 		return s.sendGameUpperFailure(session, r.Opcode, 19)
 	}
 	shop := runtime.secretShop
-	scene, ok := runtime.Session.Scene()
+	scene, ok := runtime.Session.RuntimeScene()
 	_, member := shop.Encounter.Members[session.selectedCharacterID]
 	if !ok || !member || !shop.Sent || !currentActivitySameRoom(scene, shop.Scene) {
 		return s.sendGameUpperFailure(session, r.Opcode, 19)

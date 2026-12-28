@@ -99,6 +99,44 @@ func TestSortLockBridgePersistsAndProjectsLoginAndIncrementalRows(t *testing.T) 
 	requireSortLockRowIntact(t, sortLockRowFromUpdateBody(t, body, 14), 0, "incremental_op14")
 }
 
+func TestAccountCargoSortLockBridgeRefreshesAccountRowAfterACK(t *testing.T) {
+	t.Setenv(dnfinventory.SortLockContainerRefreshEnv, "1")
+	ctx := context.Background()
+	f := newRefreshCostFixture(t)
+	if err := f.group.Account.Save(ctx, dnfrepo.AccountRecord{
+		AccountID: "dnf:1", Metadata: map[string]string{"account_cargo_level": "8", "account_cargo_gold": "1234"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.group.AccountInventory.Save(ctx, dnfrepo.AccountInventoryRecord{
+		AccountID: "dnf:1", Slots: map[string]dnfrepo.ItemStack{"12:3": {ItemID: 3227, Count: 2}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		opcode uint16
+		lock   byte
+	}{{713, 1}, {714, 0}} {
+		f.buffer.write.Reset()
+		handled, err := f.service.handleAlignedGameCommand(f.session, byte(dnfenum.GameCmdCommand), tc.opcode, []byte{12, 3, 0})
+		if err != nil || !handled {
+			t.Fatalf("op%d handled=%t err=%v", tc.opcode, handled, err)
+		}
+		frames := splitSortLockFrames(t, f.buffer.write.Bytes())
+		if len(frames) != 2 || frames[0].Header.Classification != 1 || frames[0].Header.MsgID != tc.opcode ||
+			!bytes.Equal(frames[0].Body, []byte{1, 12, 3, 0}) {
+			t.Fatalf("op%d expected ACK then refresh: %+v", tc.opcode, frames)
+		}
+		page := frames[1]
+		if page.Header.Classification != 0 || page.Header.MsgID != 13 || len(page.Body) != 9+currentItemListEntryWireSize ||
+			page.Body[0] != 12 || binary.LittleEndian.Uint16(page.Body[1:]) != 8 || binary.LittleEndian.Uint32(page.Body[3:]) != 1234 ||
+			binary.LittleEndian.Uint16(page.Body[7:]) != 1 || binary.LittleEndian.Uint16(page.Body[9:]) != 3 ||
+			page.Body[9+dnfinventory.SortLockRowOffset] != tc.lock {
+			t.Fatalf("op%d bad account cargo refresh: %+v", tc.opcode, page)
+		}
+	}
+}
+
 // splitSortLockFrames 按当前 16 字节 upper 头切帧（splitAllCurrentGameServerUpperPackets 用
 // 的是 13 字节旧头，会把 16 字节头的尾部 3 字节并进 Body）。
 func splitSortLockFrames(t *testing.T, raw []byte) []dnfproto.ChannelPacket {

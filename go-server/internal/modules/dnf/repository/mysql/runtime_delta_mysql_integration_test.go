@@ -44,8 +44,29 @@ func TestRuntimeDeltasDisposableMySQL(t *testing.T) {
 		}
 	}()
 	plan := repository.DatabasePlan{ReadDatabases: []string{name}, WriteDatabases: []string{name}}
+	// Start both skill pages in their pre-steel form, with a paid legacy
+	// level. Exercise the actual additive migration on this disposable DB.
+	if _, err := db.ExecContext(ctx, "CREATE DATABASE "+quoteSQLIdentifier(name)+" DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"); err != nil {
+		t.Fatal(err)
+	}
+	for _, suffix := range []string{mysqlSkillStatesTable, mysqlSkillTreeStatesTable} {
+		table := mysqlTable(name, defaultTablePrefix, suffix)
+		if _, err := db.ExecContext(ctx, "CREATE TABLE "+table+" (character_id VARCHAR(128) NOT NULL, skill_id BIGINT NOT NULL, skill_level INT NOT NULL DEFAULT 0, enabled TINYINT UNSIGNED NOT NULL DEFAULT 0, PRIMARY KEY(character_id,skill_id)) ENGINE=InnoDB"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.ExecContext(ctx, "INSERT INTO "+table+" (character_id, skill_id, skill_level, enabled) VALUES ('old-price',31,2,1)"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := EnsureMySQLSchema(ctx, db, SchemaOptions{AutoCreate: true, CreateDatabases: true, DatabasePlan: plan}); err != nil {
 		t.Fatal(err)
+	}
+	for _, suffix := range []string{mysqlSkillStatesTable, mysqlSkillTreeStatesTable} {
+		table := mysqlTable(name, defaultTablePrefix, suffix)
+		var level, first int
+		if err := db.QueryRowContext(ctx, "SELECT skill_level,steel_paid_from FROM "+table+" WHERE character_id='old-price' AND skill_id=31").Scan(&level, &first); err != nil || level != 2 || first != 0 {
+			t.Fatalf("legacy %s level=%d price boundary=%d err=%v", suffix, level, first, err)
+		}
 	}
 	var adapter SQLDB = SQLDBAdapter{DB: db}
 	if os.Getenv("DNF_RUNTIME_PREPARED") == "1" {

@@ -866,7 +866,7 @@ func TestGuildPresencePersistMinIntervalDefaultThrottlesSecondWrite(t *testing.T
 	repos.Guild = counter
 	s.repositoryProvider = func() (dnfrepo.Group, bool) { return repos, true }
 
-	peers[0].guild.memberListRequested = true
+	s.markCurrentGuildMemberListRequested(peers[0], 140)
 	peers[1].channel.ID = 11
 	owner2 := dnfrepo.GuildOwner{CharacterID: strconv.Itoa(2), AccountID: "a2"}
 

@@ -32,9 +32,21 @@ func (s *Service) currentRaidDailyRule(mode byte) (*currentRaidDailyRule, error)
 	}
 	s.initialEquipmentMu.Lock()
 	a, err := s.initialEquipmentArchiveLocked()
-	s.initialEquipmentMu.Unlock()
 	if err != nil {
+		s.initialEquipmentMu.Unlock()
 		return nil, err
+	}
+	if s.raidDailyLimitArchive != a {
+		s.raidDailyLimitArchive = a
+		s.raidDailyLimits = [4]int{}
+	}
+	cached := s.raidDailyLimits[mode]
+	s.initialEquipmentMu.Unlock()
+	if cached < 0 {
+		return nil, nil
+	}
+	if cached > 0 {
+		return &currentRaidDailyRule{Mode: mode, Scope: scope, Limit: cached, Now: s.gameplayNow()}, nil
 	}
 	doc, err := parseDungeonCardPVFDocument(a, path)
 	if err != nil {
@@ -42,11 +54,21 @@ func (s *Service) currentRaidDailyRule(mode byte) (*currentRaidDailyRule, error)
 	}
 	limit, present := doc.Int("daily account enter limit")
 	if !present {
+		s.initialEquipmentMu.Lock()
+		if s.raidDailyLimitArchive == a {
+			s.raidDailyLimits[mode] = -1
+		}
+		s.initialEquipmentMu.Unlock()
 		return nil, nil
 	}
 	if limit < 1 || limit > 255 {
 		return nil, fmt.Errorf("团本PVF每日入场上限无效")
 	}
+	s.initialEquipmentMu.Lock()
+	if s.raidDailyLimitArchive == a {
+		s.raidDailyLimits[mode] = int(limit)
+	}
+	s.initialEquipmentMu.Unlock()
 	return &currentRaidDailyRule{Mode: mode, Scope: scope, Limit: int(limit), Now: s.gameplayNow()}, nil
 }
 

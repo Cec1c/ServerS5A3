@@ -68,8 +68,9 @@ func runProgressionRealDBCase(
 	skill := repository.SkillRecord{
 		CharacterID: characterID,
 		Skills: map[int64]repository.SkillState{
-			100: {Level: 5, Enabled: true},
+			100: {Level: 5, Enabled: true, SteelPaidFrom: 3},
 		},
+		Trees:  repository.SkillTreeState{Expanded: true, Other: repository.SkillProfile{Skills: map[int64]repository.SkillState{31: {Level: 4, Enabled: true, SteelPaidFrom: 2}}, Points: initialPoints}},
 		Points: initialPoints,
 		Layouts: map[int]repository.SkillLayout{
 			0: {0: 100},
@@ -94,6 +95,9 @@ func runProgressionRealDBCase(
 		t.Fatalf("load seeded skill: ok=%t err=%v", ok, err)
 	}
 
+	if seedSkill.Skills[100].SteelPaidFrom != 3 || seedSkill.Trees.Other.Skills[31].SteelPaidFrom != 2 {
+		t.Fatal("lost steel SP history on SQL round trip")
+	}
 	assertFullCharacter := func(got repository.CharacterRecord, wantLevel int, wantExperience int64) {
 		t.Helper()
 		if got.CharacterID != character.CharacterID || got.AccountID != character.AccountID || got.Slot != character.Slot {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"reflect"
 	"testing"
 
 	"longheng.io/server/internal/modules/dnf/alignedcmd"
@@ -140,7 +141,7 @@ func TestSortLockRejectsUnsupportedListSharedSlotEmptySlotAndBadBody(t *testing.
 	}{
 		{"equipment_list", listTypeEquipment, 0},
 		{"pet_list", listTypePet, 0},
-		{"account_cargo", listTypeAccountCargo, 0},
+		{"missing_cargo_account", listTypeAccountCargo, 0},
 		{"account_shared_slot", listTypeMain, dnfrepo.CrystalWarehouseFirstSlot},
 		{"empty_slot", listTypeMain, 999},
 		{"no_item_row", listTypeMain, 30},
@@ -166,6 +167,181 @@ func TestSortLockRejectsUnsupportedListSharedSlotEmptySlotAndBadBody(t *testing.
 	after := loadTestInventory(t, ctx, repos, "77")
 	if !after.UpdatedAt.Equal(before.UpdatedAt) || len(after.Slots) != len(before.Slots) {
 		t.Fatalf("rejected requests wrote state: before=%+v after=%+v", before, after)
+	}
+}
+
+func newAccountCargoSortLockFixture(t *testing.T) (context.Context, dnfrepo.Group) {
+	t.Helper()
+	ctx, repos := newSortLockFixture(t)
+	if err := repos.Account.Save(ctx, dnfrepo.AccountRecord{AccountID: "acc", Metadata: map[string]string{"account_cargo_level": "8"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repos.AccountInventory.Save(ctx, dnfrepo.AccountInventoryRecord{
+		AccountID: "acc",
+		Slots: map[string]dnfrepo.ItemStack{
+			"12:7":  sortLockStack(1007, map[string]string{"item_kind": "equipment", "unique_id": "original"}),
+			"12:8":  sortLockStack(1008, nil), // stale row outside the purchased capacity
+			"12:2":  {Count: 5},
+			"0:354": {ItemID: 3033, Count: 77},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return ctx, repos
+}
+
+func TestAccountCargoSortLockACKAndPersistence(t *testing.T) {
+	t.Setenv(SortLockContainerRefreshEnv, "")
+	ctx, repos := newAccountCargoSortLockFixture(t)
+	before := loadTestInventory(t, ctx, repos, "77")
+	cargo, _, err := repos.AccountInventory.Load(ctx, "acc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !SortLockCanApply(12, 7) || sortLockSlotKind(12, 7) == "" || !errors.Is(checkSortListType(12), ErrSortAccountCargoUnsupported) {
+		t.Fatal("list 12 must support position locks without entering character inventory sorting")
+	}
+	for _, opcode := range []uint16{713, 713, 714, 714} {
+		result := handleSortLock(t, ctx, repos, opcode, 12, 7)
+		if !result.ResponseAllowed || len(result.UpperResponses) != 1 {
+			t.Fatalf("op%d: %+v", opcode, result)
+		}
+		ack := result.UpperResponses[0]
+		if ack.MsgID != opcode || ack.Classification != 1 || !reflect.DeepEqual(ack.Body, []byte{1, 12, 7, 0}) {
+			t.Fatalf("op%d ack: %+v", opcode, ack)
+		}
+		after, found, err := repos.AccountInventory.Load(ctx, "acc")
+		if err != nil || !found {
+			t.Fatalf("load account inventory: found=%t err=%v", found, err)
+		}
+		locked := opcode == 713
+		if IsSortLocked(cargo.Slots["12:7"]) == locked && !cargo.UpdatedAt.Equal(after.UpdatedAt) {
+			t.Fatalf("op%d rewrote an unchanged lock", opcode)
+		}
+		if locked {
+			cargo.Slots["12:7"].Extra[SortLockExtraKey] = "1"
+		} else {
+			delete(cargo.Slots["12:7"].Extra, SortLockExtraKey)
+		}
+		if !reflect.DeepEqual(after.Slots, cargo.Slots) {
+			t.Fatalf("op%d unexpected account rows: %+v", opcode, after.Slots)
+		}
+		cargo = after
+	}
+	if !reflect.DeepEqual(before, loadTestInventory(t, ctx, repos, "77")) {
+		t.Fatal("account lock changed character inventory")
+	}
+}
+
+func TestAccountCargoSortLockMySQLRollbackAndReload(t *testing.T) {
+	t.Setenv(SortLockContainerRefreshEnv, "")
+	_, _, newGroup := itemTransactionMySQLFixture(t)
+	ctx := context.Background()
+	repos := newGroup()
+	for _, err := range []error{
+		repos.Account.Save(ctx, dnfrepo.AccountRecord{AccountID: "acc", Metadata: map[string]string{"account_cargo_level": "8"}}),
+		repos.Character.Save(ctx, dnfrepo.CharacterRecord{CharacterID: "77", AccountID: "acc", Name: "Cargo"}),
+		repos.Inventory.Save(ctx, dnfrepo.InventoryRecord{CharacterID: "77", Slots: map[string]dnfrepo.ItemStack{"0:22": {ItemID: 42, Count: 1}}}),
+		repos.AccountInventory.Save(ctx, dnfrepo.AccountInventoryRecord{AccountID: "acc", Slots: map[string]dnfrepo.ItemStack{"12:7": {ItemID: 3227, Count: 2}}}),
+	} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		opcode uint16
+		abort  bool
+		locked bool
+	}{{713, false, true}, {714, true, true}, {714, false, false}} {
+		group := newGroup()
+		if tc.abort {
+			group.AccountItems = rollbackAccountCharacterItemsAfterApply{base: group.AccountItems, err: errors.New("injected rollback")}
+		}
+		result := handleSortLock(t, ctx, group, tc.opcode, 12, 7)
+		if result.ResponseAllowed == tc.abort || (tc.abort && len(result.UpperResponses) != 0) {
+			t.Fatalf("op%d abort=%t: %+v", tc.opcode, tc.abort, result)
+		}
+		cargo, found, err := newGroup().AccountInventory.Load(ctx, "acc")
+		stack := cargo.Slots["12:7"]
+		if err != nil || !found || stack.ItemID != 3227 || stack.Count != 2 || IsSortLocked(stack) != tc.locked {
+			t.Fatalf("op%d abort=%t reloaded=%+v err=%v", tc.opcode, tc.abort, stack, err)
+		}
+	}
+}
+
+func TestAccountCargoSortLockRejectsInvalidTargets(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		slot int16
+		want error
+	}{
+		{"empty", 3, ErrSortLockSlotEmpty},
+		{"no_item", 2, ErrSortLockSlotEmpty},
+		{"negative", -1, ErrAccountCargoSlotOutOfRange},
+		{"past_capacity", 8, ErrAccountCargoSlotOutOfRange},
+		{"not_created", 7, ErrAccountCargoNotCreated},
+		{"foreign_character", 7, ErrSortLockForeignCharacter},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, repos := newAccountCargoSortLockFixture(t)
+			switch tc.name {
+			case "not_created":
+				if err := repos.Account.Save(ctx, dnfrepo.AccountRecord{AccountID: "acc"}); err != nil {
+					t.Fatal(err)
+				}
+			case "foreign_character":
+				saveTestCharacter(t, ctx, repos, dnfrepo.CharacterRecord{CharacterID: "77", AccountID: "other"})
+			}
+			before, _, err := repos.AccountInventory.Load(ctx, "acc")
+			if err != nil {
+				t.Fatal(err)
+			}
+			owner, err := NewOwner(repos)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd := NewSortLockCommand(alignedcmd.Request{AccountID: "acc", SelectedCharacterID: 77}, SortLockRequest{ListType: 12, SlotIndex: tc.slot}, true)
+			if _, err := owner.ApplySortLock(ctx, cmd); !errors.Is(err, tc.want) {
+				t.Fatalf("got %v, want %v", err, tc.want)
+			}
+			if result := handleSortLock(t, ctx, repos, 713, 12, tc.slot); result.ResponseAllowed || len(result.UpperResponses) != 0 {
+				t.Fatalf("unexpected ACK: %+v", result)
+			}
+			after, _, err := repos.AccountInventory.Load(ctx, "acc")
+			if err != nil || !reflect.DeepEqual(before, after) {
+				t.Fatalf("rejected lock changed cargo: %+v err=%v", after, err)
+			}
+		})
+	}
+}
+
+func TestAccountCargoSortLockSurvivesInternalMoveAndClearsOnWithdrawal(t *testing.T) {
+	ctx, repos := newAccountCargoSortLockFixture(t)
+	owner, err := NewOwner(repos)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !handleSortLock(t, ctx, repos, 713, 12, 7).ResponseAllowed {
+		t.Fatal("account cargo lock rejected")
+	}
+	move := func(from int16, list byte, to int16) {
+		t.Helper()
+		result, err := owner.Move(ctx, NewMoveCommand(alignedcmd.Request{AccountID: "acc", SelectedCharacterID: 77}, MoveItemspaceRequest{
+			SourceListType: 12, SourceSlotIndex: from, MoveCount: 1, DestinationListType: list, DestinationSlotIndex: to,
+		}))
+		if err != nil || !result.Changed {
+			t.Fatalf("move to %d:%d: %+v err=%v", list, to, result, err)
+		}
+	}
+	move(7, 12, 1)
+	cargo, _, err := repos.AccountInventory.Load(ctx, "acc")
+	if err != nil || cargo.Slots["12:7"].ItemID != 0 || !IsSortLocked(cargo.Slots["12:1"]) {
+		t.Fatalf("internal move: %+v err=%v", cargo.Slots, err)
+	}
+	move(1, 0, 22)
+	got := loadTestInventory(t, ctx, repos, "77").Slots["0:22"]
+	if got.ItemID != 1007 || got.Extra["unique_id"] != "original" || IsSortLocked(got) {
+		t.Fatalf("withdrawn stack: %+v", got)
 	}
 }
 

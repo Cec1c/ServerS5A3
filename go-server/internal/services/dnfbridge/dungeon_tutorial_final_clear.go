@@ -98,7 +98,7 @@ func (s *Service) completePVFTutorialFinalRoomAfterOp117Grace(
 		runtime.tutorialFinalRoomClearAccepted {
 		return
 	}
-	scene, ok := runtime.Session.Scene()
+	scene, ok := runtime.Session.RuntimeScene()
 	if !ok || scene.Coordinate != coordinate || scene.Map.Map.ID != mapID || !scene.Cleared {
 		return
 	}

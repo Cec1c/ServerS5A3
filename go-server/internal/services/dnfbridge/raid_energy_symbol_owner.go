@@ -20,7 +20,7 @@ func (s *Service) recordCurrentAntonEnergySymbolLocked(session *gameSession, bod
 	if !s.currentRaidAuthenticated(session) || !s.currentRaidDungeonBindingRequired(session) || r == nil || r.raidEntry == nil || r.Dungeon.ID != 218 || r.Session == nil || r.Room == nil || r.townReturnPending || !dungeonRuntimeOwnsCharacter(r, session.selectedCharacterID) {
 		return runtimeRaidState{}, false, fmt.Errorf("energy symbol has no current committed energy runtime")
 	}
-	scene, ok := r.Session.Scene()
+	scene, ok := r.Session.RuntimeScene()
 	if !ok || scene.Map.Map.ID <= 0 || scene.Coordinate != r.Room.Snapshot().Coordinate || !session.postStartMapPlayerStateSent {
 		return runtimeRaidState{}, false, fmt.Errorf("energy symbol room not committed")
 	}
@@ -107,7 +107,7 @@ func currentAntonLargeTransmissionEvent(r *runtimeDungeonState) (string, error) 
 	if r == nil || r.raidEntry == nil || r.Dungeon.ID != 218 || r.Session == nil || r.Room == nil || r.Session.Snapshot().Run.Status != worldmap.DungeonRunCompleted {
 		return "", fmt.Errorf("large transmission completed runtime unavailable")
 	}
-	scene, ok := r.Session.Scene()
+	scene, ok := r.Session.RuntimeScene()
 	if !ok || scene.Coordinate != r.Room.Snapshot().Coordinate || scene.Map.Map.ID <= 0 {
 		return "", fmt.Errorf("large transmission completed room unavailable")
 	}

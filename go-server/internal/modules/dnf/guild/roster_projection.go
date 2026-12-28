@@ -58,3 +58,37 @@ func detachedRosterProjection(g *Guild) *Guild {
 	}
 	return result
 }
+
+// RosterIdentity retains only the immutable member map. It never exposes the
+// registry or replaces the current read's ownership and membership checks.
+type RosterIdentity struct {
+	members map[string]Member
+}
+
+func (membership *GuildReadMembership) RosterIdentity(owner r.GuildOwner) RosterIdentity {
+	if membership == nil || membership.characterID != owner.CharacterID {
+		return RosterIdentity{}
+	}
+	if g := membership.snapshot.owned(owner); g != nil {
+		return RosterIdentity{members: g.Members}
+	}
+	return RosterIdentity{}
+}
+
+// SameProfiles compares the registry inputs for character hydration, ordering
+// and grade packets. LastOnlineAt and ranking presence are deliberately absent.
+// Mutable display fields (including offline duration) always use a fresh projection.
+func (v RosterIdentity) SameProfiles(other RosterIdentity) bool {
+	if len(v.members) == 0 || len(v.members) != len(other.members) {
+		return false
+	}
+	for id, a := range v.members {
+		b, ok := other.members[id]
+		if !ok || a.CharacterID != b.CharacterID || a.AccountID != b.AccountID ||
+			a.Name != b.Name || a.Level != b.Level || a.Job != b.Job || a.GrowType != b.GrowType ||
+			a.Grade != b.Grade || a.ServerGroup != b.ServerGroup || !a.JoinedAt.Equal(b.JoinedAt) {
+			return false
+		}
+	}
+	return true
+}

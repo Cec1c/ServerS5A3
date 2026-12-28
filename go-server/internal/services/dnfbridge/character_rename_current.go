@@ -21,6 +21,32 @@ func currentCharacterRenamePending(character dnfrepo.CharacterRecord) bool {
 	return character.Stats[characterdata.RenameEntitlementStat] == 1 || (!characterRenameLegacy() && characterdata.RequiresNameCorrection(character))
 }
 
+// compactCurrentRenameRosterRows keeps only the identity and the one stat the
+// rename modal consumes. The repository rows may carry equipment summaries,
+// locations and hundreds of character stats, none of which belong to a live
+// selector session.
+func compactCurrentRenameRosterRows(characters []dnfrepo.CharacterRecord) []dnfrepo.CharacterRecord {
+	if len(characters) == 0 {
+		return nil
+	}
+	out := make([]dnfrepo.CharacterRecord, 0, min(len(characters), defaultCharacterSlots))
+	for _, character := range characters[:rosterCount(characters)] {
+		row := dnfrepo.CharacterRecord{
+			CharacterID: character.CharacterID,
+			AccountID:   character.AccountID,
+			Slot:        character.Slot,
+			Name:        character.Name,
+			Job:         character.Job,
+			Level:       character.Level,
+		}
+		if value, ok := character.Stats[characterdata.RenameEntitlementStat]; ok {
+			row.Stats = map[string]int64{characterdata.RenameEntitlementStat: value}
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
 func strictCurrentRenameName(raw []byte) (string, error) {
 	if len(raw) > characterdata.RenameMaxNameBytes || bytes.IndexByte(raw, 0) >= 0 {
 		return "", characterdata.ErrRenameUnavailable
@@ -179,7 +205,7 @@ func (s *Service) rememberCurrentRenameRoster(session *gameSession, characters [
 		return
 	}
 	session.currentRenamePriorNames = nil
-	session.currentRenameRoster = append([]dnfrepo.CharacterRecord(nil), characters[:rosterCount(characters)]...)
+	session.currentRenameRoster = compactCurrentRenameRosterRows(characters)
 	s.rememberCurrentTagTournamentSentRoster(session, session.currentRenameRoster)
 }
 

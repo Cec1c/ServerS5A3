@@ -3,6 +3,7 @@ package inventory
 import (
 	"context"
 	cryptorand "crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math"
@@ -24,9 +25,15 @@ const (
 	investAmplifyErrorAlreadyHasOption byte = 20
 	investAmplifyErrorNoOption         byte = 21
 	investAmplifyErrorSameOption       byte = 23
-	unidentifiedAmplifyFlag            byte = 0x80
-	amplifyOptionAll                   byte = 5
+	// UnidentifiedAmplifyFlag 是掉落实例与净化操作共用的未净化异界气息位。
+	UnidentifiedAmplifyFlag byte = 0x80
+	amplifyOptionAll        byte = 5
 )
+
+// AmplifyTargetEligible 防止生成无法用本服净化书处理的低级或低品级装备。
+func AmplifyTargetEligible(level, rarity, minimum int64) bool {
+	return minimum > 0 && level >= minimum && rarity >= 2
+}
 
 type AmplifyMutationResult struct {
 	CharacterID            string
@@ -134,7 +141,7 @@ func (o *Owner) mutateAmplifyItem(ctx context.Context, cmd Command, resolver ali
 		result.ErrorCode = investAmplifyErrorUnsupported
 		return result, nil
 	}
-	if resolution.EquipLevelConst <= 0 || resolution.TargetMinimumLevel < resolution.EquipLevelConst || resolution.TargetRarity < 2 {
+	if resolution.TargetAmplifyForbidden || !AmplifyTargetEligible(resolution.TargetMinimumLevel, resolution.TargetRarity, resolution.EquipLevelConst) {
 		result.ErrorCode = investAmplifyErrorUnsupported
 		return result, nil
 	}
@@ -148,7 +155,14 @@ func (o *Owner) mutateAmplifyItem(ctx context.Context, cmd Command, resolver ali
 	mode := ""
 
 	if cmd.Operation == "purify_item" {
-		if currentType&unidentifiedAmplifyFlag == 0 {
+		// 普通材料仅可处理未净化装备。黄金清除还可处理已净化的四种属性，
+		// 不允许对纯强化装备使用，也不允许材料配置冲突时扩大使用范围。
+		unidentified := currentType&UnidentifiedAmplifyFlag != 0
+		goldClear := resolution.GoldClearMaterialCount > 0
+		if goldClear && (resolution.PurifyMaterialCount > 0 || resolution.ClearMaterialCount > 0) {
+			return result, nil
+		}
+		if !unidentified && (!goldClear || currentType < 1 || currentType > 4) {
 			return result, nil
 		}
 		switch {
@@ -168,6 +182,10 @@ func (o *Owner) mutateAmplifyItem(ctx context.Context, cmd Command, resolver ali
 		case resolution.ClearMaterialCount > 0:
 			consumeCount = resolution.ClearMaterialCount
 			mode = "clear"
+		case goldClear:
+			consumeCount = resolution.GoldClearMaterialCount
+			newLevel = 0
+			mode = "gold_clear"
 		default:
 			return result, nil
 		}
@@ -196,8 +214,8 @@ func (o *Owner) mutateAmplifyItem(ctx context.Context, cmd Command, resolver ali
 		if newType == 0 {
 			return result, nil
 		}
-		unidentified := currentType&unidentifiedAmplifyFlag != 0
-		identifiedType := currentType &^ unidentifiedAmplifyFlag
+		unidentified := currentType&UnidentifiedAmplifyFlag != 0
+		identifiedType := currentType &^ UnidentifiedAmplifyFlag
 		switch cmd.AmplifyAction {
 		case investAmplifyActionInvest:
 			if unidentified || identifiedType != 0 {
@@ -245,7 +263,7 @@ func (o *Owner) mutateAmplifyItem(ctx context.Context, cmd Command, resolver ali
 
 	target = cloneStack(target)
 	setAmplifyState(&target, newType, newValue)
-	if cmd.Operation == "invest_item_amplify_option" && cmd.AmplifyAction == investAmplifyActionPureGold {
+	if mode == "gold_clear" || mode == "pure_gold" {
 		setUpgradeLevel(&target, newLevel)
 	}
 	record.Slots[targetKey] = target
@@ -288,6 +306,11 @@ func resolveAmplifyOption(configured byte, selected byte) byte {
 	return 0
 }
 
+// InitializeUnidentifiedAmplify 为已判定带气息的新掉落同步净化和背包投影字段。
+func InitializeUnidentifiedAmplify(stack *dnfrepo.ItemStack) {
+	setAmplifyState(stack, UnidentifiedAmplifyFlag, 0)
+}
+
 func setAmplifyState(stack *dnfrepo.ItemStack, amplifyType byte, amplifyValue uint16) {
 	if stack == nil {
 		return
@@ -302,6 +325,14 @@ func setAmplifyState(stack *dnfrepo.ItemStack, amplifyType byte, amplifyValue ui
 	}
 	for _, key := range []string{"amplify_value", "amplification_value", "marker_16", "marker16", "value_d"} {
 		stack.Extra[key] = valueText
+	}
+	// 兼容只有前缀副本的旧装备，清除后不应再从副本读回旧属性。
+	for _, key := range []string{"prefix_data_0e", "prefix0e", "raw_data_0e"} {
+		if stack.Extra[key] != "" {
+			prefix := fixedExtraBytes(stack.Extra, 8, key)
+			prefix[5], prefix[6], prefix[7] = amplifyType, byte(amplifyValue), byte(amplifyValue>>8)
+			stack.Extra[key] = hex.EncodeToString(prefix)
+		}
 	}
 	if len(stack.RawEntry) == currentItemListEntrySize {
 		stack.RawEntry = append([]byte(nil), stack.RawEntry...)

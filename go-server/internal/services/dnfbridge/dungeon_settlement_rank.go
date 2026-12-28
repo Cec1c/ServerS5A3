@@ -1,6 +1,7 @@
 package dnfbridge
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -8,6 +9,7 @@ import (
 
 	dnfpvf "longheng.io/server/internal/modules/dnf/pvf"
 	"longheng.io/server/internal/modules/dnf/worldmap"
+	platformpvf "longheng.io/server/internal/platform/pvf"
 )
 
 const currentDungeonRankSystemPVFPath = "Etc/RankSystemInfo.etc"
@@ -26,10 +28,21 @@ type currentDungeonClearRankCatalog struct {
 	gradeThresholds []byte
 }
 
+var currentDungeonClearRankCatalogCache archiveCatalogCache[currentDungeonClearRankCatalog]
+
 func loadCurrentDungeonClearRankCatalog(source dnfpvf.Source) (currentDungeonClearRankCatalog, error) {
 	if source == nil {
 		return currentDungeonClearRankCatalog{}, errCurrentDungeonClearRankCatalogInvalid
 	}
+	if archive, ok := source.(*platformpvf.Archive); ok && archive != nil {
+		return currentDungeonClearRankCatalogCache.get(context.Background(), archive, func(_ context.Context, current *platformpvf.Archive) (currentDungeonClearRankCatalog, error) {
+			return loadCurrentDungeonClearRankCatalogUncached(current)
+		})
+	}
+	return loadCurrentDungeonClearRankCatalogUncached(source)
+}
+
+func loadCurrentDungeonClearRankCatalogUncached(source dnfpvf.Source) (currentDungeonClearRankCatalog, error) {
 	text, err := source.ReadText(currentDungeonRankSystemPVFPath)
 	if err != nil {
 		return currentDungeonClearRankCatalog{}, fmt.Errorf("read %s: %w", currentDungeonRankSystemPVFPath, err)

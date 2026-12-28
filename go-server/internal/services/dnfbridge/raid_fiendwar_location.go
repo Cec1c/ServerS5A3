@@ -88,7 +88,7 @@ func (s *Service) recordCurrentFiendWarMap(p *gameSession, r *runtimeDungeonStat
 	if r == nil || p.dungeon.runtime != r || r.Session == nil || r.raidEntry == nil || r.Session.Snapshot().Run.Status != worldmap.DungeonRunActive {
 		return
 	}
-	scene, ok := r.Session.Scene()
+	scene, ok := r.Session.RuntimeScene()
 	if !ok || scene.Map.Map.ID <= 0 {
 		return
 	}

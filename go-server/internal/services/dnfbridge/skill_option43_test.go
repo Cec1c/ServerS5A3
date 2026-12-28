@@ -55,8 +55,8 @@ func TestProtocol43CharacterSkillOptionWordsRoundTripAcrossCharacters(t *testing
 	if err := s.sendCharacterOptionNotice(cold, "controlled_unsaved"); err != nil {
 		t.Fatal(err)
 	}
-	if packets := drainUpperPackets(t, conn); len(packets) != 0 {
-		t.Fatal("unsaved character inherited previous flags")
+	if packets := drainUpperPackets(t, conn); len(packets) != 1 || packets[0].msgID != 390 || len(packets[0].body) != 516 || !bytes.Equal(packets[0].body[6:], bytes.Repeat([]byte{0xff}, 510)) {
+		t.Fatal("unsaved character did not receive a fresh complete option template")
 	}
 }
 

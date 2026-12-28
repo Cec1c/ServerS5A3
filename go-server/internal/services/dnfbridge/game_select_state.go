@@ -6,6 +6,7 @@ import (
 
 	"longheng.io/server/internal/modules/dnf/dnfenum"
 	dnfequip "longheng.io/server/internal/modules/dnf/equip"
+	dnfpvp "longheng.io/server/internal/modules/dnf/pvp"
 )
 
 func (s *Service) sendSelectCharacterState(session *gameSession, body []byte) error {
@@ -26,6 +27,10 @@ func (s *Service) sendSelectCharacterState(session *gameSession, body []byte) er
 	}
 	if !s.currentLukeChannelSelectionAllowed(ctx, session, selectedCharacter) {
 		return s.rejectCurrentLukeChannelSelection(session, selectedCharacter)
+	}
+	if hasCharacter && dnfpvp.IsPrivateCharacter(selectedCharacter) && !isPVPChannel(session.channel) {
+		session.pendingPVPPrivateChannelSwitch = true
+		return nil
 	}
 	s.bindGameSessionCharacter(session, charID)
 	if hasCharacter && !s.currentRenameSelectionStillCurrent(ctx, session, selectedCharacter) {

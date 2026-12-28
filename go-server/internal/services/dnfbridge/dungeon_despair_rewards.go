@@ -33,7 +33,7 @@ func (s *Service) freezeCurrentDespairRewardsLocked(runtime *runtimeDungeonState
 	}
 	seed := runtime.Seed
 	var visit *runtimeDungeonRoomVisit
-	if scene, ok := runtime.Session.Scene(); ok {
+	if scene, ok := runtime.Session.RuntimeScene(); ok {
 		if current, e := runtime.currentDungeonRoomVisit(scene); e == nil {
 			visit = current
 			seed = current.DropRNG

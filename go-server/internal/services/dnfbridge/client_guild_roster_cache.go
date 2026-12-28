@@ -42,6 +42,7 @@ type clientGuildRosterChunkFlightKey struct {
 }
 
 type clientGuildRosterEntry struct {
+	roster    dnfguild.RosterIdentity
 	version   dnfguild.GuildReadVersion
 	g         *dnfguild.Guild // immutable after publish
 	expiresAt time.Time
@@ -50,6 +51,7 @@ type clientGuildRosterEntry struct {
 }
 
 type clientGuildRosterHydrateFlight struct {
+	previous        *clientGuildRosterEntry
 	done            chan struct{}
 	invalidationGen uint64
 	retired         bool
@@ -78,6 +80,7 @@ const (
 type clientGuildRosterCache struct {
 	mu              sync.Mutex
 	entries         map[uint32]*clientGuildRosterEntry
+	grades          map[uint32]*clientGuildGradeEntry
 	inflight        map[clientGuildRosterHydrateKey]*clientGuildRosterHydrateFlight
 	chunkInflight   map[clientGuildRosterChunkFlightKey]*clientGuildRosterChunkFlight
 	invalidationGen uint64
@@ -115,6 +118,7 @@ func (c *clientGuildRosterCache) invalidateAll() {
 	c.mu.Lock()
 	c.invalidationGen++
 	clear(c.entries)
+	clear(c.grades)
 	for k, f := range c.inflight {
 		f.retired = true
 		delete(c.inflight, k)
@@ -137,6 +141,7 @@ func (c *clientGuildRosterCache) invalidateGuild(guildID uint32) {
 	c.mu.Lock()
 	c.invalidationGen++
 	delete(c.entries, guildID)
+	delete(c.grades, guildID)
 	for k, f := range c.inflight {
 		if k.guildID == guildID {
 			f.retired = true
@@ -189,7 +194,7 @@ func (c *clientGuildRosterCache) lookupOrStartHydrate(
 		if entry.g != nil && entry.version == version && now.Before(entry.expiresAt) {
 			return clientGuildRosterLookupHit, entry.g, nil
 		}
-		if entry.version != version || !now.Before(entry.expiresAt) {
+		if !now.Before(entry.expiresAt) {
 			delete(c.entries, guildID)
 		}
 	}
@@ -209,6 +214,7 @@ func (c *clientGuildRosterCache) lookupOrStartHydrate(
 		c.inflight = make(map[clientGuildRosterHydrateKey]*clientGuildRosterHydrateFlight)
 	}
 	flight := &clientGuildRosterHydrateFlight{
+		previous:        c.entries[guildID],
 		done:            make(chan struct{}),
 		invalidationGen: preReadGen,
 	}
@@ -216,9 +222,9 @@ func (c *clientGuildRosterCache) lookupOrStartHydrate(
 	return clientGuildRosterLookupBuild, nil, flight
 }
 
-func (c *clientGuildRosterCache) storeGuildLocked(guildID uint32, version dnfguild.GuildReadVersion, g *dnfguild.Guild, now time.Time) {
-	ttl := c.ttl()
-	if ttl <= 0 || g == nil || guildID == 0 {
+func (c *clientGuildRosterCache) storeGuildLocked(guildID uint32, entry *clientGuildRosterEntry) {
+	now := c.now()
+	if !now.Before(entry.expiresAt) || entry.g == nil || guildID == 0 {
 		return
 	}
 	if c.entries == nil {
@@ -244,19 +250,14 @@ func (c *clientGuildRosterCache) storeGuildLocked(guildID uint32, version dnfgui
 			}
 		}
 	}
-	c.entries[guildID] = &clientGuildRosterEntry{
-		version:   version,
-		g:         g,
-		expiresAt: now.Add(ttl),
-	}
+	c.entries[guildID] = entry
 }
 
 func (c *clientGuildRosterCache) finishHydrateFlight(
 	guildID uint32,
 	version dnfguild.GuildReadVersion,
 	flight *clientGuildRosterHydrateFlight,
-	g *dnfguild.Guild,
-	publish bool,
+	entry *clientGuildRosterEntry,
 	canCommit func() bool,
 ) {
 	if c == nil || flight == nil {
@@ -265,8 +266,8 @@ func (c *clientGuildRosterCache) finishHydrateFlight(
 	key := clientGuildRosterHydrateKey{guildID: guildID, version: version}
 	c.mu.Lock()
 	active := !flight.retired && c.inflight[key] == flight && c.invalidationGen == flight.invalidationGen
-	if publish && active && g != nil && (canCommit == nil || canCommit()) {
-		c.storeGuildLocked(guildID, version, g, c.now())
+	if active && entry != nil && (canCommit == nil || canCommit()) {
+		c.storeGuildLocked(guildID, entry)
 	}
 	if c.inflight[key] == flight {
 		delete(c.inflight, key)
@@ -277,17 +278,16 @@ func (c *clientGuildRosterCache) finishHydrateFlight(
 
 func (c *clientGuildRosterCache) storeGuildIfCurrent(
 	guildID uint32,
-	version dnfguild.GuildReadVersion,
-	g *dnfguild.Guild,
+	entry *clientGuildRosterEntry,
 	expectedGen uint64,
 	canCommit func() bool,
 ) {
-	if c == nil || g == nil || guildID == 0 || c.ttl() <= 0 {
+	if c == nil || entry == nil || guildID == 0 || c.ttl() <= 0 {
 		return
 	}
 	c.mu.Lock()
 	if c.invalidationGen == expectedGen && (canCommit == nil || canCommit()) {
-		c.storeGuildLocked(guildID, version, g, c.now())
+		c.storeGuildLocked(guildID, entry)
 	}
 	c.mu.Unlock()
 }
@@ -440,9 +440,9 @@ func (c *clientGuildRosterCache) storeChunkLocked(entry *clientGuildRosterEntry,
 // (source == "client", contribution == false, hydrateMembers == true) using the
 // short-TTL process-local cache. Viewer ownership and delete_flag==0 are always
 // verified authoritatively in MariaDB inside WithinGuildRead (single-row PK
-// lookup on cache hit), and membership.Version() ensures immediate invalidation
-// on any guild mutation. Waiters exit WithinGuildRead before waiting on an
-// in-flight hydration so no DB transaction/connection is held idle.
+// lookup on cache hit). Every registry revision refreshes the projection and
+// chunks. Only verified profile fields can carry over within the original TTL.
+// Waiters exit WithinGuildRead before waiting on an in-flight hydration.
 func (s *Service) readCurrentGuildDisplayClientCached(ctx context.Context, source boundGameSessionCharacter) (*dnfguild.Guild, dnfguild.GuildReadVersion, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -549,11 +549,10 @@ func (s *Service) readCurrentGuildDisplayClientCached(ctx context.Context, sourc
 				return errClientGuildRosterWait
 			}
 
-			var built *dnfguild.Guild
-			var publish bool
+			var built *clientGuildRosterEntry
 			if outcome == clientGuildRosterLookupBuild && flight != nil {
 				defer func() {
-					cache.finishHydrateFlight(guildID, ver, flight, built, publish, stillPublishable)
+					cache.finishHydrateFlight(guildID, ver, flight, built, stillPublishable)
 				}()
 			}
 
@@ -562,8 +561,18 @@ func (s *Service) readCurrentGuildDisplayClientCached(ctx context.Context, sourc
 			if projErr != nil {
 				return projErr
 			}
+			roster := membership.RosterIdentity(owner)
+			var profiles *clientGuildRosterEntry
+			if flight != nil && flight.previous != nil && g != nil {
+				prev := flight.previous
+				// A filtered snapshot cannot supply every character. Never use
+				// it to reintroduce a missing, deleted or reassigned member.
+				if len(prev.g.Members) == len(g.Members) && cache.now().Before(prev.expiresAt) && roster.SameProfiles(prev.roster) {
+					profiles = prev
+				}
+			}
 			ids := []string{owner.CharacterID}
-			if g != nil {
+			if g != nil && profiles == nil {
 				ids = make([]string, 0, len(g.Members))
 				for id := range g.Members {
 					ids = append(ids, id)
@@ -588,6 +597,12 @@ func (s *Service) readCurrentGuildDisplayClientCached(ctx context.Context, sourc
 				return nil
 			}
 			for id, m := range g.Members {
+				if profiles != nil {
+					c := profiles.g.Members[id]
+					m.Name, m.Level, m.Job, m.GrowType = c.Name, c.Level, c.Job, c.GrowType
+					g.Members[id] = m
+					continue
+				}
 				c, found := characters[m.CharacterID]
 				if !found || c.AccountID != m.AccountID || c.DeleteFlag != 0 {
 					delete(g.Members, id)
@@ -597,10 +612,13 @@ func (s *Service) readCurrentGuildDisplayClientCached(ctx context.Context, sourc
 				g.Members[id] = m
 			}
 			if (ctx == nil || ctx.Err() == nil) && stillPublishable() {
-				built = g
-				publish = true
+				expires := cache.now().Add(cache.ttl())
+				if profiles != nil {
+					expires = profiles.expiresAt // repeated presence writes must not slide the TTL
+				}
+				built = &clientGuildRosterEntry{g: g, version: ver, roster: roster, expiresAt: expires}
 				if outcome == clientGuildRosterLookupBypass {
-					cache.storeGuildIfCurrent(guildID, ver, g, preReadGen, stillPublishable)
+					cache.storeGuildIfCurrent(guildID, built, preReadGen, stillPublishable)
 				}
 			}
 			result = g

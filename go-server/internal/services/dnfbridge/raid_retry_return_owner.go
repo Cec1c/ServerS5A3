@@ -227,7 +227,7 @@ func (s *Service) restoreCurrentRaidRetryReturnOwners(leader *gameSession, owner
 				peer.dungeon.mu.Unlock()
 				return nil
 			}
-			if scene, ok := owner.runtime.Session.Scene(); ok {
+			if scene, ok := owner.runtime.Session.RuntimeScene(); ok {
 				s.adoptPartyDungeonInstance(peer, owner.runtime, scene)
 				if owner.runtime.secretShopChecked && owner.runtime.secretShop != nil {
 					// A refused retry restores the completed room and its frozen

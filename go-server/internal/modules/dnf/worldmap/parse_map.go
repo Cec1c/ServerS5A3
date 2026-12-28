@@ -15,6 +15,7 @@ func ParseMap(id int64, mapPath string, doc *dnfpvf.Document) Map {
 
 	inBackground := false
 	backgroundIndex := -1
+	derivedSeen := make(map[string]bool, 3)
 	for _, section := range sections {
 		key := sectionKey(section.Name)
 		if isClosingSection(key) {
@@ -184,6 +185,40 @@ func ParseMap(id int64, mapPath string, doc *dnfpvf.Document) Map {
 				// move to a different monster index.
 				result.MonsterFollowType = append(result.MonsterFollowType, value)
 			}
+		case "apc follow type":
+			if derivedSeen[key] {
+				result.Diagnostics = append(result.Diagnostics, diagnostic(section, "duplicate APC follow type"))
+				break
+			}
+			derivedSeen[key] = true
+			vals := values(section)
+			if len(vals) != 1 || (vals[0].Kind != dnfpvf.TokenString && vals[0].Kind != dnfpvf.TokenIdent) {
+				result.Diagnostics = append(result.Diagnostics, diagnostic(section, "expected one APC follow type"))
+				break
+			}
+			result.APCFollow = strings.EqualFold(strings.Trim(vals[0].Value, "`[] \t"), "follow")
+		case "agitwar area index":
+			if derivedSeen[key] {
+				result.AgitPracticeMalformed = true
+				result.Diagnostics = append(result.Diagnostics, diagnostic(section, "duplicate agitwar area index"))
+				break
+			}
+			derivedSeen[key] = true
+			result.AgitwarAreaIndex = parseMapScalarInt(section, &result.Diagnostics, "agitwar area index")
+			if result.AgitwarAreaIndex == nil {
+				result.AgitPracticeMalformed = true
+			}
+		case "agit obejcts xpos reverse":
+			if derivedSeen[key] {
+				result.AgitPracticeMalformed = true
+				result.Diagnostics = append(result.Diagnostics, diagnostic(section, "duplicate agit obejcts xpos reverse"))
+				break
+			}
+			derivedSeen[key] = true
+			result.AgitObjectsXPosReverse = parseMapScalarInt(section, &result.Diagnostics, "agit obejcts xpos reverse")
+			if result.AgitObjectsXPosReverse == nil {
+				result.AgitPracticeMalformed = true
+			}
 		case "pvp practice start area":
 			result.PVPPracticeStartArea = appendInts(result.PVPPracticeStartArea, section, &result.Diagnostics)
 		case "virtual movable area":
@@ -208,6 +243,16 @@ func ParseMap(id int64, mapPath string, doc *dnfpvf.Document) Map {
 	attachHellParty(sections, &result)
 	result.Portals = buildPortals(result.PathgatePositions, result.PathgateObjects)
 	return result
+}
+
+func parseMapScalarInt(section RawSection, diagnostics *[]Diagnostic, name string) *int64 {
+	vals := values(section)
+	if len(vals) != 1 || vals[0].Kind != dnfpvf.TokenInt {
+		*diagnostics = append(*diagnostics, diagnostic(section, fmt.Sprintf("expected one integer %s", name)))
+		return nil
+	}
+	value := vals[0].Int
+	return &value
 }
 
 func parseTileFiles(section RawSection, diagnostics *[]Diagnostic) []TileFile {

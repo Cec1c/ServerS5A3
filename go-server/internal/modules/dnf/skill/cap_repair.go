@@ -122,7 +122,18 @@ func (o *SceneOwner) RepairLevelCaps(ctx context.Context, table *Table, command 
 				continue
 			}
 			maxLearnable := definition.MaxLearnableLevel(command.GrowType, command.CharacterLevel)
-			if maxLearnable <= 0 {
+			// Preserve previously legal 1x levels bought before the offset was
+			// enforced. New steps never inherit this allowance.
+			if definition.IsSteelLearningForGrowType(command.GrowType) {
+				legacy := state.Level
+				if state.SteelPaidFrom > 0 {
+					legacy = state.SteelPaidFrom - 1
+				}
+				original := definition
+				original.SteelLearning.Enabled = false
+				maxLearnable = max(maxLearnable, min(legacy, original.MaxLearnableLevel(command.GrowType, command.CharacterLevel)))
+			}
+			if maxLearnable <= 0 && !(state.SteelPaidFrom > 0 && definition.SupportsCharacterGrowth(command.GrowType)) {
 				result.Unavailable = append(result.Unavailable, skillID)
 				continue
 			}
@@ -141,7 +152,7 @@ func (o *SceneOwner) RepairLevelCaps(ctx context.Context, table *Table, command 
 			if target < 0 {
 				target = 0
 			}
-			delta, err := levelCostDelta(definition, state.Level, target)
+			delta, err := levelCostDelta(definition, state.Level, target, state.SteelPaidFrom)
 			if err != nil {
 				return err
 			}
@@ -177,7 +188,11 @@ func (o *SceneOwner) RepairLevelCaps(ctx context.Context, table *Table, command 
 				}
 				continue
 			}
-			current.Skills[int64(skillID)] = dnfrepo.SkillState{Level: target, Enabled: true}
+			state.Level, state.Enabled = target, true
+			if target < state.SteelPaidFrom {
+				state.SteelPaidFrom = 0
+			}
+			current.Skills[int64(skillID)] = state
 		}
 		if !result.Changed() {
 			selected = dnfrepo.CloneSkill(current)
@@ -266,11 +281,11 @@ func SkillsWithUnavailableDirection(table *Table, job byte, growType int, states
 
 // levelCostDelta mirrors the skill owner's point accounting: positive when the
 // level is raised, negative when it is lowered.
-func levelCostDelta(definition Skill, currentLevel int, targetLevel int) (int, error) {
+func levelCostDelta(definition Skill, currentLevel, targetLevel, steelPaidFrom int) (int, error) {
 	total := 0
 	if targetLevel > currentLevel {
 		for level := currentLevel; level < targetLevel; level++ {
-			cost := definition.LevelCost(level)
+			cost := definition.PaidLevelCost(level, steelPaidFrom)
 			if cost < 0 {
 				return 0, fmt.Errorf("skill=%d level=%d cost=%d", definition.ID, level, cost)
 			}
@@ -279,7 +294,7 @@ func levelCostDelta(definition Skill, currentLevel int, targetLevel int) (int, e
 		return total, nil
 	}
 	for level := currentLevel - 1; level >= targetLevel; level-- {
-		cost := definition.LevelCost(level)
+		cost := definition.PaidLevelCost(level, steelPaidFrom)
 		if cost < 0 {
 			return 0, fmt.Errorf("skill=%d level=%d cost=%d", definition.ID, level, cost)
 		}
