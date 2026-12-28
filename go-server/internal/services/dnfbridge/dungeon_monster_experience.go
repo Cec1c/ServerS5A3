@@ -346,6 +346,9 @@ type currentDungeonMonsterExperienceCommitResult struct {
 	// DNF90 character-level cap.
 	HonorExpertGain         uint32
 	AdventureExperienceGain uint32
+	// LevelGained marks a commit that crossed a character level. The dungeon
+	// level-up refresh publishes the official 角色资料→本体→37→19 sequence.
+	LevelGained bool
 }
 
 // recordCurrentDungeonMonsterExperience owns result-window statistics only.
@@ -704,6 +707,9 @@ func (s *Service) planCurrentDungeonExperience(ctx context.Context, tables *prog
 	}
 	addBattlePassKillPlan(&commit, character, result.Award, s.gameplayNow())
 	character.Level = commit.Next.Level
+	if commit.Next.Level > commit.Expected.Level {
+		result.LevelGained = true
+	}
 	character.Stats["exp"] = int64(commit.Next.Experience)
 	for key, value := range commit.NextCharacterStats {
 		character.Stats[key] = value
