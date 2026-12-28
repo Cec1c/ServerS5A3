@@ -38,7 +38,7 @@ func eventItemFixture(t *testing.T, kind EventItemKind) (repo.Group, EventItemRe
 		}
 	}
 	r := EventItemRequest{AccountID: "a", CharacterID: "1", SourceSlot: 70, TargetSlot: 10, Kind: kind, Revalidate: func() bool { return true }, Resolve: func(_ repo.CharacterRecord, source, target repo.ItemStack) (EventItemPolicy, repo.ItemStack, repo.ItemStack, error) {
-		if source.ItemID != 100 || (kind == EventPermanentWeapon && target.ItemID != 200) {
+		if source.ItemID != 100 || ((kind == EventPermanentWeapon || kind == EventPermanentArmor) && target.ItemID != 200) {
 			return EventItemPolicy{}, source, target, ErrEventItem
 		}
 		return EventItemPolicy{Kind: kind, SourceSlots: itemplacement.SlotPolicy{ListType: 0, Start: 65, End: 120}, TargetSlots: itemplacement.SlotPolicy{ListType: 0, Start: 9, End: 64}, MinimumLevel: 1, OutputItemID: 201, OutputPVFPath: "equipment/permanent.equ"}, source, target, nil
@@ -211,7 +211,7 @@ func (u eventItemFailUOW) WithinCeraShopAssets(ctx context.Context, a, c, s stri
 }
 
 func TestEventItemRollbackAndConcurrency(t *testing.T) {
-	for _, kind := range []EventItemKind{EventInventoryExpansion, EventSilverCargo, EventPermanentWeapon} {
+	for _, kind := range []EventItemKind{EventInventoryExpansion, EventSilverCargo, EventPermanentWeapon, EventPermanentArmor} {
 		g, req, now := eventItemFixture(t, kind)
 		before := eventItemSnapshot(t, g)
 		base := g.CeraShopAssets

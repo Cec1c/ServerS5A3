@@ -17,6 +17,8 @@ import (
 
 var ErrEventItem = errors.New("event item source, target or container state is invalid")
 
+const PermanentArmorTicketID = 490009863
+
 type EventItemKind byte
 
 const (
@@ -24,6 +26,7 @@ const (
 	EventSilverCargo
 	EventPermanentWeapon
 	EventNPCFavor
+	EventPermanentArmor
 )
 
 // EventItemPolicy contains only server-resolved PVF data. Resolve executes
@@ -63,7 +66,7 @@ func ApplyEventItem(ctx context.Context, g repo.Group, req EventItemRequest, now
 	if g.CeraShopAssets == nil || req.AccountID == "" || req.CharacterID == "" || req.SourceSlot < 0 || req.Resolve == nil || req.Revalidate == nil || now.IsZero() || repo.IsAccountSharedInventorySlot(0, req.SourceSlot) {
 		return EventItemResult{}, ErrEventItem
 	}
-	if req.Kind == EventPermanentWeapon && (req.TargetSlot < 0 || req.TargetSlot == req.SourceSlot || repo.IsAccountSharedInventorySlot(0, req.TargetSlot)) {
+	if (req.Kind == EventPermanentWeapon || req.Kind == EventPermanentArmor) && (req.TargetSlot < 0 || req.TargetSlot == req.SourceSlot || repo.IsAccountSharedInventorySlot(0, req.TargetSlot)) {
 		return EventItemResult{}, ErrEventItem
 	}
 	var result EventItemResult
@@ -134,11 +137,14 @@ func ApplyEventItem(ctx context.Context, g repo.Group, req EventItemRequest, now
 			result.CargoSlots = max(state.PersonalCargoSlotCount, 40)
 			stateRecord = repo.CloneSettings(stateRecord)
 			stateRecord.Values["personal_cargo_list_param16"] = strconv.Itoa(int(result.CargoSlots))
-		case EventPermanentWeapon:
+		case EventPermanentWeapon, EventPermanentArmor:
 			if target.ItemID <= 0 || target.Count != 1 || projectedTarget.ItemID != target.ItemID || projectedTarget.Count != 1 || !eventItemUsable(projectedTarget, now) || !policy.TargetSlots.ForInventory(&bag).Contains(0, req.TargetSlot) || policy.OutputItemID <= 0 || policy.OutputItemID > math.MaxUint32 || policy.OutputItemID == target.ItemID || policy.OutputPVFPath == "" {
 				return ErrEventItem
 			}
-			target = makeEventWeaponPermanent(projectedTarget, policy.OutputItemID, policy.OutputPVFPath)
+			if req.Kind == EventPermanentArmor && itemListStackExpireUnix(projectedTarget) == 0 {
+				return ErrEventItem
+			}
+			target = makeEventEquipmentPermanent(projectedTarget, policy.OutputItemID, policy.OutputPVFPath, req.Kind)
 			bag.Slots[targetKey] = target
 			result.Target = cloneStack(target)
 		case EventNPCFavor:
@@ -217,7 +223,7 @@ func eventItemUsable(s repo.ItemStack, now time.Time) bool {
 	return true
 }
 
-func makeEventWeaponPermanent(s repo.ItemStack, id int64, path string) repo.ItemStack {
+func makeEventEquipmentPermanent(s repo.ItemStack, id int64, path string, kind EventItemKind) repo.ItemStack {
 	s = cloneStack(s)
 	restoreEnchantRawCache(&s)
 	oldExpire := itemListStackExpireUnix(s)
@@ -237,9 +243,10 @@ func makeEventWeaponPermanent(s repo.ItemStack, id int64, path string) repo.Item
 			clear(s.RawEntry[legacyWrongItemExpireTimeOffset : legacyWrongItemExpireTimeOffset+4])
 		}
 	}
-	// The limited weapon's PVF explicitly removes enchantment on conversion.
-	// Keep reinforcement, forging, quality and all unrelated instance bytes.
-	setEnchantFields(&s, 0, 0)
+	// Only the growth weapon explicitly loses enchantment on conversion.
+	if kind == EventPermanentWeapon {
+		setEnchantFields(&s, 0, 0)
+	}
 	if len(s.RawEntry) != 0 {
 		s.Extra["raw_entry_hex"] = hex.EncodeToString(s.RawEntry)
 	}

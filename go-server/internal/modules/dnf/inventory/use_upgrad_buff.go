@@ -175,6 +175,11 @@ func stackableUseProvenanceDetail(
 	stack dnfrepo.ItemStack,
 	resolver alignedcmd.StackableUseProvenanceResolver,
 ) (resolvedStackableUseProvenance, bool) {
+	// This ticket requires an atomic equipment conversion, even if stale
+	// inventory metadata identifies it as a consumable during a PVF outage.
+	if stack.ItemID == PermanentArmorTicketID {
+		return resolvedStackableUseProvenance{}, false
+	}
 	if stack.Extra == nil || !strings.EqualFold(strings.TrimSpace(stack.Extra["item_kind"]), "stackable") {
 		return resolvedStackableUseProvenance{}, false
 	}
