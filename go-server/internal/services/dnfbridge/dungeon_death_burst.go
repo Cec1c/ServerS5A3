@@ -72,6 +72,9 @@ type currentDungeonDeathBurst struct {
 	deferRewards     bool
 	rewardsPending   bool
 	adventurePending bool
+	// 同一批连杀可跨多个升级边界；前一只怪跨级、后一只未跨级时 b.last 会被
+	// 后者覆盖，这里累积整批是否发生过升级，供 flush 统一补发等级刷新。
+	levelGained bool
 }
 
 type currentDungeonDeathBurstAward struct {
@@ -161,7 +164,7 @@ func (s *Service) handleCurrentDungeonDeathBurstWithContinuation(session *gameSe
 		defer func() {
 			// 即使某次死亡通知写失败，已确认的死亡仍须执行原经验提交。
 			b := session.dungeonDeathBurst
-			resultErr = errors.Join(resultErr, s.flushCurrentDungeonDeathBurstLocked(session))
+			resultErr = errors.Join(resultErr, s.flushCurrentDungeonDeathBurst(session, false))
 			session.dungeonDeathBurst = nil
 			if b.rewardsPending {
 				s.afterCurrentLevelUpRewardCommand(session)
@@ -275,6 +278,7 @@ func (s *Service) sendCurrentDungeonMonsterExperienceState(session *gameSession,
 		b.growth = saturatingCurrentDungeonUint32Add(b.growth, result.GrowthContractBonus)
 		b.committed++
 		b.adventurePending = b.adventurePending || result.AdventureExperienceGain > 0
+		b.levelGained = b.levelGained || result.LevelGained
 		return nil
 	}
 	s.currentDungeonLevelUpRefreshBeforeState(session, result.Character, result.LevelGained, "monster_experience")
@@ -290,6 +294,16 @@ func (s *Service) sendCurrentDungeonMonsterExperienceState(session *gameSession,
 
 // 调用者持有副本锁，或独占当前会话事件且所有死亡处理均已返回。
 func (s *Service) flushCurrentDungeonDeathBurstLocked(session *gameSession) error {
+	return s.flushCurrentDungeonDeathBurst(session, true)
+}
+
+// flushCurrentDungeonDeathBurst 排空连杀批次。dungeonLocked 表示调用方持有
+// session.dungeon.mu；升级刷新（角色资料/本体构建与换装 buff 重放）会读数据库并
+// 写多个包，锁内调用时把刷新、op37、op19 一起移到锁外执行（与 level_up_ticket
+// 的“提交后解锁刷新”一致），发包顺序保持 角色资料→本体→buff→op37→op19。
+// 解锁窗口内 peer 死亡投递可短暂插入，最终完成仍由 ordinaryFinalRoomClearAccepted
+// 等幂等守卫与异步完成兜底；未升级时与原锁内发送完全一致。
+func (s *Service) flushCurrentDungeonDeathBurst(session *gameSession, dungeonLocked bool) error {
 	if err := s.commitCurrentDungeonDeathBurstLocked(session); err != nil {
 		return err
 	}
@@ -302,18 +316,35 @@ func (s *Service) flushCurrentDungeonDeathBurstLocked(session *gameSession) erro
 		&currentFinishLoadingExperiencePresentation{GrowthContractBonus: b.growth})
 	b.body = nil
 	count := b.committed
-	b.growth, b.committed = 0, 0
-	s.currentDungeonLevelUpRefreshBeforeState(session, b.last.Character, b.last.LevelGained, "monster_experience_batch")
+	levelGained := b.levelGained
+	b.growth, b.committed, b.levelGained = 0, 0, false
+	if dungeonLocked && levelGained && dungeonLevelUpRefreshEnabled() {
+		session.dungeon.mu.Unlock()
+		defer session.dungeon.mu.Lock()
+	}
+	s.currentDungeonLevelUpRefreshBeforeState(session, b.last.Character, levelGained, "monster_experience_batch")
 	if err := s.sendGameUpperRawClass(session, currentDungeonCharacterStateMsgID, body, 0); err != nil {
 		return err
 	}
-	s.currentDungeonLevelUpRefreshAfterState(session, b.last.LevelGained, "monster_experience_batch")
+	s.currentDungeonLevelUpRefreshAfterState(session, levelGained, "monster_experience_batch")
 	s.logGameEvent(session, "连续击杀经验汇总通知", "committed_count", count, "body_len", len(body))
 	if b.adventurePending {
 		b.adventurePending = false
 		return s.sendCurrentMonsterAdventureInfo(session, b.runtime, "monster_experience_batch_committed")
 	}
 	return nil
+}
+
+// sendCurrentDungeonMonsterExperienceStateLocked 在持有副本锁的死亡处理里发送
+// 单杀经验提示。连杀批次中的单次提交只汇总，不在此处刷新；需要升级刷新时先释放
+// 副本锁，发送完成后重新上锁，保持 角色资料→本体→buff→op37→op19 的原顺序，
+// 同时避免持锁执行刷新中的数据库读取与多包写入。
+func (s *Service) sendCurrentDungeonMonsterExperienceStateLocked(session *gameSession, runtime *runtimeDungeonState, body []byte, result currentDungeonMonsterExperienceCommitResult) error {
+	if s.activeCurrentDungeonDeathBurst(session, runtime) == nil && result.LevelGained && dungeonLevelUpRefreshEnabled() {
+		session.dungeon.mu.Unlock()
+		defer session.dungeon.mu.Lock()
+	}
+	return s.sendCurrentDungeonMonsterExperienceState(session, runtime, body, result)
 }
 
 // 升级边界先提交本段事务，让后续击杀使用真实新等级；经验提示继续汇总。

@@ -1070,7 +1070,7 @@ func (s *Service) handleDungeonMonsterDeathRequest(
 		cleared = cleared || forcedCleared
 	}
 	if len(monsterExperienceBody) != 0 {
-		if err := s.sendCurrentDungeonMonsterExperienceState(session, runtime, monsterExperienceBody, monsterExperience); err != nil {
+		if err := s.sendCurrentDungeonMonsterExperienceStateLocked(session, runtime, monsterExperienceBody, monsterExperience); err != nil {
 			return err
 		}
 		s.logGameEvent(session, "game-dungeon-monster-experience-awarded",
