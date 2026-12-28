@@ -1,7 +1,10 @@
 // This file defines the immutable, job-scoped PVF skill catalog.
 package skill
 
-import "errors"
+import (
+	"errors"
+	"slices"
+)
 
 const DefaultList = "skill/skilllist.lst"
 
@@ -30,17 +33,25 @@ type Prerequisite struct {
 	Level   int    `json:"level"`
 }
 
+type SteelLearning struct {
+	Enabled             bool `json:"enabled"`
+	Reserved            int  `json:"reserved"`
+	SPPercent           int  `json:"sp_percent"`
+	RequiredLevelOffset int  `json:"required_level_offset"`
+}
+
 type Skill struct {
-	UsesColorlessCube  bool   `json:"uses_colorless_cube,omitempty"`
-	ColorlessCubeCount int64  `json:"colorless_cube_count,omitempty"`
-	Job                byte   `json:"job"`
-	ID                 uint16 `json:"id"`
-	Path               string `json:"path"`
-	Name               string `json:"name"`
-	Kind               string `json:"kind,omitempty"`
-	Active             bool   `json:"active,omitempty"`
-	RequiredLevel      int    `json:"required_level,omitempty"`
-	MaximumLevel       int    `json:"maximum_level,omitempty"`
+	SteelLearning      SteelLearning `json:"steel_learning,omitzero"`
+	UsesColorlessCube  bool          `json:"uses_colorless_cube,omitempty"`
+	ColorlessCubeCount int64         `json:"colorless_cube_count,omitempty"`
+	Job                byte          `json:"job"`
+	ID                 uint16        `json:"id"`
+	Path               string        `json:"path"`
+	Name               string        `json:"name"`
+	Kind               string        `json:"kind,omitempty"`
+	Active             bool          `json:"active,omitempty"`
+	RequiredLevel      int           `json:"required_level,omitempty"`
+	MaximumLevel       int           `json:"maximum_level,omitempty"`
 	// GrowtypeMaximumLevels is the live PVF `[growtype maximum level]` table
 	// (6 slots, indexed by the packed grow_type's low nibble). It is the level
 	// the CLIENT lets a player buy: `[maximum level]` is the absolute ceiling
@@ -75,6 +86,28 @@ type Skill struct {
 
 func (s Skill) Key() Key {
 	return Key{Job: s.Job, ID: s.ID}
+}
+
+func (s Skill) IsSteelLearningForGrowType(growType int) bool {
+	branch := growType & 0xf
+	return s.SteelLearning.Enabled && !slices.Contains(s.GrowTypes, branch) && !slices.Contains(s.SecondGrowTypes, branch)
+}
+
+func (s Skill) RequiredLevelForGrowType(growType int) int {
+	if s.IsSteelLearningForGrowType(growType) {
+		return s.RequiredLevel + s.SteelLearning.RequiredLevelOffset
+	}
+	return s.RequiredLevel
+}
+
+// PaidLevelCost prices the zero-based step from level to level+1. TP uses
+// special purchase cost. Historical SP steps retain their actual 1x debit.
+func (s Skill) PaidLevelCost(level, steelPaidFrom int) int {
+	cost := s.LevelCost(level)
+	if cost < 0 || steelPaidFrom <= 0 || level+1 < steelPaidFrom || !s.SteelLearning.Enabled || s.IsTPSkill() {
+		return cost
+	}
+	return max(1, int(float32(cost)*(float32(s.SteelLearning.SPPercent)*0.01)))
 }
 
 // SupportsGrowType reports whether the raw [skill fitness growtype] metadata
@@ -148,17 +181,18 @@ func (s Skill) MaxLearnableLevel(packedGrowType int, characterLevel int) int {
 	if s.MaximumLevel > 0 && s.MaximumLevel < limit {
 		limit = s.MaximumLevel
 	}
-	if s.RequiredLevel <= 0 {
+	required := s.RequiredLevelForGrowType(packedGrowType)
+	if required <= 0 {
 		return limit
 	}
-	if characterLevel < s.RequiredLevel {
+	if characterLevel < required {
 		return 0
 	}
 	interval := s.LevelInterval
 	if interval <= 0 {
 		interval = 1
 	}
-	if byLevel := 1 + (characterLevel-s.RequiredLevel)/interval; byLevel < limit {
+	if byLevel := 1 + (characterLevel-required)/interval; byLevel < limit {
 		return byLevel
 	}
 	return limit

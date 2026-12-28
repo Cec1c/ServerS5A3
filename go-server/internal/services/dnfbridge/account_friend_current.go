@@ -50,7 +50,7 @@ func (s *Service) handleCurrentAccountFriendCommand(session *gameSession, op uin
 			if entry.Relation.State != accountfriend.Friend {
 				continue
 			}
-			characters, listErr := repositories.Character.ListByAccount(ctx, entry.Account.AccountID, repo.DefaultCharacterSlotLimit)
+			characters, listErr := repo.ListAccountCharacterMirrorStats(ctx, repositories.Character, entry.Account.AccountID, repo.DefaultCharacterSlotLimit, "server_group_id")
 			if listErr != nil {
 				return true, s.sendGameUpperFailure(session, op, 3)
 			}
@@ -154,7 +154,7 @@ func (s *Service) currentAccountFriendProjection(ctx context.Context, accountID 
 			pending = append(pending, currentAccountFriendPendingRow{Kind: kind, AdventureName: entry.Account.RepresentAccountName, Message: entry.Relation.Message, ExpiresUnix: uint32(expiry)})
 			continue
 		}
-		characters, err := repositories.Character.ListByAccount(ctx, entry.Account.AccountID, repo.DefaultCharacterSlotLimit)
+		characters, err := repo.ListAccountCharacterMirrorStats(ctx, repositories.Character, entry.Account.AccountID, repo.DefaultCharacterSlotLimit, "server_group_id", repo.CharacterGrowTypeStatKey)
 		if err != nil {
 			return nil, nil, err
 		}

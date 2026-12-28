@@ -192,7 +192,7 @@ func TestHandlerSkillCommandAllDefaultAcksOneByte(t *testing.T) {
 	}
 }
 
-func TestHandlerSkillCommandCustomizingBlocksUnparsableBody(t *testing.T) {
+func TestHandlerSkillCommandCustomizingRejectsUnparsableBodyWithAck(t *testing.T) {
 	ctx := context.Background()
 	repos := seededSkillOwnerRepositories(t, ctx)
 	got, err := NewHandler().Handle(ctx, alignedcmd.Request{
@@ -205,8 +205,8 @@ func TestHandlerSkillCommandCustomizingBlocksUnparsableBody(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !got.Handled || got.ResponseAllowed || len(got.UpperResponses) != 0 {
-		t.Fatalf("result = %+v, want a blocked ACK", got)
+	if !got.Handled || !got.ResponseAllowed || len(got.UpperResponses) != 1 || !reflect.DeepEqual(got.UpperResponses[0].Body, []byte{0, 0xfa}) {
+		t.Fatalf("result = %+v, want a failure ACK", got)
 	}
 }
 

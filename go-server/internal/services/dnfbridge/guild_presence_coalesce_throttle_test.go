@@ -128,7 +128,7 @@ func TestGuildMembershipRefreshCoalescesBurstWithinWindow(t *testing.T) {
 	s.guildPresenceCoalesceDelay = 120 * time.Millisecond
 
 	peer := peers[0]
-	peer.guild.memberListRequested = true
+	s.markCurrentGuildMemberListRequested(peer, 140)
 	conn := peer.conn.(*bufferConn)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

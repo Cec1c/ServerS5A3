@@ -4,8 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sync"
 
 	dnfpvf "longheng.io/server/internal/modules/dnf/pvf"
+	platformpvf "longheng.io/server/internal/platform/pvf"
 )
 
 const (
@@ -20,6 +22,25 @@ var (
 	ErrMonsterExperienceSectionShape   = errors.New("dnf monster experience PVF section shape is invalid")
 	ErrMonsterExperienceLookup         = errors.New("dnf monster experience PVF lookup is absent")
 )
+
+type monsterExperienceSourceFlight struct {
+	archive *platformpvf.Archive
+	done    chan struct{}
+	value   *MonsterExperienceSources
+	err     error
+}
+
+// Keep one immutable parsed source for the current archive. Historical
+// archives are released when a newer archive is loaded. Parsing happens after
+// dropping the mutex, and concurrent callers for the same archive share one
+// in-flight parse.
+var monsterExperienceSourceCache struct {
+	sync.Mutex
+	archive *platformpvf.Archive
+	hasVal  bool
+	value   *MonsterExperienceSources
+	flight  *monsterExperienceSourceFlight
+}
 
 // MonsterExperienceSourceSnapshot reports only typed PVF source coverage. It
 // does not claim that the current server's award formula has been reconstructed.
@@ -92,6 +113,54 @@ func LoadMonsterExperienceSources(source dnfpvf.Source) (*MonsterExperienceSourc
 	if source == nil {
 		return nil, ErrMonsterExperienceSourceRequired
 	}
+	if archive, ok := source.(*platformpvf.Archive); ok && archive != nil {
+		for {
+			monsterExperienceSourceCache.Lock()
+			if monsterExperienceSourceCache.hasVal && monsterExperienceSourceCache.archive == archive {
+				result := monsterExperienceSourceCache.value
+				monsterExperienceSourceCache.Unlock()
+				return result, nil
+			}
+			if flight := monsterExperienceSourceCache.flight; flight != nil {
+				sameArchive := flight.archive == archive
+				monsterExperienceSourceCache.Unlock()
+				<-flight.done
+				if sameArchive {
+					return flight.value, flight.err
+				}
+				continue
+			}
+			flight := &monsterExperienceSourceFlight{archive: archive, done: make(chan struct{})}
+			monsterExperienceSourceCache.flight = flight
+			monsterExperienceSourceCache.Unlock()
+
+			result, err := func() (result *MonsterExperienceSources, err error) {
+				defer func() {
+					if recovered := recover(); recovered != nil {
+						err = fmt.Errorf("load monster experience sources panic: %v", recovered)
+					}
+					monsterExperienceSourceCache.Lock()
+					flight.value, flight.err = result, err
+					if err == nil {
+						monsterExperienceSourceCache.archive = archive
+						monsterExperienceSourceCache.value = result
+						monsterExperienceSourceCache.hasVal = true
+					}
+					if monsterExperienceSourceCache.flight == flight {
+						monsterExperienceSourceCache.flight = nil
+					}
+					close(flight.done)
+					monsterExperienceSourceCache.Unlock()
+				}()
+				return loadMonsterExperienceSources(source)
+			}()
+			return result, err
+		}
+	}
+	return loadMonsterExperienceSources(source)
+}
+
+func loadMonsterExperienceSources(source dnfpvf.Source) (*MonsterExperienceSources, error) {
 	monsterDocument, err := readDocument(source, MonsterExperienceTablePath)
 	if err != nil {
 		return nil, err

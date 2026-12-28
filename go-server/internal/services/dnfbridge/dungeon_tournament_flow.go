@@ -1529,7 +1529,7 @@ func (s *Service) completeCurrentTournamentResultLocked(
 	if session == nil || runtime == nil || runtime.Tournament == nil || runtime.Session == nil {
 		return nil
 	}
-	scene, ok := runtime.Session.Scene()
+	scene, ok := runtime.Session.RuntimeScene()
 	if !ok {
 		s.logGameEvent(session, "game-dungeon-tournament-clear-intent-deferred",
 			"char_id", session.selectedCharacterID,

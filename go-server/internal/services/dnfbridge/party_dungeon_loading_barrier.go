@@ -1070,7 +1070,7 @@ func (s *Service) sendPendingPostStartMapPlayerPlacement(session *gameSession, s
 	if snapshotPartyDungeonLoadingOwner(session).runtime != pending.Runtime {
 		return nil
 	}
-	scene, ok := pending.Runtime.Session.Scene()
+	scene, ok := pending.Runtime.Session.RuntimeScene()
 	if !ok {
 		s.logGameEvent(session, "game-party-dungeon-post-start-map-placement-skipped",
 			"conn_id", session.connID,

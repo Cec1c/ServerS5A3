@@ -94,12 +94,16 @@ func parseCurrentPVPMakeRoomRequest(body []byte) (currentPVPMakeRoomRequest, err
 	if request.specialBattleMode, err = readByte(); err != nil {
 		return request, err
 	}
-	// sub_10AD640 special3 writes the PVF difficulty+1; other writers use zero.
+	// sub_10AD640 special3 writes the PVF difficulty+1; quest/default UI may send 0.
 	if request.specialBattleMode == 3 {
-		if len(body)-offset != 1 || body[offset] < 1 || body[offset] > 3 {
+		if len(body)-offset != 1 || body[offset] > 3 {
 			return request, fmt.Errorf("pvp dojo request has invalid difficulty")
 		}
-		request.dojoDifficulty = body[offset]
+		if body[offset] == 0 {
+			request.dojoDifficulty = 1
+		} else {
+			request.dojoDifficulty = body[offset]
+		}
 		offset++
 	} else if len(body)-offset == 1 && body[offset] == 0 {
 		offset++
@@ -169,6 +173,10 @@ func buildCurrentPVPRoomInfoBody(room *currentPVPRoom) []byte {
 func currentPVPBattleModeForMake(request currentPVPMakeRoomRequest) byte {
 	if request.specialBattleMode == 1 {
 		return 6
+	}
+	if request.specialBattleMode == 2 {
+		// Native APC AI matching duel (specialBattleMode=2 -> battleMode=9).
+		return 9
 	}
 	if request.specialBattleMode == 3 {
 		// Native sub_10AFA10 mode10 starts the PVF arcade round list.

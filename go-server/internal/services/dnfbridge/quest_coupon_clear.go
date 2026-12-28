@@ -382,16 +382,18 @@ func (s *Service) sendCurrentAwakeningCouponSnapshots(ctx context.Context, sessi
 	if err := s.sendGameUpperRawClass(session, uint16(dnfenum.CmdPacketSetUDPIPPort), body, 0); err != nil {
 		return err
 	}
-	state := buildCurrentFinishLoadingCharacterStateBody(result.Character, result.Skill.Points)
+	record, commands, err := s.channelCommittedSkills(ctx, session, result.Character, result.Skill)
+	if err != nil {
+		return err
+	}
+	state := buildCurrentFinishLoadingCharacterStateBody(result.Character, record.Points)
 	if len(state) != currentFinishLoadingCharacterStateBodySize {
 		return errCurrentFinishQuestAckShape
 	}
 	if err := s.sendGameUpperRawClass(session, currentDungeonCharacterStateMsgID, state, 0); err != nil {
 		return err
 	}
-	repositories, _ := s.repositoryGroup()
-	commands := s.loadSkillCommandProjection(ctx, repositories, result.Skill.CharacterID)
-	skillBody, _, err := buildCurrentSceneSkillInfoBody(result.Skill, result.Skill.Layouts[currentSkillInfoTreeIndex], commands)
+	skillBody, _, err := buildCurrentSceneSkillInfoBody(record, record.Layouts[dnfrepo.ActiveSkillTree(record)], commands)
 	if err != nil {
 		return err
 	}

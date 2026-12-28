@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"longheng.io/server/internal/modules/dnf/alignedcmd"
+	"longheng.io/server/internal/modules/dnf/inventory"
 	repo "longheng.io/server/internal/modules/dnf/repository"
 	"longheng.io/server/internal/modules/dnf/repository/memory"
 	platformpvf "longheng.io/server/internal/platform/pvf"
@@ -81,6 +83,17 @@ func mailTotals(t *testing.T, g repo.Group) map[int64]int64 {
 		}
 		for _, mail := range m.Mails {
 			for _, a := range mail.Attachments {
+				if a.Bind {
+					t.Fatalf("竞技场附件 %d 额外绑定", a.ItemID)
+				}
+				if a.ItemID == 10304532 || a.ItemID == 10304533 || a.ItemID == 100 || a.ItemID == 101 {
+					// 以结算附件为原堆栈，走退还罐使用的普通堆叠奖励入口。
+					inv := repo.InventoryRecord{CharacterID: id, Slots: map[string]repo.ItemStack{"0:121": {ItemID: a.ItemID, Count: a.Count, Bind: a.Bind, ExpireAt: a.ExpireAt}}}
+					merged, err := inventory.PlaceStackableReward(inv, alignedcmd.MagicBoxRewardItem{ItemID: a.ItemID, Kind: "stackable", SlotStart: 121, SlotEnd: 122, PVFPath: "fixture.stk"}, 2)
+					if err != nil || len(merged.Slots) != 1 || merged.Slots["0:121"].Count != a.Count+2 {
+						t.Fatalf("退还罐未与奖章%d合并: %+v %v", a.ItemID, merged.Slots, err)
+					}
+				}
 				total[a.ItemID] += a.Count
 			}
 		}

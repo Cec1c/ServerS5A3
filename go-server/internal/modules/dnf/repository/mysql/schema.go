@@ -146,6 +146,9 @@ func mysqlSchemaMigrations(options SchemaOptions) ([]string, error) {
 			quoteSQLIdentifier("aura_flag"),
 		))
 		statements = append(statements, fmt.Sprintf("ALTER TABLE %s MODIFY COLUMN %s SMALLINT NOT NULL DEFAULT -1", mysqlTable(database, tablePrefix, mysqlCharTable), quoteSQLIdentifier("skill_tree_index")))
+		for _, table := range []string{mysqlSkillStatesTable, mysqlSkillTreeStatesTable} {
+			statements = append(statements, "ALTER TABLE "+mysqlTable(database, tablePrefix, table)+" ADD COLUMN steel_paid_from INT NOT NULL DEFAULT 0")
+		}
 		skillTable := mysqlTable(database, tablePrefix, mysqlSkillTable)
 		statements = append(statements,
 			fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s INT NOT NULL DEFAULT 0", skillTable, quoteSQLIdentifier("total_sp")),

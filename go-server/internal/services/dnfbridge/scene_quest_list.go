@@ -195,11 +195,7 @@ func (s *Service) buildCurrentAcceptableQuestListBodyAndRecordForSession(
 			return nil, dnfrepo.QuestRecord{}, false, nil, false
 		}
 	}
-	eligibility := dnfquest.CharacterEligibility{
-		Level:    character.Level,
-		Job:      int(job),
-		GrowType: characterGrowTypeInt(character),
-	}
+	eligibility := dnfquest.EligibilityForCharacter(character, int(job), characterGrowTypeInt(character))
 	var policyErr error
 	eligibility, policyErr = dnfquest.WithWeddingEligibility(ctx, repos.Character, character, eligibility)
 	if policyErr != nil {

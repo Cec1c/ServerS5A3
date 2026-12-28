@@ -19,6 +19,7 @@ func TestPVPTrainingFinishKeepsDojoPageAndAddsTPWithoutReplacingLayouts(t *testi
 			g.townPositionSnapshot = currentTownPositionSnapshot{CharacterID: 19, TownID: 10, AreaID: 4, PositionValid: true}
 			g.townSceneReadyCharacterID = 19
 			result.QuestID, result.TPDelta = 2674, 2
+			result.PostCommitQuest = completedWindbellQuestRecord("19")
 			result.PostCommitCharacter.Job = "0"
 			result.PostCommitCharacter.Stats["grow_type"] = 37
 			result.PostCommitCharacter.Stats[pvp.DojoSkillModeKey] = int64(mode)

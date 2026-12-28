@@ -81,7 +81,7 @@ func (s *Service) applyCurrentDungeonRidableReportLocked(session *gameSession, i
 		!finishGates.State || !finishGates.Completion || !s.boundGameSessionCharacterCurrent(identity) {
 		return fmt.Errorf("current_committed_runtime_required")
 	}
-	scene, hasScene := r.Session.Scene()
+	scene, hasScene := r.Session.RuntimeScene()
 	room := r.Room.Snapshot()
 	run := r.Session.Snapshot().Run
 	if !hasScene || scene.Map.Map.ID <= 0 || scene.Coordinate != room.Coordinate || scene.Map.Map.ID != room.MapID ||

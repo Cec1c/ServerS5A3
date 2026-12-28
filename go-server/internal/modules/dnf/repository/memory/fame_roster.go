@@ -21,7 +21,7 @@ func (s *memoryCharStore) ListActiveFameCharacters(ctx context.Context, limit in
 	})
 	out := make([]repository.FameCharacterSummary, 0, min(len(snap), limit))
 	for _, ch := range snap {
-		if ch.Stats["delete_flag"] != 0 {
+		if ch.Stats["delete_flag"] != 0 || ch.Stats[repository.PVPPrivateCharacterKey] == 1 {
 			continue
 		}
 		growType := int(ch.Stats["grow_type"])

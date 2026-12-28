@@ -258,7 +258,7 @@ func (s *Service) planCurrentDungeonMonsterDropsWithLuckyRate(
 	if ownerActorObjectKey == 0 {
 		return nil, errDungeonDropActorMismatch
 	}
-	scene, ok := runtime.Session.Scene()
+	scene, ok := runtime.Session.RuntimeScene()
 	if !ok {
 		return nil, errDungeonWorldMapUnavailable
 	}
@@ -793,7 +793,7 @@ func (s *Service) planCurrentDungeonMonsterDropsWithLuckyRate(
 		definition := dungeonDropItemDefinition{ItemID: 0, Kind: dungeonDropItemStackable}
 		if !selected.gold {
 			var err error
-			definition, err = dropCatalog.ResolveItem(selected.itemID)
+			definition, err = dropCatalog.resolveNewMonsterDrop(selected.itemID)
 			if err != nil {
 				return nil, err
 			}

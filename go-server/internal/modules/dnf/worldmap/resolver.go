@@ -514,6 +514,29 @@ func (r *Resolver) Resolve(request ResolveRequest) (ResolvedMap, error) {
 	return r.resolveCandidates(request, candidates, source)
 }
 
+func (r *Resolver) resolveRuntime(request ResolveRequest) (ResolvedMap, error) {
+	candidates, source, err := r.resolveCandidateSet(request)
+	if err != nil {
+		return ResolvedMap{}, err
+	}
+	candidates = uniqueIndexedMaps(candidates)
+	if len(candidates) != 1 {
+		ids := make([]int64, 0, len(candidates))
+		for _, candidate := range candidates {
+			ids = append(ids, r.table.maps[candidate.mapPos].ID)
+		}
+		return ResolvedMap{}, fmt.Errorf(
+			"%w: dungeon=%d maze=%d coordinate=(%d,%d) map_ids=%v",
+			ErrMapAmbiguous, request.DungeonID, request.MazeIndex, request.X, request.Y, ids,
+		)
+	}
+	value, readErr := r.table.readMapRuntime(candidates[0].mapPos)
+	if readErr != nil {
+		return ResolvedMap{}, readErr
+	}
+	return ResolvedMap{Map: value, Source: source, SpecificationType: candidates[0].specificationType}, nil
+}
+
 // ResolveLayered resolves exactly one PVF-declared layered map at a maze
 // coordinate. layerIndex is positional in the specification's MapIDs list;
 // directory ownership and filename-coordinate fallbacks are deliberately not
@@ -670,6 +693,10 @@ func explicitLayeredSpecificationsAt(maze Maze, coordinate RoomCoordinate) []Map
 }
 
 func (r *Resolver) ResolveCandidates(request ResolveRequest) ([]ResolvedMap, error) {
+	return r.resolveCandidatesRuntime(request, false)
+}
+
+func (r *Resolver) resolveCandidatesRuntime(request ResolveRequest, runtime bool) ([]ResolvedMap, error) {
 	candidates, source, err := r.resolveCandidateSet(request)
 	if err != nil {
 		return nil, err
@@ -678,6 +705,9 @@ func (r *Resolver) ResolveCandidates(request ResolveRequest) ([]ResolvedMap, err
 	out := make([]ResolvedMap, 0, len(candidates))
 	for _, candidate := range candidates {
 		value, readErr := r.table.readMap(candidate.mapPos)
+		if runtime {
+			value, readErr = r.table.readMapRuntime(candidate.mapPos)
+		}
 		if readErr != nil {
 			return nil, readErr
 		}
@@ -779,6 +809,10 @@ type MapPoolRequest struct {
 }
 
 func (r *Resolver) PoolCandidates(request MapPoolRequest) ([]Map, error) {
+	return r.poolCandidatesRuntime(request, false)
+}
+
+func (r *Resolver) poolCandidatesRuntime(request MapPoolRequest, runtime bool) ([]Map, error) {
 	index, err := r.mazeIndex(request.DungeonID, request.MazeIndex)
 	if err != nil {
 		return nil, err
@@ -793,6 +827,9 @@ func (r *Resolver) PoolCandidates(request MapPoolRequest) ([]Map, error) {
 	out := make([]Map, 0, len(refs))
 	for _, ref := range refs {
 		value, readErr := r.table.readMap(ref.mapPos)
+		if runtime {
+			value, readErr = r.table.readMapRuntime(ref.mapPos)
+		}
 		if readErr != nil {
 			return nil, readErr
 		}

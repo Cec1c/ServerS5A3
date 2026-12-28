@@ -17,17 +17,17 @@ func TestMySQLSkillTreeColdLoadAndScopedFieldSave(t *testing.T) {
 		{values: []any{"31", 100, 60, 10, 8, 10, nil}},
 		{values: []any{true, 1, 100, 80, 10, 10, 10}},
 	}, rowsets: []fakeSQLRows{
-		{rows: []fakeSQLRow{{values: []any{int64(46), 3, true}}}},
+		{rows: []fakeSQLRow{{values: []any{int64(46), 3, true, 2}}}},
 		{rows: []fakeSQLRow{{values: []any{0, 4, uint16(46)}}, {values: []any{1, 5, uint16(46)}}}},
 		{rows: []fakeSQLRow{{values: []any{int64(46), time.Unix(1234, 0)}}}},
-		{rows: []fakeSQLRow{{values: []any{int64(46), 2, true}}}},
+		{rows: []fakeSQLRow{{values: []any{int64(46), 2, true, 0}}}},
 	}}
 	repos := newTestMySQLGroup(t, sqlDB)
 	loaded, found, err := repos.Skill.Load(context.Background(), "31")
 	if err != nil || !found {
 		t.Fatalf("冷加载: found=%t err=%v", found, err)
 	}
-	if !loaded.Trees.Expanded || loaded.Trees.Active != 1 || loaded.Skills[46].Level != 3 || loaded.Trees.Other.Skills[46].Level != 2 || loaded.Points.RemainingSP != 60 || loaded.Trees.Other.Points.RemainingSP != 80 || loaded.Layouts[0][4] != 46 || loaded.Layouts[1][5] != 46 || loaded.Cooldowns[46].Unix() != 1234 {
+	if loaded.Skills[46].SteelPaidFrom != 2 || loaded.Trees.Other.Skills[46].SteelPaidFrom != 0 || !loaded.Trees.Expanded || loaded.Trees.Active != 1 || loaded.Skills[46].Level != 3 || loaded.Trees.Other.Skills[46].Level != 2 || loaded.Points.RemainingSP != 60 || loaded.Trees.Other.Points.RemainingSP != 80 || loaded.Layouts[0][4] != 46 || loaded.Layouts[1][5] != 46 || loaded.Cooldowns[46].Unix() != 1234 {
 		t.Fatalf("独立页持久化映射: %+v", loaded)
 	}
 	cloned := repo.CloneSkill(loaded)

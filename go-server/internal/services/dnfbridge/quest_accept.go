@@ -177,11 +177,7 @@ func (s *Service) handleCurrentAcceptQuest(session *gameSession, body []byte) er
 	if err != nil {
 		return fmt.Errorf("create quest owner: %w", err)
 	}
-	eligibility, err := catalog.WithEpicRoadEvent350Eligibility(dnfquest.CharacterEligibility{
-		Level:    character.Level,
-		Job:      int(job),
-		GrowType: characterGrowTypeInt(character),
-	}, s.currentEpicRoadActivityAvailable())
+	eligibility, err := catalog.WithEpicRoadEvent350Eligibility(dnfquest.EligibilityForCharacter(character, int(job), characterGrowTypeInt(character)), s.currentEpicRoadActivityAvailable())
 	if err != nil {
 		return fmt.Errorf("epic350 quest policy: %w", err)
 	}

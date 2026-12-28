@@ -52,7 +52,7 @@ func TestRealPVFExpertJobStoreRejectsUnavailableAndNPCPositions(t *testing.T) {
 		x, y    int16
 		failure byte
 	}
-	points := []point{{"outside-map", -30000, -30000, 19}}
+	points := []point{{"outside-map", -30000, -30000, 191}}
 	for _, npc := range m.NPCs {
 		for i := 0; i+3 < len(m.VirtualMovableArea); i += 4 {
 			r := m.VirtualMovableArea[i : i+4]

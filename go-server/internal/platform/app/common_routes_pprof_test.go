@@ -6,6 +6,7 @@ import (
 	"longheng.io/server/internal/platform/httpx"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 )
@@ -96,5 +97,38 @@ func TestPprofSamplingRealHTTPWriteTimeout(t *testing.T) {
 		if err != nil || resp.StatusCode != 200 || len(body) == 0 {
 			t.Fatal(path, resp.StatusCode, len(body), err)
 		}
+	}
+}
+
+func TestPprofHeapAllocGuardAllowsOnlyOneConcurrentProfile(t *testing.T) {
+	guard := &pprofConcurrencyGuard{}
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var startedOnce sync.Once
+	h := guard.wrap(func(w http.ResponseWriter, _ *http.Request) {
+		startedOnce.Do(func() { close(started) })
+		<-release
+		w.WriteHeader(http.StatusOK)
+	})
+	firstDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		w := httptest.NewRecorder()
+		h(w, httptest.NewRequest(http.MethodGet, "/debug/pprof/heap", nil))
+		firstDone <- w
+	}()
+	<-started
+	second := httptest.NewRecorder()
+	h(second, httptest.NewRequest(http.MethodGet, "/debug/pprof/allocs", nil))
+	if second.Code != http.StatusTooManyRequests {
+		t.Fatalf("second profile status=%d, want %d", second.Code, http.StatusTooManyRequests)
+	}
+	close(release)
+	if first := <-firstDone; first.Code != http.StatusOK {
+		t.Fatalf("first profile status=%d", first.Code)
+	}
+	third := httptest.NewRecorder()
+	h(third, httptest.NewRequest(http.MethodGet, "/debug/pprof/heap", nil))
+	if third.Code != http.StatusOK {
+		t.Fatalf("profile after release status=%d", third.Code)
 	}
 }

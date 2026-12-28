@@ -8,6 +8,7 @@ import (
 	"longheng.io/server/internal/modules/dnf/repository/mysql"
 	"strings"
 	"testing"
+	"time"
 
 	platformdb "longheng.io/server/internal/platform/db"
 )
@@ -60,6 +61,38 @@ func TestMemoryCharacterSettlementCommitsAllAggregates(t *testing.T) {
 	if character.Level != 3 || quest.States[3145].Status != "completed" || skill.Points.TotalSP != 130 ||
 		inventory.Slots["0:1"].ItemID != 8474 || equipment.Entries["0"].ItemID != 1001 {
 		t.Fatalf("settlement did not commit all aggregates: character=%+v quest=%+v skill=%+v inventory=%+v equipment=%+v", character, quest, skill, inventory, equipment)
+	}
+}
+
+func TestMemoryCharacterSettlementExposesMailboxWithoutSettings(t *testing.T) {
+	ctx := context.Background()
+	repos := NewMemoryGroup()
+	seedCharacterSettlement(t, ctx, repos)
+	uow := &memoryCharacterSettlementUnitOfWork{
+		character: repos.Character,
+		quests:    repos.Quest,
+		skills:    repos.Skill,
+		inventory: repos.Inventory,
+		equipment: repos.Equipment,
+		mailbox:   repos.Mailbox,
+	}
+	err := uow.WithinCharacterSettlement(ctx, "77", func(tx repository.Group) error {
+		_, err := repository.AppendSystemMail(ctx, tx.Mailbox, repository.SystemMailDelivery{
+			RecipientCharacterID: "77",
+			Source:               "memory-mailbox-scope",
+			CompletionKey:        "memory-mailbox-scope:77",
+			Title:                "memory mailbox",
+			Attachments:          []repository.MailAttachment{{ItemID: 1, Count: 1}},
+			CreatedAt:            time.Now().UTC(),
+		})
+		return err
+	})
+	if err != nil {
+		t.Fatalf("mailbox-only settlement failed: %v", err)
+	}
+	mailbox, found, err := repos.Mailbox.Load(ctx, "77")
+	if err != nil || !found || len(mailbox.Mails) != 1 {
+		t.Fatalf("mailbox settlement was not committed: found=%t mailbox=%+v err=%v", found, mailbox, err)
 	}
 }
 

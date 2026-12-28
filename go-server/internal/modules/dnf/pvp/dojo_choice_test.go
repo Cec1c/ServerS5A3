@@ -40,6 +40,10 @@ func TestPVPTrainingChoiceCopyOnlyActivePageAndIgnoreReplay(t *testing.T) {
 			if err := ApplyDojoSkillChoice(ctx, r, c.AccountID, c.CharacterID, choice, time.Now()); err != nil {
 				t.Fatal(err)
 			}
+			saved, found, err := r.Character.Load(ctx, c.CharacterID)
+			if err != nil || !found || DojoSkillMode(saved) != choice || (saved.Stats[DojoSkillCopiedKey] == 1) != (choice == 1) {
+				t.Fatal("选择与复制标记不符", err)
+			}
 			after, _, _ := r.Skill.Load(ctx, c.CharacterID)
 			actualPK, err := skillcmd.PreparePVPSkills(ctx, r, c.AccountID, c.CharacterID)
 			if err != nil || !reflect.DeepEqual(actualPK.Skills, pk.Skills) || !reflect.DeepEqual(actualPK.Layouts, pk.Layouts) {
@@ -61,6 +65,11 @@ func TestPVPTrainingChoiceCopyOnlyActivePageAndIgnoreReplay(t *testing.T) {
 			if err := r.Skill.Save(ctx, after); err != nil {
 				t.Fatal(err)
 			}
+			// 即便历史模式被重置，复制标记也须单独防重放。
+			delete(saved.Stats, DojoSkillModeKey)
+			if err := r.Character.Save(ctx, saved); err != nil {
+				t.Fatal(err)
+			}
 			if err := ApplyDojoSkillChoice(ctx, r, c.AccountID, c.CharacterID, 1, time.Now()); err != nil {
 				t.Fatal(err)
 			}
@@ -69,5 +78,26 @@ func TestPVPTrainingChoiceCopyOnlyActivePageAndIgnoreReplay(t *testing.T) {
 				t.Fatal("重放复制覆盖了后续刷图修改")
 			}
 		})
+	}
+}
+
+func TestEffectiveDojoSkillModeUsesOnlyOwnTrainingChain(t *testing.T) {
+	for _, private := range []int64{0, 1} {
+		c := repo.CharacterRecord{Stats: map[string]int64{DojoSkillModeKey: 2, PrivateCharacterKey: private}}
+		q := repo.QuestRecord{Progress: map[int64]repo.QuestState{}}
+		for id := int64(2670); id <= 2678; id++ {
+			if (id >= 2675) != (private == 1) {
+				q.Progress[id] = repo.QuestState{Status: "completed"}
+			}
+		}
+		if ArcadeTrainingCompleted(c, q) || EffectiveDojoSkillMode(c, q) != 0 {
+			t.Fatal("错误链解锁训练", private)
+		}
+		for id := int64(2670); id <= 2678; id++ {
+			q.Progress[id] = repo.QuestState{Status: "completed"}
+		}
+		if !ArcadeTrainingCompleted(c, q) || EffectiveDojoSkillMode(c, q) != 2 {
+			t.Fatal("已完成角色未恢复选择", private)
+		}
 	}
 }

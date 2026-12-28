@@ -31,10 +31,14 @@ var (
 	ErrLevelTooLow        = errors.New("expert job level is too low")
 	ErrExtractorInvalid   = errors.New("expert job extractor is invalid")
 	ErrExtractionInvalid  = errors.New("expert job extraction target is invalid")
-	ErrMachineEndurance   = errors.New("expert job machine has no endurance")
-	ErrMachineInvalid     = errors.New("expert job machine state is invalid")
-	ErrMachineGradeTooLow = errors.New("expert job machine grade is too low")
-	ErrInsufficientGold   = errors.New("expert job gold is insufficient")
+	ErrMachineEndurance     = errors.New("expert job machine has no endurance")
+	ErrMachineInvalid       = errors.New("expert job machine state is invalid")
+	ErrMachineGradeTooLow   = errors.New("expert job machine grade is too low")
+	ErrInsufficientGold     = errors.New("expert job gold is insufficient")
+	ErrOwnerGoldOverflow    = errors.New("expert job store owner gold exceeds limit")
+	ErrStoreChargeTooHigh   = errors.New("expert job store charge exceeds limit")
+	ErrStoreAlreadyOpen     = errors.New("expert job store is already open")
+	ErrEnchantTargetInvalid = errors.New("expert job enchant target is invalid")
 )
 
 type randomSource interface {
@@ -388,7 +392,17 @@ func (c *Catalog) PlanCompoundWithLearned(jobType byte, experience int64, recipe
 	return plan, nil
 }
 
+type AmplifyState byte
+
+const (
+	AmplifyNone AmplifyState = iota
+	AmplifyUnidentified
+	AmplifyPurified
+)
+
 type EquipmentMetadata struct {
+	AmplifyState                AmplifyState
+	AmplifyLevel                int
 	Rarity, Level, Grade, State int
 	SellGold                    int64
 	AttachType                  string

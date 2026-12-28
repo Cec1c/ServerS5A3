@@ -80,8 +80,14 @@ func (v *currentRaidProfileSendView) plan(
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if v.characterID != characterID || v.generation != generation ||
-		v.account != account || v.raidKey != state.RaidKey || v.scene != scene {
+		v.account != account || v.raidKey != state.RaidKey {
 		v.resetLocked(characterID, generation, account, state.RaidKey, scene)
+	} else if v.scene != scene {
+		// NOTI 752 populates the persistent client category1 raid profile cache
+		// and survives dungeon transitions; only scene-bound mode8 auxiliary
+		// actors reset when sceneBootstrapActorGeneration advances.
+		v.scene = scene
+		v.appearances = nil
 	}
 	first := v.profiles == nil
 	profiles := make(map[uint16]string)
@@ -120,7 +126,7 @@ func (v *currentRaidProfileSendView) markProfiles(
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if v.characterID != characterID || v.generation != generation ||
-		v.account != account || v.raidKey != state.RaidKey || v.scene != scene {
+		v.account != account || v.raidKey != state.RaidKey {
 		return
 	}
 	if v.profiles == nil {
@@ -280,22 +286,41 @@ func (s *Service) deferSameSceneRaidAppearance(viewer *gameSession, actorID uint
 }
 
 func (s *Service) sendCurrentRaidProfileDelta(session *gameSession, state runtimeRaidState, batch *currentCrossSceneProfileBatch, actors map[uint16]bool, deferActor uint16) error {
+	return s.sendCurrentRaidProfileDeltaWithOptions(session, state, batch, actors, deferActor, false, true)
+}
+
+func (s *Service) sendCurrentRaidProfileDeltaWithOptions(session *gameSession, state runtimeRaidState, batch *currentCrossSceneProfileBatch, actors map[uint16]bool, deferActor uint16, directoryPreview bool, includeAppearance bool) error {
 	_, viewerAccount, viewerCurrent, viewerOK, err := batch.viewerAccess(session)
 	if err != nil {
 		return raidProfilePreparationError(err)
 	}
 	visible := func() bool {
-		return viewerOK && viewerCurrent() && session.loginPacketSeen && session.accountFromToken &&
-			viewerAccount == s.accountIDForSession(session) && s.currentRaidInfoContextVisible(session, state)
+		if !viewerOK || !viewerCurrent() || !session.loginPacketSeen || !session.accountFromToken ||
+			viewerAccount != s.accountIDForSession(session) {
+			return false
+		}
+		if directoryPreview {
+			return s.currentRaidDirectoryViewContextVisible(session, state)
+		}
+		return s.currentRaidInfoContextVisible(session, state)
 	}
 	if !visible() {
 		return nil
 	}
-	appearanceSignatures := s.currentRaidProfileAppearanceSignatures(state, actors)
+	// Never inject mode8 auxiliary CUser actors for directory previews, explicit
+	// roster-only queries, or viewers currently inside an active dungeon.
+	sendAppearance := includeAppearance && !directoryPreview && !sessionInDungeon(session)
+	var appearanceSignatures map[uint16]string
+	if sendAppearance {
+		appearanceSignatures = s.currentRaidProfileAppearanceSignatures(state, actors)
+	}
 	profileMembers, appearanceMembers := session.raidProfileView.plan(
 		state, session.selectedCharacterID, session.characterGeneration, s.accountIDForSession(session),
 		session.sceneBootstrapActorGeneration, appearanceSignatures, actors,
 	)
+	if !sendAppearance {
+		appearanceMembers = nil
+	}
 	if len(profileMembers) == 0 && len(appearanceMembers) == 0 {
 		return nil
 	}

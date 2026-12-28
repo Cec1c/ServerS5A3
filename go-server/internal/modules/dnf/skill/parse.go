@@ -61,6 +61,13 @@ func parseSkill(job byte, id uint16, skillPath string, doc *dnfpvf.Document, swo
 		Icon:                        firstText(doc, "icon", "icon path"),
 		Scalars:                     scalars(doc),
 	}
+	if _, exists := doc.Section("steel learning skill"); exists {
+		values := intValues(doc, "steel learning skill")
+		if len(values) != 4 {
+			return Skill{}, fmt.Errorf("%s: invalid steel learning skill", skillPath)
+		}
+		definition.SteelLearning = SteelLearning{Enabled: values[0] == 1, Reserved: values[1], SPPercent: values[2], RequiredLevelOffset: values[3]}
+	}
 	if definition.Name == "" {
 		definition.Name = definition.Path
 	}

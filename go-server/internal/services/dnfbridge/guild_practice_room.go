@@ -117,28 +117,51 @@ func prepareCurrentGuildPracticeRoomTargets(owner *currentGuildPracticeRun, room
 }
 
 func currentGuildPracticeMapProjection(m worldmap.Map) (area, mirror int64, err error) {
+	if m.AgitPracticeMalformed {
+		return 0, 0, guild.ErrPracticeCatalog
+	}
 	area = -1 // native maps without a placement area have no slots
-	seen := make(map[string]bool)
-	for _, section := range m.SourceSections {
-		name := strings.ToLower(strings.TrimSpace(section.Name))
-		if name != "agitwar area index" && name != "agit obejcts xpos reverse" {
-			continue
-		}
-		if seen[name] || len(section.Tokens) != 1 || section.Tokens[0].Kind != pvf.TokenInt {
+	if m.AgitwarAreaIndex != nil {
+		if *m.AgitwarAreaIndex < 0 || *m.AgitwarAreaIndex > 7 {
 			return 0, 0, guild.ErrPracticeCatalog
 		}
-		seen[name] = true
-		value := section.Tokens[0].Int
-		if name == "agitwar area index" {
-			if value < 0 || value > 7 {
+		area = *m.AgitwarAreaIndex
+	}
+	if m.AgitObjectsXPosReverse != nil {
+		if *m.AgitObjectsXPosReverse < 0 || *m.AgitObjectsXPosReverse > 32767 {
+			return 0, 0, guild.ErrPracticeCatalog
+		}
+		mirror = *m.AgitObjectsXPosReverse
+	}
+	// Tests and callers that construct Map values directly predate the parser
+	// scalars. Keep their validated raw-section behavior as a compatibility
+	// fallback while production parsed maps take the scalar path above.
+	if m.AgitwarAreaIndex == nil || m.AgitObjectsXPosReverse == nil {
+		seen := make(map[string]bool, 2)
+		for _, section := range m.SourceSections {
+			name := strings.ToLower(strings.TrimSpace(section.Name))
+			if name != "agitwar area index" && name != "agit obejcts xpos reverse" {
+				continue
+			}
+			if seen[name] {
 				return 0, 0, guild.ErrPracticeCatalog
 			}
-			area = value
-		} else {
-			if value < 0 || value > 32767 {
+			seen[name] = true
+			if len(section.Tokens) != 1 || section.Tokens[0].Kind != pvf.TokenInt {
 				return 0, 0, guild.ErrPracticeCatalog
 			}
-			mirror = value
+			value := section.Tokens[0].Int
+			if name == "agitwar area index" && m.AgitwarAreaIndex == nil {
+				if value < 0 || value > 7 {
+					return 0, 0, guild.ErrPracticeCatalog
+				}
+				area = value
+			} else if name == "agit obejcts xpos reverse" && m.AgitObjectsXPosReverse == nil {
+				if value < 0 || value > 32767 {
+					return 0, 0, guild.ErrPracticeCatalog
+				}
+				mirror = value
+			}
 		}
 	}
 	return area, mirror, nil

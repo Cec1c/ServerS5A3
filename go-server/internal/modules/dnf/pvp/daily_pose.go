@@ -32,6 +32,7 @@ func advanceDailyStreak(stats map[string]int64, tier int, mission Mission, win b
 }
 
 type WinPose struct {
+	SyncGrade                          GradeSync
 	MatchKey                           string
 	MissionID                          uint16
 	Pose                               byte
@@ -109,6 +110,26 @@ func RecordWinPose(ctx context.Context, repos repo.Group, c *Catalog, accountID,
 					stats[dailyKey(tier, "progress")] = int64(row.Progress)
 					result.Rows[tier] = row
 					result.ChangedRows = []Row{row}
+					before, grade := stats[ExperienceKey], uint32(stats[GradeKey])
+					advanced, reached, err := c.rewardDailyExperience(stats, tier, row)
+					if err != nil {
+						return err
+					}
+					result.PrivateConvertAdvanced = advanced
+					result.PrivateConvertJustReached = reached
+					target := c.PrivateConvertTarget
+					if target == 0 {
+						target = DefaultPrivateConvertTarget
+					}
+					result.PrivateConvertCur = clampPrivateConvertProgress(stats, target)
+					result.PrivateConvertMax = target
+					result.ExperienceDelta = stats[ExperienceKey] - before
+					result.BeforeGrade = &grade
+					if stats[GradeKey] != int64(grade) && pose.SyncGrade != nil {
+						if err := pose.SyncGrade(ctx, tx, result.Character, pose.ReportedAt); err != nil {
+							return err
+						}
+					}
 				}
 				stats[dailyKey(tier, "pose_mask")] = mask
 				for i := 0; i < 4; i++ {

@@ -51,6 +51,7 @@ var gameAlignedRegistry = alignedcmd.NewRegistry(
 // handleAlignedGameCommand 把协议号已对齐、但尚未落业务实现的命令归入模块边界。
 // 当前只记录分流证据，不伪造成功 ACK；具体回包必须等对应模块按 EXE/日志补齐。
 func (s *Service) handleAlignedGameCommand(session *gameSession, cmd byte, typ uint16, body []byte) (bool, error) {
+	quickSwap := cmd == byte(dnfenum.GameCmdCommand) && typ == uint16(dnfenum.CmdPacketMoveItemspace) && s.consumeQuickSwapTarget(session, body)
 	// The current client sends the returnee NPC gift as command=1/type=812.
 	// Keep this exact wire-command guard ahead of every generic asset path so
 	// type 812 remains inert for notice/other command classes.
@@ -183,6 +184,11 @@ func (s *Service) handleAlignedGameCommand(session *gameSession, cmd byte, typ u
 	if handled, err := s.observeCurrentP2pHolePunchingReport(session, typ, body); handled || err != nil {
 		return handled, err
 	}
+	if cmd == byte(dnfenum.GameCmdCommand) {
+		if handled, err := s.rejectCurrentDungeonSkillMutation(session, typ, body); handled || err != nil {
+			return handled, err
+		}
+	}
 	repos, _ := s.repositoryGroup()
 	accountID := s.accountIDForSession(session)
 	if dnfenum.CmdPacket(typ) == dnfenum.CmdPacketMailboxOpen {
@@ -214,33 +220,46 @@ func (s *Service) handleAlignedGameCommand(session *gameSession, cmd byte, typ u
 		}
 	}
 
-	if typ == uint16(dnfenum.CmdPacketChangeSkillslot) || typ == uint16(dnfenum.CmdPacketBuySkill) || typ == uint16(dnfenum.CmdPacketSkillInit) || typ == uint16(dnfenum.CmdPacketChangeAnotherSkillTree) {
+	op := dnfenum.CmdPacket(typ)
+	commandEdit := op == dnfenum.CmdPacketSkillCommandCustomizing || op == dnfenum.CmdPacketSkillCommandAllDefault
+	pageInBody := op == dnfenum.CmdPacketChangeSkillslot || op == dnfenum.CmdPacketBuySkill || op == dnfenum.CmdPacketSkillInit
+	if pageInBody || op == dnfenum.CmdPacketChangeAnotherSkillTree || commandEdit {
 		dojo, dojoErr := s.currentPVPDojoSkillsActive(session)
 		if dojoErr != nil {
+			if commandEdit {
+				s.logWarn("load dojo command mode", "error", dojoErr)
+				return true, s.sendGameUpperFailure(session, typ, 0xfa)
+			}
 			return true, dojoErr
 		}
 		if dojo || isPVPChannel(session.channel) {
 			s.pvpMu.Lock()
 			inRoom := session.pvpRoom != nil
+			started := inRoom && session.pvpRoom.started
 			s.pvpMu.Unlock()
-			// 房内也允许调整技能位置：28只交换独立布局，学习/重置仍受限。
-			if inRoom && typ != uint16(dnfenum.CmdPacketChangeSkillslot) {
+			// 房内允许拖动，未开局可修改指令。失败也要应答以解除客户端等待。
+			if commandEdit && started {
+				return true, s.sendGameUpperFailure(session, typ, 0xfa)
+			}
+			if !commandEdit && (len(body) == 0 || inRoom && op != dnfenum.CmdPacketChangeSkillslot) {
 				return true, s.sendGameUpperFailure(session, typ, 1)
 			}
+			id := fmt.Sprint(session.selectedCharacterID)
 			ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
-			_, dojoErr = skillcmd.PreparePVPSkills(ctx, repos, accountID, fmt.Sprint(session.selectedCharacterID))
+			_, dojoErr = skillcmd.PreparePVPSkills(ctx, repos, accountID, id)
 			cancel()
 			if dojoErr != nil {
+				if commandEdit {
+					s.logWarn("prepare PVP skill commands", "error", dojoErr)
+					return true, s.sendGameUpperFailure(session, typ, 0xfa)
+				}
 				return true, dojoErr
 			}
-			if len(body) == 0 {
-				return true, s.sendGameUpperFailure(session, typ, 1)
-			}
-			// 原生训练页把请求页直接编码在首字节；正式PK切页260须按持久化活动页校验。
-			if dojo && typ != uint16(dnfenum.CmdPacketChangeAnotherSkillTree) {
-				repos = skillcmd.PVPRepositories(repos, accountID, fmt.Sprint(session.selectedCharacterID), body[0])
+			// 331 首字节是条目数，332 无包体。两者和 260 一样依赖持久化活动页。
+			if dojo && pageInBody {
+				repos = skillcmd.PVPRepositories(repos, accountID, id, body[0])
 			} else {
-				repos = skillcmd.PVPRepositories(repos, accountID, fmt.Sprint(session.selectedCharacterID))
+				repos = skillcmd.PVPRepositories(repos, accountID, id)
 			}
 		}
 	}
@@ -544,7 +563,8 @@ func (s *Service) handleAlignedGameCommand(session *gameSession, cmd byte, typ u
 			// just removed. The historical elapsed-time heuristic is ambiguous.
 			// Consume its old mirror record so it cannot affect the next action.
 			session.mirrorReequipAt = time.Time{}
-		} else {
+		} else if !quickSwap {
+			// 换装只跳过本次镜像判定，其余登录、槽位和装备校验不变。
 			mirrorReequipEcho = s.mirrorReequipEchoForOp19(session, body)
 		}
 		loginWearWindowOpen = s.equipLoginWearFamilyWindowOpenForOp19(session, body)

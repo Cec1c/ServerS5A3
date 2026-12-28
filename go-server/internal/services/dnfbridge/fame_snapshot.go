@@ -147,10 +147,19 @@ func (s *Service) loadFameExtras(ctx context.Context, id string) (repo.FameChara
 		}
 	}
 	if g.Inventory != nil {
-		inv, found, err := g.Inventory.Load(ctx, id)
-		readErr = errors.Join(readErr, err)
-		if err == nil && found {
-			b.CollectBoxSlots = inv.Slots
+		prefix := strconv.Itoa(int(dnfcollectbox.ListType)) + ":"
+		if reader, ok := g.Inventory.(repo.InventorySlotPrefixReader); ok {
+			slots, err := reader.LoadInventorySlotPrefix(ctx, id, prefix)
+			readErr = errors.Join(readErr, err)
+			if err == nil {
+				b.CollectBoxSlots = slots
+			}
+		} else {
+			inv, found, err := repo.LoadInventorySlots(ctx, g.Inventory, id)
+			readErr = errors.Join(readErr, err)
+			if err == nil && found {
+				b.CollectBoxSlots = inv.Slots
+			}
 		}
 	}
 	return b, readErr

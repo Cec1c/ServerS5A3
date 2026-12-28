@@ -153,7 +153,7 @@ func (s *Service) replayCurrentDungeonStoryProcDeathLocked(session *gameSession,
 	if runtime.bossDieCheckAccepted {
 		return s.completeCurrentDungeonBossDieCheckLocked(session, runtime, "story_proc_death_write_retry")
 	}
-	if scene, ok := runtime.Session.Scene(); ok {
+	if scene, ok := runtime.Session.RuntimeScene(); ok {
 		return s.completeCurrentDungeonOrdinaryFinalRoomAfterDeathLocked(session, runtime, scene, objectKey)
 	}
 	return nil

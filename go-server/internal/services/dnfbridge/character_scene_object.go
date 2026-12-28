@@ -3,6 +3,7 @@ package dnfbridge
 import (
 	"encoding/binary"
 
+	dnfpvp "longheng.io/server/internal/modules/dnf/pvp"
 	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 )
 
@@ -151,10 +152,14 @@ func buildCurrentSceneObjectRawState(character dnfrepo.CharacterRecord, hasChara
 	const actorLevelOffset = 0x0A
 	const actorSelfVisibleOffset = 0x2C
 	const actorOverheadIconOffset = 0x43
+	const privateCharacterOffset = 42
+	const pvpEntryQuestOffset = 43
 	raw := make([]byte, rawLen)
 	raw[actorReadyOffset] = 1
 	if hasCharacter {
 		raw[actorLevelOffset] = rosterLevel(character)
+		raw[privateCharacterOffset] = boolByte(dnfpvp.IsPrivateCharacter(character))
+		raw[pvpEntryQuestOffset] = boolByte(character.Roster.PVPEntryQuestCompleted)
 	}
 	raw[actorSelfVisibleOffset] = 1
 	binary.LittleEndian.PutUint32(raw[actorOverheadIconOffset:actorOverheadIconOffset+4], 0xFFFFFFFF)

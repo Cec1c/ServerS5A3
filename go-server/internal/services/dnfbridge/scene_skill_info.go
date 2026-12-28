@@ -29,7 +29,7 @@ type currentSceneSkillInfoProjection struct {
 // loadSkillCommandProjection reads the op331-persisted custom command vector.
 // A missing/unavailable store degrades to "no custom commands" (PVF defaults),
 // never to a blocked skill panel.
-func (s *Service) loadSkillCommandProjection(ctx context.Context, repos dnfrepo.Group, characterID string) map[uint16][]byte {
+func (s *Service) loadSkillCommandProjection(ctx context.Context, repos dnfrepo.Group, characterID string) skillcmd.SkillCommandsByTree {
 	settings, found, err := skillcmd.LoadSkillCommands(ctx, repos, characterID)
 	if err != nil {
 		if s != nil {
@@ -39,10 +39,10 @@ func (s *Service) loadSkillCommandProjection(ctx context.Context, repos dnfrepo.
 		}
 		return nil
 	}
-	if !found || len(settings.Commands) == 0 {
+	if !found || len(settings.Trees[0])+len(settings.Trees[1]) == 0 {
 		return nil
 	}
-	return settings.Commands
+	return settings.Trees
 }
 
 func (s *Service) buildCurrentSceneSkillInfoProjection(
@@ -132,8 +132,9 @@ func (s *Service) buildCurrentSceneSkillInfoProjection(
 		}
 		quickSkillIDs = append(quickSkillIDs, layout[storedSlot])
 	}
-	commandSkillIDs := make([]uint16, 0, len(commands))
-	for skillID := range commands {
+	activeCommands := commands[dnfrepo.ActiveSkillTree(record)]
+	commandSkillIDs := make([]uint16, 0, len(activeCommands))
+	for skillID := range activeCommands {
 		if state, ok := record.Skills[int64(skillID)]; ok && state.Enabled && state.Level > 0 {
 			commandSkillIDs = append(commandSkillIDs, skillID)
 		}

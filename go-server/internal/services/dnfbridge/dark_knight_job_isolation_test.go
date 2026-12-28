@@ -48,7 +48,7 @@ func TestDarkKnightIsolationOtherJobsKeepTwelveSlotsAndCustomCommands(t *testing
 				character := dnfrepo.CharacterRecord{CharacterID: "77", Job: strconv.Itoa(job)}
 				service := &Service{options: options{gameUpperBodyCodec: gameUpperBodyCodecPlain}}
 				command := []byte{0x40, 0x80}
-				body, quick, err := service.buildComboAwareCommittedSkillBody(context.Background(), character, record, map[uint16][]byte{118: command})
+				body, quick, err := service.buildComboAwareCommittedSkillBody(context.Background(), character, record, skillcmd.SkillCommandsByTree{0: {118: command}, 1: {118: command}})
 				if err != nil || len(quick) != 12 {
 					t.Fatalf("普通职业十二格投影失败：quick=%v err=%v", quick, err)
 				}

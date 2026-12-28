@@ -59,11 +59,10 @@ func TestCurrentRaidRetainedMemberQueryRestoresOnlyItsOwnClient(t *testing.T) {
 				raw := conn.write.Bytes()
 				profiles, appearances := currentRaidProfileAndAppearanceFrameCounts(t, raw)
 				if repeat == 0 {
-					if profiles != 1 || appearances != len(state.Members)-1 {
-						t.Fatalf("fresh connection profiles/appearances=%d/%d want=1/%d", profiles, appearances, len(state.Members)-1)
+					if profiles != 1 || appearances != 0 {
+						t.Fatalf("fresh connection profiles/appearances=%d/%d want=1/0", profiles, appearances)
 					}
 					raw = consumeCurrentRaidProfiles(t, raw, state)
-					raw, _ = consumeCurrentRaidAppearanceFrames(t, raw)
 				} else if profiles != 0 || appearances != 0 {
 					t.Fatalf("reopened connection repeated profiles/appearances=%d/%d", profiles, appearances)
 				}
@@ -80,16 +79,16 @@ func TestCurrentRaidRetainedMemberQueryRestoresOnlyItsOwnClient(t *testing.T) {
 					}
 				}
 			}
-			// Appearance changes remain independently resendable even though the
-			// unchanged profile table is suppressed.
+			// Raid info query intentionally skips synchronous mode8 appearance
+			// priming to avoid roster-open stalls; unchanged profiles stay suppressed.
 			invalidateCurrentCrossSceneAppearance(peer)
 			conn.write.Reset()
 			if err := s.handleOnlineRequestRaidInfo(fresh, req); err != nil {
 				t.Fatal(err)
 			}
 			profiles, appearances := currentRaidProfileAndAppearanceFrameCounts(t, conn.write.Bytes())
-			if profiles != 0 || appearances != 1 {
-				t.Fatalf("appearance revision profiles/appearances=%d/%d want=0/1", profiles, appearances)
+			if profiles != 0 || appearances != 0 {
+				t.Fatalf("appearance revision profiles/appearances=%d/%d want=0/0", profiles, appearances)
 			}
 			conn.write.Reset()
 			if err := s.handleOnlineRequestRaidInfo(fresh, req); err != nil {
