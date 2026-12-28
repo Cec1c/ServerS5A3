@@ -158,7 +158,7 @@ func (u *memoryCharacterSettlementUnitOfWork) withinSettlement(ctx context.Conte
 	var mailbox repository.MailboxRecord
 	var mailboxExists bool
 	var mailboxTx *memoryMailboxTransaction
-	if owner != nil && u.mailbox != nil {
+	if u.mailbox != nil {
 		mailbox, mailboxExists, err = u.mailbox.Load(ctx, characterID)
 		if err != nil {
 			return err
@@ -209,11 +209,11 @@ func (u *memoryCharacterSettlementUnitOfWork) withinSettlement(ctx context.Conte
 	}
 	if owner != nil {
 		txGroup.Settings = guildSettingsSet
-		if mailboxTx != nil {
-			txGroup.Mailbox = mailboxTx
-		}
 	} else if comboSettingsTx != nil {
 		txGroup.Settings = comboSettingsTx
+	}
+	if mailboxTx != nil {
+		txGroup.Mailbox = mailboxTx
 	}
 	var activityTx *memoryActivityTransaction
 	if u.activity != nil && characterExists {

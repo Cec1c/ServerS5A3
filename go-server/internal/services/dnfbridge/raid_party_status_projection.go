@@ -3,9 +3,12 @@ package dnfbridge
 import (
 	"crypto/sha256"
 	"sort"
+	"time"
 
 	"longheng.io/server/internal/modules/dnf/raid"
 )
+
+const currentRaidMonsterHpBroadcastInterval = 500 * time.Millisecond
 
 // currentRaidPartyStatusRows 为安徒恩（Mode=1）和卢克（Mode=2）非超时团本构造
 // S2C NOTI 634 (0x027a) 的小队列表，供攻坚队状况表（含简易战况表）显示各进图小队编号、成员与当前局复活币消耗。
@@ -126,7 +129,8 @@ func (s *Service) handleCurrentRaidMonsterHp(session *gameSession, typ uint16, b
 		s.raidMu.Unlock()
 		return nil
 	}
-	if prev, ok := b.RunMonsterStatus[activeRun.RunID]; ok && prev.Equal(report) {
+	prev, hadPrev := b.RunMonsterStatus[activeRun.RunID]
+	if hadPrev && prev.Equal(report) {
 		s.raidMu.Unlock()
 		return nil
 	}
@@ -134,6 +138,26 @@ func (s *Service) handleCurrentRaidMonsterHp(session *gameSession, typ uint16, b
 		b.RunMonsterStatus = map[string]raid.MonsterStatusReport{}
 	}
 	b.RunMonsterStatus[activeRun.RunID] = report.Clone()
+	now := time.Now()
+	immediate := !hadPrev || prev.RoomStage != report.RoomStage || len(prev.MonsterHPs) != len(report.MonsterHPs)
+	if !immediate {
+		for _, hp := range report.MonsterHPs {
+			if hp == 0 {
+				immediate = true
+				break
+			}
+		}
+	}
+	if !immediate && b.RunMonsterBroadcastAt != nil {
+		if last := b.RunMonsterBroadcastAt[activeRun.RunID]; !last.IsZero() && now.Sub(last) < currentRaidMonsterHpBroadcastInterval {
+			s.raidMu.Unlock()
+			return nil
+		}
+	}
+	if b.RunMonsterBroadcastAt == nil {
+		b.RunMonsterBroadcastAt = map[string]time.Time{}
+	}
+	b.RunMonsterBroadcastAt[activeRun.RunID] = now
 	b.ProgressVersion++
 	snapshot := cloneRuntimeRaidState(*state)
 	s.raidMu.Unlock()

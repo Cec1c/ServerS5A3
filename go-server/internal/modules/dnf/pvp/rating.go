@@ -59,6 +59,8 @@ func loadRatingRulesWithPoints(ref, matching *pvf.Document, grades int, pointTag
 		}
 		*row.dst = [2]int64{v[3], v[0]}
 	}
+	// 自由决斗房间胜利经验翻倍（默认 45% -> 90%），失败扣分保持原 45% 不变。
+	r.ManualExperiencePercent[1] *= 2
 	for _, row := range []struct {
 		name string
 		dst  *int64
@@ -151,15 +153,7 @@ func (c *Catalog) applyRating(stats map[string]int64, match Match, played int64)
 		}
 		delta = r.GradePoints[grade][outcome] * percent / 100
 	}
-	stats[ExperienceKey] = min(max(beforeEXP+delta, 0), int64(c.ExperienceBounds[len(c.ExperienceBounds)-1]))
-	stats[GradeKey] = int64(min(len(c.ExperienceBounds)-2, int(grade)))
-	for stats[GradeKey]+1 < int64(len(c.ExperienceBounds)-1) && stats[ExperienceKey] >= int64(c.ExperienceBounds[stats[GradeKey]+1]) {
-		stats[GradeKey]++
-	}
-	for stats[GradeKey] > 0 && stats[ExperienceKey] < int64(c.ExperienceBounds[stats[GradeKey]]) {
-		stats[GradeKey]--
-	}
-	stats["pvp_max_grade"] = max(stats["pvp_max_grade"], grade, stats[GradeKey])
+	c.addExperience(stats, delta)
 	stats["pvp_result_experience_delta"] = stats[ExperienceKey] - beforeEXP
 	if match.Manual {
 		return stats["pvp_result_experience_delta"], nil
@@ -221,4 +215,17 @@ func (c *Catalog) applyRating(stats map[string]int64, match Match, played int64)
 	stats["pvp_rating_initialized"] = 1
 	stats[MaxRankKey] = max(stats[MaxRankKey], beforeRP, stats[RankPointKey])
 	return stats["pvp_result_experience_delta"], nil
+}
+
+func (c *Catalog) addExperience(stats map[string]int64, delta int64) {
+	grade := stats[GradeKey]
+	stats[ExperienceKey] = min(max(stats[ExperienceKey]+delta, 0), int64(c.ExperienceBounds[len(c.ExperienceBounds)-1]))
+	stats[GradeKey] = int64(min(len(c.ExperienceBounds)-2, int(grade)))
+	for stats[GradeKey]+1 < int64(len(c.ExperienceBounds)-1) && stats[ExperienceKey] >= int64(c.ExperienceBounds[stats[GradeKey]+1]) {
+		stats[GradeKey]++
+	}
+	for stats[GradeKey] > 0 && stats[ExperienceKey] < int64(c.ExperienceBounds[stats[GradeKey]]) {
+		stats[GradeKey]--
+	}
+	stats["pvp_max_grade"] = max(stats["pvp_max_grade"], grade, stats[GradeKey])
 }

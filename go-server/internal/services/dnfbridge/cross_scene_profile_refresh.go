@@ -166,7 +166,7 @@ func (s *Service) broadcastCurrentCrossSceneAppearance(actor *gameSession) {
 			return
 		}
 		viewer, ok := s.onlineGameSession(uint16(id))
-		if ok {
+		if ok && !sessionInDungeon(viewer) {
 			s.sendCurrentCrossSceneProfileRefresh(batch, viewer, actor,
 				currentConnectionTownActorOwnerContext(viewer), "equipment_appearance")
 		}

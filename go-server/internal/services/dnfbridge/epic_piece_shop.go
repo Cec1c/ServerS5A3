@@ -122,7 +122,7 @@ func (s *Service) offerCurrentEpicShopLocked(session *gameSession, runtime *runt
 			if r == nil || r.Session == nil || r.partyInstance != instance {
 				return nil
 			}
-			peerScene, ok := r.Session.Scene()
+			peerScene, ok := r.Session.RuntimeScene()
 			if !ok || !currentActivitySameRoom(peerScene, scene) {
 				return nil
 			}
@@ -224,7 +224,7 @@ func (s *Service) handleCurrentEpicShop(session *gameSession, op uint16, body []
 	if runtime == nil || runtime.Session == nil || runtime.townReturnPending || !dungeonRuntimeOwnsCharacter(runtime, session.selectedCharacterID) {
 		return s.sendGameUpperFailure(session, op, 19)
 	}
-	scene, ok := runtime.Session.Scene()
+	scene, ok := runtime.Session.RuntimeScene()
 	shop := runtime.epicShop
 	status := runtime.Session.Snapshot().Run.Status
 	if !ok || (status != worldmap.DungeonRunActive && status != worldmap.DungeonRunCompleted) || !currentActivityHellReady(runtime, scene) || shop == nil || !shop.Sent || shop.Complete || !shop.Encounter.Members[session.selectedCharacterID] {

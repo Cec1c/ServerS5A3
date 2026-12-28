@@ -91,6 +91,8 @@ type guildSessionState struct {
 	lastCreate                 *dnfguild.CreateRequest
 	soloOperationID            string
 	memberListRequested        bool
+	memberListAll              bool
+	lastManagement             guildManagementCounts
 	memberListRequestedAt      time.Time
 	presenceRefresh            *currentGuildPresenceRefresh
 	membershipRefresh          *currentGuildMembershipRefresh
@@ -353,6 +355,8 @@ func (s *Service) closeCurrentGuildCreateSession(session *gameSession) {
 	session.guild.lastCreate = nil
 	session.guild.soloOperationID = ""
 	session.guild.memberListRequested = false
+	session.guild.memberListAll = false
+	session.guild.lastManagement = guildManagementCounts{}
 	session.guild.memberListRequestedAt = time.Time{}
 	session.guild.mu.Unlock()
 }

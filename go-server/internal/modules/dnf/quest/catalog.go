@@ -110,9 +110,10 @@ type FinishRewardPlan struct {
 // Definition is the subset of a PVF quest definition required to decide
 // whether the quest belongs in ENUM_NOTIPACKET_ACCEPTABLE_QUEST_LIST.
 type Definition struct {
-	AccountQuest bool
-	ID           int64
-	Path         string
+	PVPPrivateExpose int
+	AccountQuest     bool
+	ID               int64
+	Path             string
 	// Name 是 PVF [name] 的原文。90CN 真档实测：n_quest/quest.lst 的 2996 条里
 	// 2741 条带该段（另 255 条没有），所以调用方必须自己决定缺段时怎么显示，
 	// 不能在这里补默认文案。
@@ -191,6 +192,8 @@ type Snapshot struct {
 }
 
 type CharacterEligibility struct {
+	PVPGrade                        int64
+	PVPPrivate                      bool
 	StoryBooks                      StoryBooks
 	weddingPartner                  string
 	Level                           int
@@ -200,6 +203,18 @@ type CharacterEligibility struct {
 	epicRoadEvent350Recognized      bool
 	bastetOrdealEvent2471Enabled    bool
 	bastetOrdealEvent2471Recognized bool
+}
+
+func EligibilityForCharacter(c dnfrepo.CharacterRecord, job, grow int) CharacterEligibility {
+	return CharacterEligibility{PVPGrade: c.Stats["pvp_grade"], Level: c.Level, Job: job, GrowType: grow, PVPPrivate: dnfrepo.IsPVPPrivateCharacter(c)}
+}
+
+// 1 为决斗场专用，2 为共享。缺省值仅在风铃普通链内互斥，避免屏蔽其他支线。
+func pvpExposureAllows(d Definition, ch CharacterEligibility) bool {
+	if d.PVPPrivateExpose == 1 {
+		return ch.PVPPrivate
+	}
+	return !ch.PVPPrivate || d.PVPPrivateExpose != 0 || d.ID < 2670 || d.ID > 2674
 }
 
 type EligibilityResult struct {
@@ -654,6 +669,9 @@ func (c *Catalog) PlanAcceptAt(character CharacterEligibility, record dnfrepo.Qu
 	// QuestData.ComputeInitTrigger implementation.  This is deliberately a
 	// PVF/state calculation only; it does not infer any packet fields.
 	trigger := definitionInitialTrigger(definition, completed)
+	if isPVPRank(definition) && rankSatisfied(definition, character.PVPGrade) {
+		trigger = 0
+	}
 	return AcceptPlan{
 		QuestID:         definition.ID,
 		Path:            definition.Path,
@@ -918,6 +936,9 @@ func parseDefinition(entry dnfpvf.ListEntry, doc *dnfpvf.Document) Definition {
 	if value, ok := doc.Int("job change quest"); ok {
 		definition.JobChangeQuest = boundedInt(value)
 	}
+	if value, ok := doc.Int("pvp private expose"); ok {
+		definition.PVPPrivateExpose = boundedInt(value)
+	}
 	if value, ok := doc.Int("exposed by npc"); ok {
 		definition.ExposedByNPC = value
 	}
@@ -1108,6 +1129,8 @@ func definitionInitialTrigger(definition Definition, completed map[int64]struct{
 			return trigger
 		}
 		return 1
+	case "pvp rank":
+		return 1
 	case "pvp quest":
 		if isPVPWinDefinition(definition) {
 			return boundedTriggerChannel(definition.IntData[0])
@@ -1289,6 +1312,10 @@ func (c *Catalog) definitionAcceptable(definition Definition, character Characte
 		return false
 	}
 	_, alreadyActive := active[definition.ID]
+	// 存量进行中任务仍可查看、交付或放弃，放弃后重新按角色校验。
+	if !alreadyActive && !pvpExposureAllows(definition, character) {
+		return false
+	}
 	allowedEpicRoad := character.epicRoadEvent350Recognized && (character.epicRoadEvent350Enabled || alreadyActive) && (definition.ID == 5578 || definition.ID == 5579)
 	allowedBastetOrdeal := character.bastetOrdealEvent2471Recognized && (character.bastetOrdealEvent2471Enabled || alreadyActive) && (definition.ID == 8914 || definition.ID == 8915 || bastetOrdealTutorialQuest(definition))
 	allowedSpecialEvent := allowedEpicRoad || allowedBastetOrdeal

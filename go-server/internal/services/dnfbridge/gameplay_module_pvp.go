@@ -16,6 +16,8 @@ func pvpGameplayModule() gameplayModuleDefinition {
 			return s.handleCurrentPVPTrainingReward(session, q.Body)
 		case 870:
 			return s.handleCheckPVPPrivateCharacter(session, q.Body)
+		case 1273:
+			return s.handleChangePVPPrivateToNormal(session, q.Body)
 		case 195:
 			return s.handlePVPChannelInfo(session, q.Body, "gameplay")
 		case 50:
@@ -36,6 +38,8 @@ func pvpGameplayModule() gameplayModuleDefinition {
 			return s.handleCurrentPVPResultEnd(session, q.Body)
 		case 59:
 			return s.handleSetPVPMapIndex(session, q.Body, "gameplay")
+		case 374:
+			return s.handleCurrentPVPIntegrateRecord(session, q.Body)
 		case 375:
 			return s.handleCurrentPVPRecord(session, q.Body)
 		case 1271:
@@ -48,8 +52,22 @@ func pvpGameplayModule() gameplayModuleDefinition {
 			return s.handleCurrentPVPMatching(session, q.Opcode, q.Body)
 		case 521:
 			return s.handleCurrentPVPMatching(session, q.Opcode, q.Body)
+		case 526:
+			return s.handleCurrentPVPColosseumPurchase(session, q.Body)
+		case 527:
+			return s.handleCurrentPVPColosseumReward(session, q.Body)
 		case 570:
 			return s.handleCurrentPVPMatching(session, q.Opcode, q.Body)
+		case 571:
+			return s.handleCurrentPVPMatchingChangeMode(session, q.Body)
+		case 572:
+			return s.handleCurrentPVPMatchingUserCount(session, q.Body)
+		case 879:
+			return s.handleCurrentPVPMissionArcadeMode(session, q.Body)
+		case 1268:
+			return s.handleCurrentPVPApcStart(session, q.Body)
+		case 1269, 1270:
+			return s.handleCurrentPVPApcResult(session, q.Opcode, q.Body)
 		case 298:
 			return s.handleCurrentPVPMatchSignal(session, q.Opcode, q.Body)
 		case 299:
@@ -74,7 +92,7 @@ func pvpGameplayModule() gameplayModuleDefinition {
 		return nil
 	}
 	handlers := map[uint16]gameplayHandler{}
-	for _, op := range []uint16{112, 1266, 1267, 870, 195, 50, 51, 52, 53, 54, 55, 56, 57, 59, 375, 1271, 1272, 1285, 520, 521, 570, 298, 299, 376, 377, 876, 877, 874, 871, 872, 873} {
+	for _, op := range []uint16{112, 1266, 1267, 1268, 1269, 1270, 870, 879, 1273, 195, 50, 51, 52, 53, 54, 55, 56, 57, 59, 374, 375, 1271, 1272, 1285, 520, 521, 526, 527, 570, 571, 572, 298, 299, 376, 377, 876, 877, 874, 871, 872, 873} {
 		handlers[op] = h
 	}
 	legacy := map[uint16]gameplayHandler{}

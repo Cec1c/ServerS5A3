@@ -43,6 +43,7 @@ var knownMapSections = stringSet(
 	"cannot use resolution change zoom", "center fixed camera", "force draw pattern", "is revival",
 	"is moive end", "is movie end", "quest start map", "hide monster", "show dust",
 	"dungeon start area", "screen pos", "monster team", "monster follow type", "pvp practice start area",
+	"apc follow type", "agitwar area index", "agit obejcts xpos reverse",
 	"virtual movable area", "town movable area", "pathgate object", "opening bgm",
 	"map loading image path", "basic action", "map dialog", "dust", "absolute start path",
 	"monster condition", "monster spawn pos", "blood monster", "blood phase time",

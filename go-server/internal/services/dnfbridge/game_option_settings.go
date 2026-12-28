@@ -74,6 +74,7 @@ const (
 // shape problem on a future client can be isolated from data loss.
 const currentGameOptionNoticeEnv = "DNFBRIDGE_GAME_OPTION_NOTI"
 
+// 仅旧协议 391 使用下列档位。原生 390 始终回放完整 512B 选项。
 // currentCharacterOptionNoticeEnv 关闭（或换档）"每角色选项"（class0/0x0187）的回放。
 // 与 currentGameOptionNoticeEnv 同口径：落库永远照做，只有回放可开关/换档，
 // 将来客户端形状有变时能把"数据丢失"和"回放形状"分开定位。
@@ -383,19 +384,18 @@ func (s *Service) handleSaveCharacterOption(session *gameSession, body []byte) e
 			"guard_env", currentGameOptionEntryGuardEnv)
 		return nil
 	}
-	// `character_option_body_hex` 存的是**带 u32 长度前缀的完整帧**（客户端原样发来的
-	// 那 516 字节）。参考实现 `SettingsHandler.Handle_SAVE_CHARACTER_OPTION` 就是
-	// `SaveCharacterOption(characterId, body)` 原样落库，再由
-	// `CharacterOptionBodyBuilder` 原样回放；所以回放要走这一份，而不是只有 blob 的
-	// `character_option_hex`。长度按声明的 blob 截断，避免尾部垃圾被无限存下来。
 	frame := body[:4+len(blob)]
-	previous := s.loadSavedCharacterOptionBlob(characterID)
-	err := s.saveCharacterSettingsValues(session, characterOptionScope(characterID), map[string]string{
-		"character_option_body_hex": hex.EncodeToString(frame),
-		"character_option_hex":      hex.EncodeToString(blob),
-		"character_option_len":      strconv.Itoa(len(blob)),
-		"source":                    "current_exe_op447",
-	})
+	var previous []byte
+	var err error
+	if isPVPChannel(session.channel) {
+		if len(blob) != optionBytes {
+			return nil
+		}
+		previous, err = s.savePVPSkillOptions(session, characterID, frame)
+	} else {
+		previous = s.loadSavedCharacterOptionBlob(characterID)
+		err = s.saveCharacterSettingsValues(session, characterOptionScope(characterID), characterOptionValues(frame))
+	}
 	fields := []any{"char_id", characterID, "blob_len", len(blob), "frame_len", len(frame), "save_error", err}
 	s.logGameEvent(session, "game-character-option-saved", append(fields, characterOptionSaveLogFields(previous, blob)...)...)
 	if err == nil {
@@ -404,59 +404,58 @@ func (s *Service) handleSaveCharacterOption(session *gameSession, body []byte) e
 	return nil
 }
 
-// sendCharacterOptionNotice 回放**每角色**选项（class0/0x0187）。
-//
-// 为什么必须有这一步：客户端对 0x0187 这一族**没有本地存储**——它每次进城把
-// `u32 len + 512B blob`（op447）推给服务端，权威副本只在服务端。只落库不回放，
-// 玩家每次重登看到的都是客户端默认值，也就是操作者报的
-// 「穿脱装备 选择角色 重新登录后 Buff强化换装栏被重置」/「游戏设置每次登陆游戏重置」。
-// 这与 0x00AD（账号选项）是同一个契约，参考实现把两者放在同一个
-// `InitPacketBuilderRegistry`（`HotkeyConfigBodyBuilder` → `CharacterOptionBodyBuilder`
-// → `GameOptionBodyBuilder`）。
-//
-// 形状：把 op447 的**完整帧原样**发回去（`character_option_body_hex`）；
-// 只有旧数据（本改动之前只存了 `character_option_hex`）才按 `u32 len + blob` 重建，
-// 两者对客户端都是同一个"u32 长度前缀 + blob"帧。
-//
-// 没有任何已保存选项时**默认不发**（与 0x00AD 同口径）：参考实现的
-// `CharacterOptionBodyBuilder` 在无存档时会发 `u32 0`，但发空帧等于主动要求客户端回到
-// 默认值，对"从没改过选项"的角色是可见的行为变化；默认档保持"不发 → 客户端用自己的本地默认"，
-// 只修"已保存过却被重置"的那一半。`DNFBRIDGE_CHARACTER_OPTION_NOTI=empty` 提供参考实现的
-// 显式空帧档，供线上 A/B（客户端是否需要一次显式空帧才会清掉旧本地状态）。
+// 原生 390 每次进入都下发完整帧，避免上一频道的锁表残留。
+// 旧协议 391 保留原有回放档位。
 func (s *Service) sendCharacterOptionNotice(session *gameSession, source string) error {
 	if s == nil || session == nil || session.selectedCharacterID == 0 {
 		return nil
 	}
 	mode := currentCharacterOptionNoticeMode()
-	if mode == characterOptionNoticeOff {
+	native := s.currentCharacterOptionNoticeID() == 390
+	if !native && mode == characterOptionNoticeOff {
 		s.logGameEvent(session, "game-character-option-notice-disabled",
 			"source", source,
 			"env", currentCharacterOptionNoticeEnv)
 		return nil
 	}
 	characterID := strconv.FormatUint(uint64(session.selectedCharacterID), 10)
-	// 投影档只在 DNFBRIDGE_CHARACTER_OPTION_PROJECTION=project 时生效；默认档
-	// 原样返回 frame，**一个字节都不动**（逐字节今天）。失败会回落原样回放并记
-	// game-character-option-projection-fallback，见 character_option_projection_notice.go。
 	projectionMode := currentCharacterOptionProjectMode()
-	frame := []byte(nil)
-	frameSource := ""
+	var frame []byte
+	var frameSource string
 	repos, ok := s.repositoryGroup()
-	if !ok || repos.Settings == nil {
-		return nil
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
-	record, found, err := repos.Settings.Load(ctx, characterOptionScope(characterID))
-	cancel()
-	if err != nil {
-		s.logWarn("dnfbridge character option load failed",
-			"conn_id", session.connID,
-			"char_id", characterID,
-			"error", err)
+	defer cancel()
+	if ok && repos.Settings != nil {
+		record, found, err := repos.Settings.Load(ctx, characterOptionScope(characterID))
+		if err != nil {
+			s.logWarn("dnfbridge character option load failed", "char_id", characterID, "error", err)
+			if !native {
+				return nil
+			}
+		} else if found {
+			frame, frameSource = characterOptionNoticeFrame(record.Values)
+		}
+	} else if !native {
 		return nil
 	}
-	if found {
-		frame, frameSource = characterOptionNoticeFrame(record.Values)
+	if native {
+		if _, valid := characterOptionPayload(frame); !valid {
+			frameSource = "default_512"
+		}
+		frame = nativeCharacterOptionFrame(frame)
+	}
+	if isPVPChannel(session.channel) && len(frame) == 4+optionBytes {
+		var words []byte
+		if ok && repos.Settings != nil {
+			record, found, err := repos.Settings.Load(ctx, pvpSkillOptionScope(characterID))
+			if err != nil {
+				s.logWarn("load PVP skill options", "char_id", characterID, "error", err)
+			} else if found {
+				words = decodeSettingsHex(record.Values["skill_words_hex"])
+			}
+		}
+		overlaySkillOptions(frame[4:], words)
+		frameSource += "_pvp"
 	}
 	frame = s.noticeFrameForCharacterOptionProjection(session, characterID, frame, frameSource, projectionMode)
 	if len(frame) == 0 {

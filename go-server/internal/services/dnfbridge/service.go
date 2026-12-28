@@ -19,6 +19,7 @@ import (
 	dnfachievement "longheng.io/server/internal/modules/dnf/achievement"
 	"longheng.io/server/internal/modules/dnf/activityrank"
 	"longheng.io/server/internal/modules/dnf/adventuregroup"
+	dnfauction "longheng.io/server/internal/modules/dnf/auction"
 	"longheng.io/server/internal/modules/dnf/battlepass"
 	"longheng.io/server/internal/modules/dnf/channelcatalog"
 	"longheng.io/server/internal/modules/dnf/channelinfo"
@@ -148,18 +149,29 @@ type Service struct {
 	auctionCategoryExpertJobs   map[uint32][]byte
 	auctionCategoryExtractors   map[uint32]bool
 	auctionCategoryExtraErr     error
+	auctionItemInfoOnce         sync.Once
+	auctionItemInfoRarity       map[uint32]uint8
+	auctionItemInfoErr          error
 	auctionMu                   sync.Mutex
+	auctionOwnerMu              sync.Mutex
+	auctionOwner                *dnfauction.Owner
+	auctionOwnerCharacterRepo   dnfrepo.CharacterRepository
+	auctionOwnerInventoryRepo   dnfrepo.InventoryRepository
+	auctionOwnerCharacterTrade  dnfrepo.CharacterTradeUnitOfWork
+	auctionOwnerCharacterCreate dnfrepo.CharacterCreationUnitOfWork
 	auctionItemEligibility      func(uint32) bool
 	auctionCategoryItem         func(uint16, uint32) bool
+	auctionRarityItem           func(uint8, uint32) bool
 	pvpMu                       sync.Mutex
 	pvpRooms                    map[uint16]*currentPVPRoom
 	pvpMatching                 []*currentPVPMatchingRequest // protected by pvpMu
 	nextPVPMatchingToken        uint32
 	pvpSubscribers              map[*gameSession]int
 	pvpMapOrder                 []int64                 // protected by pvpMu
-	pvpDailyCatalog             *dnfpvp.Catalog         // protected by initialEquipmentMu
-	pvpTotalCatalog             *dnfpvp.Catalog         // protected by initialEquipmentMu
-	pvpFatigueRules             *currentPVPFatigueRules // protected by initialEquipmentMu
+	pvpDailyCatalog             *dnfpvp.Catalog           // protected by initialEquipmentMu
+	pvpTotalCatalog             *dnfpvp.Catalog           // protected by initialEquipmentMu
+	pvpFatigueRules             *currentPVPFatigueRules   // protected by initialEquipmentMu
+	pvpColosseumRules           *currentPVPColosseumRules // protected by initialEquipmentMu
 	visualConfig                townVisibilityFile
 	tradeMu                     sync.Mutex
 	itemTrades                  map[uint16]*onlineItemTrade
@@ -175,8 +187,9 @@ type Service struct {
 	raidKeyByMember             map[uint16]uint32 // protected by raidMu
 	currentRaidDisconnects      map[uint16]currentRaidDisconnectSeat
 	currentRaidRefreshRevision  uint64 // raidMu; orders snapshots before per-owner enqueue
-	// Protected by raidMu; bounds queued deadline cleanup to one worker per runtime.
-	currentRaidDeadlineQueued map[*runtimeDungeonState]bool
+	// Protected by raidMu; bounds queued deadline/closed-map cleanup to one worker per runtime.
+	currentRaidDeadlineQueued  map[*runtimeDungeonState]bool
+	currentRaidClosedMapQueued map[*runtimeDungeonState]bool
 	currentRaidApplications   map[uint16]currentRaidApplication
 	currentRaidInvitations    map[uint16]currentRaidInvitation
 	raidWeeklyIntents         map[string]*currentRaidWeeklyIntent
@@ -236,6 +249,8 @@ type Service struct {
 
 	initialEquipmentMu      sync.Mutex
 	initialEquipmentArchive *platformpvf.Archive
+	raidDailyLimitArchive   *platformpvf.Archive
+	raidDailyLimits         [4]int // 1=anton 2=luke 3=fiendwar; -1=absent; 0=unloaded (initialEquipmentMu)
 	// PVF archives are immutable for this Service. Activity visibility still
 	// checks its live switch on every request; resource validation runs once.
 	epicRoadValidationOnce     sync.Once
@@ -391,6 +406,8 @@ type Service struct {
 	guildPresenceCoalesceDelay  time.Duration
 	guildMemberListActiveWindow time.Duration
 	guildRosterNowFn            func() time.Time
+	memoryReclaimer             *memoryReclaimer
+	transientPacketErrors       atomic.Uint64
 }
 
 // ServiceOptions 描述 dnfbridge 对外注入的项目侧依赖。
@@ -429,6 +446,7 @@ func NewWithOptions(env *appkit.Env, serviceOptions ServiceOptions) *Service {
 		localLoginStopped:       true,
 		runtimePartyManager:     party.NewRuntimePartyManager(),
 	}
+	service.memoryReclaimer = newMemoryReclaimer(service, core.Metrics)
 	service.gameplayTimers = newProcessGameplayTimeQueue(func(name string, recovered any) {
 		service.logWarn("dnfbridge gameplay timer callback panic", "timer_name", name, "recovered", recovered)
 	})
@@ -579,6 +597,7 @@ func (s *Service) Start(ctx context.Context) error {
 		return errors.Join(err, closeErr)
 	}
 	s.startGameplayTimeQueue(runCtx)
+	s.startMemoryReclaimer(runCtx)
 	s.startFameLeaderboardSyncLoop(runCtx)
 	s.startCurrentGuildRankingSampler(runCtx)
 	s.startCurrentGuildHongbaoSettlement(runCtx)
@@ -1280,5 +1299,11 @@ func (s *Service) logInfo(msg string, args ...any) {
 func (s *Service) logWarn(msg string, args ...any) {
 	if s.logger != nil {
 		s.logger.Warn(msg, redactPacketDiagnosticErrors(args)...)
+	}
+}
+
+func (s *Service) logError(msg string, args ...any) {
+	if s.logger != nil {
+		s.logger.Error(msg, redactPacketDiagnosticErrors(args)...)
 	}
 }

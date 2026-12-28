@@ -12,10 +12,10 @@ import (
 
 // 任务奖励的普通技能快照不能覆盖仍在使用的道场技能。2674的原生领奖
 // 会清理训练状态，因此在玩家作出复制/还原选择前恢复已持久化的模式0。
-// 已收到1266模式1/2时不重开教学模式；PK频道仍投影PK两页，不能把关闭当作同意复制。
+// 本角色训练全部完成后沿用1266选择，PK频道仍投影PK两页。
 func (s *Service) sendCurrentPVPDojoQuestSkillRefresh(session *gameSession, result quest.FinishCommitResult) (bool, error) {
 	character := result.PostCommitCharacter
-	dojo := currentPVPDojoScene(session) && pvp.DojoSkillMode(character) == 0
+	dojo := currentPVPDojoScene(session) && pvp.EffectiveDojoSkillMode(character, result.PostCommitQuest) == 0
 	if !dojo && (session == nil || !isPVPChannel(session.channel)) {
 		return false, nil
 	}
@@ -38,7 +38,8 @@ func (s *Service) sendCurrentPVPDojoQuestSkillRefresh(session *gameSession, resu
 		result.NewLevel == result.PreviousLevel && result.SPDelta == 0 && result.TPDelta == 0 && !result.HasExpertJob
 	var backup, body []byte
 	if !stateOnly {
-		record, _, err = s.syncCurrentSceneSkillPointLedger(ctx, skillcmd.DojoRepositories(repos, session.accountID, character.CharacterID), character, record)
+		repos = skillcmd.DojoRepositories(repos, session.accountID, character.CharacterID)
+		record, _, err = s.syncCurrentSceneSkillPointLedger(ctx, repos, character, record)
 		if err != nil {
 			return true, err
 		}

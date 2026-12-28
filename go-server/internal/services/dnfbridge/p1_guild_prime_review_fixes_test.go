@@ -125,7 +125,7 @@ func TestP1GuildMemberMemoRefreshDoesNotSelfWaitOnReservation(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.target.channel.ID, f.target.connectionTownActorOwnerChannel = 11, 11
-	f.target.guild.memberListRequested = true
+	s.markCurrentGuildMemberListRequested(f.target, 140)
 	f.targetConn.write.Reset()
 
 	memo := "P1备注不自锁"

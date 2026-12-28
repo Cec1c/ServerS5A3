@@ -17,17 +17,37 @@ import (
 
 const PVPBookItemID = 10093724
 
-var pvpBookExplainPattern = regexp.MustCompile(`增加\s*([0-9]{1,9})\s*点决斗经验值`)
+var pvpBooks = map[int64]struct {
+	path   string
+	amount uint32
+}{
+	1121:     {"stackable/pvp_point1.stk", 1000},
+	1122:     {"stackable/pvp_point2.stk", 10000},
+	1123:     {"stackable/pvp_point3.stk", 100000},
+	10093708: {"stackable/10093001/10093708.stk", 8000},
+	10093709: {"stackable/10093001/10093709.stk", 14000},
+	10093719: {"stackable/10093001/10093719.stk", 21000},
+	10093720: {"stackable/10093001/10093720.stk", 28000},
+	10093721: {"stackable/10093001/10093721.stk", 35000},
+	10093722: {"stackable/10093001/10093722.stk", 40000},
+	10093723: {"stackable/10093001/10093723.stk", 45000},
+	10093724: {"stackable/10093001/10093724.stk", 50000},
+}
+
+func IsPVPBook(id int64) bool { _, ok := pvpBooks[id]; return ok }
+
+var pvpBookExplainPattern = regexp.MustCompile(`(?:增加|提升)\s*([0-9]{1,9})\s*点决斗经验值`)
 
 func ParsePVPBook(id int64, doc *pvf.Document) (uint32, bool, error) {
-	if id != PVPBookItemID || !matchesBookPath(doc, "stackable/10093001/10093724.stk") || !isPlainExperienceBook(doc) {
+	book, ok := pvpBooks[id]
+	if !ok || !matchesBookPath(doc, book.path) || !isPlainExperienceBook(doc) {
 		return 0, false, nil
 	}
 	if !hasBookUseWav(doc, "ABILITY_UP_ITEM") {
 		return 0, false, nil
 	}
 	amount, found := parseBookAmount(doc, pvpBookExplainPattern)
-	return amount, found, nil
+	return amount, found && amount == book.amount, nil
 }
 
 func isPlainExperienceBook(doc *pvf.Document) bool {
@@ -50,6 +70,7 @@ func hasBookUseWav(doc *pvf.Document, expected string) bool {
 
 // PVPCommand describes one duel experience book use.
 type PVPCommand struct {
+	SyncGrade       pvp.GradeSync
 	AccountID       string
 	CharacterID     string
 	SourceListType  byte
@@ -92,7 +113,7 @@ func (o *Owner) UsePVPBook(ctx context.Context, cmd PVPCommand) (PVPResult, erro
 	if characterID == "" {
 		return PVPResult{}, ErrCharacterRequired
 	}
-	if cmd.ItemID != PVPBookItemID || cmd.Amount == 0 {
+	if !IsPVPBook(cmd.ItemID) || cmd.Amount != pvpBooks[cmd.ItemID].amount {
 		return PVPResult{}, fmt.Errorf("%w: item=%d amount=%d", ErrBookInvalid, cmd.ItemID, cmd.Amount)
 	}
 	if len(cmd.Bounds) < 2 || cmd.Bounds[0] != 0 || cmd.Bounds[len(cmd.Bounds)-1] > math.MaxInt32 {
@@ -161,7 +182,7 @@ func (o *Owner) UsePVPBook(ctx context.Context, cmd PVPCommand) (PVPResult, erro
 			}
 			after := min(before+int64(cmd.Amount), top)
 			persistedGrade := characterStatValue(character, pvp.GradeKey)
-			gradeBefore := duelGradeFor(cmd.Bounds, before)
+			gradeBefore := persistedGrade
 			gradeAfter := duelGradeFor(cmd.Bounds, after)
 			if gradeAfter < persistedGrade {
 				return ErrLedgerUnavailable
@@ -189,6 +210,11 @@ func (o *Owner) UsePVPBook(ctx context.Context, cmd PVPCommand) (PVPResult, erro
 			character.Stats[pvp.GradeKey] = gradeAfter
 			character.Stats["pvp_max_grade"] = max(characterStatValue(character, "pvp_max_grade"), persistedGrade, gradeAfter)
 			character.UpdatedAt = now
+			if gradeBefore != gradeAfter && cmd.SyncGrade != nil {
+				if err := cmd.SyncGrade(ctx, tx, character, now); err != nil {
+					return err
+				}
+			}
 			if saveErr := dnfrepo.SaveCharacterFields(ctx, tx.Character, character, dnfrepo.CharacterFieldStats); saveErr != nil {
 				return saveErr
 			}

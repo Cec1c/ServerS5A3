@@ -120,6 +120,43 @@ func (t *Table) MapCacheSnapshot() MapCacheSnapshot {
 	return result
 }
 
+// TrimNonPinned removes the oldest non-pinned definitions until at most ratio
+// of the current LRU remains. It is intentionally bounded to the cache's LRU
+// and never touches pinned maps or in-flight reads.
+func (t *Table) TrimNonPinned(ratio float64) (freedBytes int64) {
+	if t == nil || t.mapCache == nil {
+		return 0
+	}
+	if ratio < 0 {
+		ratio = 0
+	} else if ratio > 1 {
+		ratio = 1
+	}
+	c := t.mapCache
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	keep := int(float64(c.lru.Len()) * ratio)
+	if ratio > 0 && keep == 0 && c.lru.Len() > 0 {
+		keep = 1
+	}
+	for c.lru.Len() > keep {
+		last := c.lru.Back()
+		if last == nil {
+			break
+		}
+		entry := last.Value.(mapCacheEntry)
+		delete(c.entries, entry.position)
+		c.lru.Remove(last)
+		c.snapshot.EstimatedBytes -= entry.bytes
+		if c.snapshot.EstimatedBytes < 0 {
+			c.snapshot.EstimatedBytes = 0
+		}
+		c.snapshot.Evictions++
+		freedBytes += entry.bytes
+	}
+	return freedBytes
+}
+
 func (t *Table) readMap(position int) (Map, error) {
 	if t == nil || position < 0 || position >= len(t.maps) {
 		return Map{}, fmt.Errorf("%w: index=%d", ErrMapDefinitionRead, position)
@@ -128,6 +165,95 @@ func (t *Table) readMap(position int) (Map, error) {
 		return cloneMap(t.maps[position]), nil
 	}
 	return t.mapCache.get(position)
+}
+
+// readMapRuntime returns a read-only runtime projection without expanding or
+// cloning archival SourceSections. Callers must treat all returned slices as
+// immutable.
+func (t *Table) readMapRuntime(position int) (Map, error) {
+	if t == nil || position < 0 || position >= len(t.maps) {
+		return Map{}, fmt.Errorf("%w: index=%d", ErrMapDefinitionRead, position)
+	}
+	var value Map
+	if t.mapCache == nil {
+		value = t.maps[position]
+	} else {
+		var err error
+		value, err = t.mapCache.getRuntime(position)
+		if err != nil {
+			return Map{}, err
+		}
+	}
+	value.SourceSections = nil
+	value.compactSourceTokens = nil
+	value.compactSourceTexts = nil
+	value.runtimeReadOnly = true
+	return value, nil
+}
+
+func runtimeMapProjection(value Map) Map {
+	value.SourceSections = nil
+	value.compactSourceTokens = nil
+	value.compactSourceTexts = nil
+	value.runtimeReadOnly = true
+	return value
+}
+
+func (c *mapDefinitionCache) getRuntime(position int) (Map, error) {
+	c.mu.Lock()
+	if value, ok := c.pinned[position]; ok {
+		c.snapshot.PinnedHits++
+		c.mu.Unlock()
+		return runtimeMapProjection(value), nil
+	}
+	if element := c.entries[position]; element != nil {
+		c.snapshot.Hits++
+		c.lru.MoveToFront(element)
+		value := element.Value.(mapCacheEntry).value
+		c.mu.Unlock()
+		return runtimeMapProjection(value), nil
+	}
+	if flight := c.flights[position]; flight != nil {
+		c.snapshot.Waits++
+		c.mu.Unlock()
+		<-flight.done
+		if flight.err != nil {
+			return Map{}, flight.err
+		}
+		return runtimeMapProjection(flight.value), nil
+	}
+	flight := &mapCacheFlight{done: make(chan struct{})}
+	c.flights[position] = flight
+	c.snapshot.Loads++
+	c.mu.Unlock()
+	value, err := readCompleteMap(c.source, c.refs[position])
+	var bytes int64
+	if err == nil {
+		bytes = mapCacheWeight(value)
+	}
+	c.mu.Lock()
+	if err == nil && bytes <= c.options.MaxBytes {
+		c.entries[position] = c.lru.PushFront(mapCacheEntry{position, value, bytes})
+		c.snapshot.EstimatedBytes += bytes
+		for c.lru.Len() > c.options.Capacity || c.snapshot.EstimatedBytes > c.options.MaxBytes {
+			last := c.lru.Back()
+			entry := last.Value.(mapCacheEntry)
+			delete(c.entries, entry.position)
+			c.lru.Remove(last)
+			c.snapshot.EstimatedBytes -= entry.bytes
+			c.snapshot.Evictions++
+		}
+	} else if err != nil {
+		c.snapshot.Errors++
+	}
+	flight.value, flight.err = value, err
+	delete(c.flights, position)
+	close(flight.done)
+	c.mu.Unlock()
+	if err != nil {
+		return Map{}, err
+	}
+	return runtimeMapProjection(value), nil
 }
 
 func (c *mapDefinitionCache) get(position int) (Map, error) {

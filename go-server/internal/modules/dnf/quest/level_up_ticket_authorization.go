@@ -125,7 +125,8 @@ func (c *Catalog) AuthorizeLevelUpTicketStory(character *repo.CharacterRecord, r
 func ticketStoryEligibility(c repo.CharacterRecord, cutoff int) (CharacterEligibility, error) {
 	job, err := strconv.Atoi(c.Job)
 	grow, ok := repo.CharacterGrowTypeInDomain(c)
-	ch := CharacterEligibility{Level: cutoff, Job: job, GrowType: int(grow)}
+	ch := EligibilityForCharacter(c, job, int(grow))
+	ch.Level = cutoff
 	if err != nil || !ok || !definitionCharacterJobValid(ch) {
 		return ch, ErrTicketStoryAuthorization
 	}

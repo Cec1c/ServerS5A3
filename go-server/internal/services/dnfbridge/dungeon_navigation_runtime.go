@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"longheng.io/server/internal/modules/dnf/dnfenum"
 	dnfdungeon "longheng.io/server/internal/modules/dnf/dungeon"
 	"longheng.io/server/internal/modules/dnf/dungeoncmd"
+	dnfpvp "longheng.io/server/internal/modules/dnf/pvp"
 	"longheng.io/server/internal/modules/dnf/worldmap"
 )
 
@@ -74,6 +76,17 @@ func dungeonEntryRequiredItemReasonFixed() bool {
 func (s *Service) handleDungeonSelectUpper(session *gameSession, body []byte) error {
 	if session != nil && isPVPChannel(session.channel) {
 		return nil
+	}
+	if session != nil && session.selectedCharacterID != 0 {
+		if repos, ok := s.repositoryGroup(); ok && repos.Character != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), currentRepositorySnapshotTimeout)
+			character, found, err := repos.Character.Load(ctx, strconv.Itoa(int(session.selectedCharacterID)))
+			cancel()
+			if err == nil && found && dnfpvp.IsPrivateCharacter(character) {
+				s.logGameEvent(session, "game-pvp-private-pve-entry-rejected", "character_id", character.CharacterID)
+				return nil
+			}
+		}
 	}
 	return s.handleDungeonSelectUpperPlanned(session, body, nil, true, nil)
 }
@@ -1954,7 +1967,7 @@ func (s *Service) handleDungeonMoveMapPlanned(
 	before := runtimeDungeonRoomKey{}
 	beforeKnown := false
 	if session.dungeon.runtime != nil && session.dungeon.runtime.Session != nil {
-		if scene, ok := session.dungeon.runtime.Session.Scene(); ok {
+		if scene, ok := session.dungeon.runtime.Session.RuntimeScene(); ok {
 			before, beforeKnown = runtimeDungeonRoomKeyFromScene(scene), true
 		}
 	}
@@ -1979,7 +1992,7 @@ func (s *Service) handleDungeonMoveMapPlanned(
 	var committedInstance *dungeonPartyInstance
 	var committedRoom *runtimeDungeonRoom
 	if session.dungeon.runtime != nil && session.dungeon.runtime.Session != nil {
-		if scene, ok := session.dungeon.runtime.Session.Scene(); ok {
+		if scene, ok := session.dungeon.runtime.Session.RuntimeScene(); ok {
 			after, afterKnown = runtimeDungeonRoomKeyFromScene(scene), true
 			afterSeed = session.dungeon.runtime.Seed
 			committedScene = scene
@@ -2161,7 +2174,7 @@ func (s *Service) handleDungeonMoveRequestLocked(
 		if diagnostic != nil {
 			diagnostic.fields = append(diagnostic.fields, "current_room_not_cleared", errors.Is(err, worldmap.ErrRunCurrentRoomNotCleared))
 		}
-		currentScene, hasCurrentScene := runtime.Session.Scene()
+		currentScene, hasCurrentScene := runtime.Session.RuntimeScene()
 		source := plan.Source.Coordinate.String()
 		if hasCurrentScene {
 			source = currentScene.Coordinate.String()
@@ -2407,7 +2420,7 @@ func (s *Service) handleDungeonMoveRequestLocked(
 		); err != nil {
 			return fmt.Errorf("apply tutorial basic-action target room: %w", err)
 		}
-		committedScene, _ = runtime.Session.Scene()
+		committedScene, _ = runtime.Session.RuntimeScene()
 	}
 	if plan.StoryStage {
 		if plan.StoryStageIndex != runtime.StoryStageIndex+1 {

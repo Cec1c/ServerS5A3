@@ -276,7 +276,7 @@ func (s *Service) currentLuckyRoomBurnPercent(runtime *runtimeDungeonState) int6
 	if c != nil && c.Level1To89Only && runtime.Character.Level >= 90 {
 		return 0
 	}
-	scene, ok := runtime.Session.Scene()
+	scene, ok := runtime.Session.RuntimeScene()
 	if !ok {
 		return 0
 	}

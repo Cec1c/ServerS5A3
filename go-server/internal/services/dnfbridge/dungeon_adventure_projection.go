@@ -23,7 +23,7 @@ func (s *Service) flushCurrentMonsterAdventureInfo(session *gameSession, runtime
 		!dungeonRuntimeOwnsCharacter(runtime, session.selectedCharacterID) || session.loginRevoked.Load() || runtime.Session == nil {
 		return nil
 	}
-	scene, ok := runtime.Session.Scene()
+	scene, ok := runtime.Session.RuntimeScene()
 	if !ok || !scene.Cleared {
 		return nil
 	}

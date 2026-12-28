@@ -9,8 +9,11 @@ import (
 )
 
 const (
-	privateCombatCacheTTLEnv     = "DNFBRIDGE_PRIVATE_COMBAT_CACHE_TTL_MS"
-	defaultPrivateCombatCacheTTL = 2000 * time.Millisecond
+	privateCombatCacheTTLEnv = "DNFBRIDGE_PRIVATE_COMBAT_CACHE_TTL_MS"
+	// Mutating item operations invalidate on their incremental refresh path. A
+	// short fallback TTL still bounds staleness for legacy paths that do not emit
+	// that refresh.
+	defaultPrivateCombatCacheTTL = 3000 * time.Millisecond
 	maxPrivateCombatCacheTTL     = 30000 * time.Millisecond
 	maxPrivateCombatCacheEntries = 2048
 )

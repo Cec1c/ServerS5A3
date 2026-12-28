@@ -82,13 +82,11 @@ func TestRaidJoinLagProjection(t *testing.T) {
 					if err := service.handleOnlineRequestRaidInfo(leader, request); err != nil {
 						t.Fatal(err)
 					}
+					// Opening the raid roster UI must never burst full mode8 appearances;
+					// compact NOTI 752 is already cached and inspections load mode8 on demand.
 					profiles, appearances := currentRaidProfileAndAppearanceFrameCounts(t, leaderConn.write.Bytes())
-					want := 0
-					if delayed && attempt == 0 {
-						want = 1
-					}
-					if profiles != 0 || appearances != want {
-						t.Fatalf("query %d: profiles=%d appearances=%d want=%d", attempt, profiles, appearances, want)
+					if profiles != 0 || appearances != 0 {
+						t.Fatalf("query %d: profiles=%d appearances=%d want=0/0", attempt, profiles, appearances)
 					}
 				}
 			})

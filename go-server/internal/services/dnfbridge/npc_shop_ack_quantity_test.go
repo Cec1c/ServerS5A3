@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
+	"math"
+	"reflect"
 	"testing"
 
 	"longheng.io/server/internal/modules/dnf/dnfenum"
@@ -119,5 +122,61 @@ func TestCurrentNPCShopMergedMaterialExchangeACKKeepsCostAndInventoryTotals(t *t
 	}
 	if !seen {
 		t.Fatal("exchange update omitted bought item")
+	}
+}
+
+func TestNPCShopSplitMedalExchangeIsAtomicAndReportsAllSlots(t *testing.T) {
+	ctx := context.Background()
+	shop, items := mustCurrentNPCShopTestCatalogs(t)
+	pricing, err := resolveCurrentNPCShopPricing(shop, items, 602)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pricing.NeedMaterialItem, pricing.NeedMaterialCount, pricing.ExchangeGold = 10304533, 21, 50
+	for _, second := range []int64{10, 11, 13} {
+		r := mustCurrentNPCShopRepositories(t, 1000, map[string]dnfrepo.ItemStack{
+			"0:121": {ItemID: 10304533, Count: 10, Bind: true},
+			"0:123": {ItemID: 10304533, Count: second},
+			"0:122": {ItemID: 10304532, Count: 100},
+			"0:3":   {ItemID: 602, Count: 5},
+		})
+		s := currentNPCShopTestService(r, shop, items)
+		g := &gameSession{conn: &bufferConn{}, selectedCharacterID: 19}
+		before, _, _ := r.Inventory.Load(ctx, "19")
+		got, err := s.commitCurrentNPCShopMaterialExchange(ctx, g, pricing, currentNPCShopBuyRequest{ItemID: 602, Count: 1})
+		after, _, _ := r.Inventory.Load(ctx, "19")
+		c, _, _ := r.Character.Load(ctx, "19")
+		if second < 11 {
+			if !errors.Is(err, errCurrentNPCShopMaterialInsufficient) || !reflect.DeepEqual(before, after) || c.Stats["gold"] != 1000 {
+				t.Fatalf("材料不足时状态改变: %v %+v", err, after)
+			}
+			continue
+		}
+		want := second - 11
+		if err != nil || got.CostItemID != 10304533 || got.CostItemNewCount != want || after.Slots["0:3"].Count != 6 || after.Slots["0:122"].Count != 100 || c.Stats["gold"] != 950 {
+			t.Fatalf("兑换错误: %v %+v", err, got)
+		}
+		if _, ok := after.Slots["0:121"]; ok {
+			t.Fatal("首格未清空")
+		}
+		last, ok := after.Slots["0:123"]
+		if ok != (want > 0) || last.Count != want || ok && (len(last.RawEntry) < 10 || binary.LittleEndian.Uint32(last.RawEntry[6:]) != uint32(want)) {
+			t.Fatalf("剩余格错误: %+v", last)
+		}
+		seen := map[uint16]uint32{}
+		for _, entry := range got.Updates {
+			slot := binary.LittleEndian.Uint16(entry.data[:])
+			if slot == 121 || slot == 123 {
+				id := binary.LittleEndian.Uint32(entry.data[2:])
+				amount := binary.LittleEndian.Uint32(entry.data[6:])
+				if (amount == 0 && id != math.MaxUint32) || (amount != 0 && id != 10304533) {
+					t.Fatal("增量物品错误", id)
+				}
+				seen[slot] = amount
+			}
+		}
+		if !reflect.DeepEqual(seen, map[uint16]uint32{121: 0, 123: uint32(want)}) {
+			t.Fatal("材料增量遗漏", seen)
+		}
 	}
 }

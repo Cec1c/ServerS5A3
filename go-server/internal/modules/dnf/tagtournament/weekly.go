@@ -151,7 +151,7 @@ func (o *Owner) ClaimWeekly(ctx context.Context, accountID, characterID string) 
 			Title:  "帝国竞技场每周挑战奖励",
 			Body:   fmt.Sprintf("您已在本周规定时间内通关帝国竞技场困难模式。\n奖励：%s。道具有效期%d天，使用后字体有效期%d天。\n请查收附件。", reward.Name, reward.UsablePeriodDays, reward.FontPeriodDays),
 			Source: "tag_tournament_weekly", CompletionKey: fmt.Sprintf("tag/weekly/%s/%d", accountID, week), CreatedAt: now,
-			Attachments: []repo.MailAttachment{{ItemID: int64(reward.ID), Count: 1, Bind: true, ExpireAt: deadline}},
+			Attachments: []repo.MailAttachment{{ItemID: int64(reward.ID), Count: 1, Bind: false, ExpireAt: deadline}},
 		})
 		if err != nil {
 			return err

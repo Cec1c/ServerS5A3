@@ -65,7 +65,8 @@ func tagDarkKnightFixture(t *testing.T, both bool) (*Service, *gameSession, repo
 		if err = darkcombo.SavePages(context.Background(), g.Settings, id, pages, time.Unix(1, 0)); err != nil {
 			t.Fatal(err)
 		}
-		if err = g.Settings.Save(context.Background(), repo.SettingsRecord{Scope: skillcmd.SkillCommandScope(id), Values: map[string]string{"command_118": "0102", "command_10": "0304"}}); err != nil {
+		prefix := skillcmd.SkillCommandPrefix(i)
+		if err = g.Settings.Save(context.Background(), repo.SettingsRecord{Scope: skillcmd.SkillCommandScope(id), Values: map[string]string{prefix + "118": "0102", prefix + "10": "0304"}}); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -111,7 +111,7 @@ func (s *Service) dungeonPartyPeerPositionSnapshot(session *gameSession) (dungeo
 		return dungeonPartyPeerPositionSnapshot{}, false
 	}
 	var roomX, roomY, mapID int64
-	if scene, ok := runtime.Session.Scene(); ok {
+	if scene, ok := runtime.Session.RuntimeScene(); ok {
 		roomX = scene.Coordinate.X
 		roomY = scene.Coordinate.Y
 		mapID = scene.Map.Map.ID
@@ -135,7 +135,7 @@ func currentDungeonRoomScene(runtime *runtimeDungeonState) (worldmap.DungeonRoom
 	if runtime == nil || runtime.Session == nil {
 		return worldmap.DungeonRoomScene{}, false
 	}
-	return runtime.Session.Scene()
+	return runtime.Session.RuntimeScene()
 }
 
 // broadcastDungeonPartyPeerPosition 把**上报者最新坐标**转发给同一场副本里的其他队员。

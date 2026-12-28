@@ -208,7 +208,11 @@ func (s *Service) currentGoldConsignOwner() (*dnfauction.GoldConsignOwner, error
 	if !ok {
 		return nil, dnfauction.ErrUnavailable
 	}
-	return dnfauction.NewGoldConsignOwner(r)
+	owner, err := s.currentAuctionOwner()
+	if err != nil {
+		return nil, err
+	}
+	return dnfauction.NewGoldConsignOwnerFromOwner(r, owner)
 }
 func currentGoldConsignFailureCode(err error) byte {
 	switch {

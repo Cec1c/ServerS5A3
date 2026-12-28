@@ -384,7 +384,14 @@ func (s *Service) finishCurrentWeddingExtensionLocked(actor boundGameSessionChar
 		return e
 	}
 	var published error
-	published = errors.Join(published, s.sendGameUpperRawClass(actor.session, op, currentWeddingExtensionACK(op, 0, state), 1), s.publishCurrentWeddingPair(*result))
+	published = errors.Join(published, s.sendGameUpperRawClass(actor.session, op, currentWeddingExtensionACK(op, 0, state), 1))
+	// 成长胶囊制作(1052)与赠送(1053)不改变婚姻阶段、婚戒、婚房或心意点，
+	// 绝不能在此补发 C0/1000 + C1/1035：客户端在结婚状态窗口(0x251)打开时
+	// 收到 C0/1000 会清空窗口内双角色槽，紧随其后的 C1/1035 仅回填单槽并在
+	// 0x1abcd1c/0x1abcd30 解引用空指针+0x6e8 直接闪退。只需下发 ACK + C0/1015。
+	if op != 1052 && op != 1053 {
+		published = errors.Join(published, s.publishCurrentWeddingPair(*result))
+	}
 	for _, character := range []r.CharacterRecord{result.Actor, result.Partner} {
 		id, e := wedding.NumericID(character.CharacterID)
 		if e != nil {

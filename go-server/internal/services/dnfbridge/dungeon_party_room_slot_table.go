@@ -659,7 +659,7 @@ func (s *Service) sendDungeonPartyRoomSlotTable(
 	room := ""
 	mapID := int64(0)
 	if runtime != nil && runtime.Session != nil {
-		if current, ok := runtime.Session.Scene(); ok {
+		if current, ok := runtime.Session.RuntimeScene(); ok {
 			room = current.Coordinate.String()
 			mapID = current.Map.Map.ID
 		}

@@ -59,7 +59,7 @@ func (s *Service) applyPVFTutorialBasicActionRoomToSession(
 		}
 	}
 	if applied != 0 {
-		current, _ := runtime.Session.Scene()
+		current, _ := runtime.Session.RuntimeScene()
 		s.logGameEvent(session, "game-dungeon-tutorial-basic-action-nonblocking-applied",
 			"dungeon_id", runtime.Dungeon.ID,
 			"maze_index", runtime.MazeIndex,

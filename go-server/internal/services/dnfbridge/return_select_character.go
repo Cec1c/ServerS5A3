@@ -93,6 +93,12 @@ func (s *Service) resetGameSessionForCharacterSelect(session *gameSession) (uint
 	spendStopped := time.Now()
 	s.stopCurrentPetGrowthClock(session, "return_select_character")
 	s.stopCurrentDailyDeleteClock(session)
+	s.stopCurrentFatigueDailyRefresh(session)
+	s.stopCurrentGuildBenefitExpiry(session)
+	if p := session.battlePassPush; p != nil {
+		p.stop(s)
+		session.battlePassPush = nil
+	}
 	clocksStopped := time.Now()
 
 	abandonedDungeon := false

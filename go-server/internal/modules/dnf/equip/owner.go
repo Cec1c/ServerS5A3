@@ -917,7 +917,7 @@ func (o *Owner) normalizeLegacyPVFInitialEquipmentSlots(ctx context.Context, cha
 }
 
 func isUntouchedLegacyPVFInitialEquipment(entry dnfrepo.EquipmentEntry) bool {
-	if !strings.EqualFold(strings.TrimSpace(entry.Extra["source"]), "pvf_create_equipment_list") {
+	if !dnfrepo.IsPVFInitialEquipmentSource(entry.Extra["source"]) {
 		return false
 	}
 	raw := strings.TrimSpace(strings.ToLower(entry.Extra["current_exe_runtime_move"]))

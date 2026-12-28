@@ -156,6 +156,9 @@ func currentDungeonRoomConfirmedDefeatedFriendlyMonster(room *runtimeDungeonRoom
 }
 
 func currentDungeonSceneDeclaresAPCFollow(scene worldmap.DungeonRoomScene) bool {
+	if scene.Map.Map.APCFollow {
+		return true
+	}
 	for _, sec := range scene.Map.Map.SourceSections {
 		if !strings.EqualFold(strings.TrimSpace(sec.Name), "apc follow type") {
 			continue

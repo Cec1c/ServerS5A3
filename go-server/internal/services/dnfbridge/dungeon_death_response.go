@@ -143,6 +143,9 @@ func buildCurrentDungeonItemInstanceState(slot uint16, definition dungeonDropIte
 		entry.setUint16(0x0B, definition.Durability)
 	}
 	entry.setByte(0x0D, currentNewPVFEquipmentSealFlag(definition))
+	if definition.Kind == dungeonDropItemEquipment {
+		entry.setByte(0x13, definition.DropAmplifyType)
+	}
 	if definition.AikenInitial != nil {
 		state, err := currentAikenInitialDropState(definition)
 		if err != nil {
