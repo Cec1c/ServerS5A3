@@ -42,9 +42,13 @@ func (s *Service) alignedEnchantBeadResolverForCommand(opcode dnfenum.CmdPacket)
 // resolveCurrentEnchantBeadMetadata resolves one bead/target template pair
 // through the active runtime PVF. Unresolvable or non-stackable beads and
 // beads without an enchant card are reported as a zero CardItemID (the owner
-// maps that to the client-visible invalid-bead code); only catalog/document
-// read failures surface as errors so the mutation fails closed.
+// maps that to the client-visible invalid-bead code); catalog, document and
+// random draw failures surface as errors so the mutation fails closed.
 func resolveCurrentEnchantBeadMetadata(catalog *pvfDungeonDropCatalog, source dnfpvf.Source, beadItemID int64, targetItemID int64) (alignedcmd.EnchantBeadResolution, error) {
+	return resolveCurrentEnchantBeadWithPicker(catalog, source, beadItemID, targetItemID, randomBeadCardIndex)
+}
+
+func resolveCurrentEnchantBeadWithPicker(catalog *pvfDungeonDropCatalog, source dnfpvf.Source, beadItemID, targetItemID int64, pick func(int) (int, error)) (alignedcmd.EnchantBeadResolution, error) {
 	if catalog == nil || source == nil {
 		return alignedcmd.EnchantBeadResolution{}, errDungeonDropSourceRequired
 	}
@@ -67,18 +71,31 @@ func resolveCurrentEnchantBeadMetadata(catalog *pvfDungeonDropCatalog, source dn
 	if err != nil {
 		return alignedcmd.EnchantBeadResolution{}, fmt.Errorf("parse enchant bead item=%d path=%s: %w", beadItemID, beadDefinition.PVFPath, err)
 	}
-	resolution.TargetWhitelist = append([]int64(nil), beadDocument.Ints("bead limited usable item")...)
+	limited := beadDocument.Ints("bead limited usable item")
+	resolution.TargetWhitelist = limited
 	if len(resolution.TargetWhitelist) == 0 {
 		resolution.TargetWhitelist = append([]int64(nil), beadDocument.Ints("target item id")...)
 	}
 	if _, random := beadDocument.Int("random title enchant"); random {
 		return resolveCurrentRandomTitleEnchantMetadata(catalog, source, beadDocument, targetItemID)
 	}
-	cardItemID, found := beadDocument.Int("monster card id")
-	if !found {
-		cardItemID, found = beadDocument.Int("enchant index")
+	cards := beadDocument.Ints("monster card id")
+	// Legacy blessing beads encode weights by repeating card IDs. Other
+	// multi-card formats retain the previous first-card behavior.
+	if len(cards) > 1 {
+		kind, _ := beadDocument.Text("stackable type")
+		if len(limited) != 1 || limited[0] <= 0 || !strings.EqualFold(strings.TrimSpace(kind), "[enchant waste]") {
+			cards = cards[:1]
+		}
 	}
-	if !found || cardItemID <= 0 || cardItemID > int64(^uint32(0)) {
+	cardItemID, err := chooseBeadCard(cards, pick)
+	if err != nil {
+		return alignedcmd.EnchantBeadResolution{}, fmt.Errorf("choose enchant card for bead=%d: %w", beadItemID, err)
+	}
+	if len(cards) == 0 {
+		cardItemID, _ = beadDocument.Int("enchant index")
+	}
+	if cardItemID <= 0 || cardItemID > int64(^uint32(0)) {
 		return resolution, nil
 	}
 	resolution.CardItemID = cardItemID
