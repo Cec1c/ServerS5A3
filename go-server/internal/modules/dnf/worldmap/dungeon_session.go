@@ -120,11 +120,7 @@ func (s *DungeonSession) RuntimeScene() (DungeonRoomScene, bool) {
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	scene := s.scene
-	scene.Map.Map.SourceSections = nil
-	scene.Map.Map.compactSourceTokens = nil
-	scene.Map.Map.compactSourceTexts = nil
-	return cloneDungeonRoomScene(scene), true
+	return cloneDungeonRoomSceneRuntime(s.scene), true
 }
 
 // Rooms exposes the run's frozen map choices without exposing its mutable
@@ -747,7 +743,13 @@ func dungeonRoomScene(room DungeonRoom) (DungeonRoomScene, error) {
 	if room.Map == nil {
 		return DungeonRoomScene{}, ErrRoomMapUnresolved
 	}
-	mapValue := cloneMap(room.Map.Map)
+	var mapValue Map
+	if room.Map.Map.runtimeReadOnly {
+		mapValue = runtimeMapProjection(room.Map.Map)
+		mapValue.Monsters = append([]MonsterSpawn(nil), room.Map.Map.Monsters...)
+	} else {
+		mapValue = cloneMap(room.Map.Map)
+	}
 	scene := DungeonRoomScene{
 		Coordinate:            room.Coordinate,
 		Start:                 room.Start,
@@ -821,6 +823,36 @@ func cloneDungeonRoomScene(in DungeonRoomScene) DungeonRoomScene {
 		in.RuntimeObjects[key] = value
 	}
 	return in
+}
+
+// cloneDungeonRoomSceneRuntime deliberately shares immutable static map and
+// actor slices. Only mutable room state is detached. The public Scene method
+// keeps its full deep-copy contract for callers that may mutate the result.
+func cloneDungeonRoomSceneRuntime(in DungeonRoomScene) DungeonRoomScene {
+	in.Map.Map.SourceSections = nil
+	in.Map.Map.compactSourceTokens = nil
+	in.Map.Map.compactSourceTexts = nil
+	// Monster rows are frequently edited by callers while building packet
+	// projections. Keep the existing no-alias guarantee for that hot slice even
+	// though the remaining immutable static slices are shared.
+	in.Map.Map.Monsters = append([]MonsterSpawn(nil), in.Map.Map.Monsters...)
+	in.Monsters = append([]MonsterSpawn(nil), in.Monsters...)
+	in.ExpectedHostiles = append([]HostileReference(nil), in.ExpectedHostiles...)
+	in.BlockingHostiles = append([]HostileReference(nil), in.BlockingHostiles...)
+	in.RuntimeObjects = cloneHostileReferences(in.RuntimeObjects)
+	in.DefeatedObjects = append([]uint32(nil), in.DefeatedObjects...)
+	return in
+}
+
+func cloneHostileReferences(in map[uint32]HostileReference) map[uint32]HostileReference {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[uint32]HostileReference, len(in))
+	for key, value := range in {
+		out[key] = value
+	}
+	return out
 }
 
 func cloneNPCSpawns(in []NPCSpawn) []NPCSpawn {

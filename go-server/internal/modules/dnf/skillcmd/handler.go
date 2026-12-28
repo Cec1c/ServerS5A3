@@ -45,7 +45,7 @@ func (handler) Handle(ctx context.Context, req alignedcmd.Request) (alignedcmd.R
 	case dnfenum.CmdPacketSkillCommandAllDefault:
 		cmd := NewSkillCommandDefaultsCommand(req)
 		if len(req.Body) != 0 {
-			return blockedParsedResult(cmd.Operation, cmd.String(), fmt.Errorf("invalid body length: got %d want 0", len(req.Body))), nil
+			return skillCommandFailure(req, cmd, fmt.Errorf("invalid body length: got %d want 0", len(req.Body))), nil
 		}
 		return applySkillCommandDefaultsOwner(ctx, req, cmd), nil
 	default:
@@ -260,21 +260,29 @@ func applyBuyOwner(ctx context.Context, req alignedcmd.Request, cmd Command, par
 	}
 }
 
+// op331/332 的失败也要释放客户端等待位。
+func skillCommandFailure(req alignedcmd.Request, cmd Command, err error) alignedcmd.Result {
+	return alignedcmd.Result{
+		Handled: true, ResponseAllowed: true, Operation: cmd.Operation, Reason: err.Error(),
+		UpperResponses: []alignedcmd.UpperResponse{{MsgID: req.Opcode, Body: []byte{0, 0xfa}, Classification: dnfproto.DefaultChannelClassification, AllowCodec: true}},
+	}
+}
+
 // applySkillCommandOwner persists the op331 skill-command vector and answers
 // the pending request. The current EXE reader sub_1D0CEE0 is ACK-only, and the
 // 86JP/A21 reference answers `0x01 + 原样回显请求体`. The ACK body must echo the
 // semantic body exactly as received, so it is rebuilt from the raw request.
 func applySkillCommandOwner(ctx context.Context, req alignedcmd.Request, cmd Command, parseErr error) alignedcmd.Result {
 	if parseErr != nil {
-		return blockedParsedResult(cmd.Operation, cmd.String(), parseErr)
+		return skillCommandFailure(req, cmd, parseErr)
 	}
 	owner, err := NewOwner(req.Repositories)
 	if err != nil {
-		return ownerBlockedResult(cmd, err)
+		return skillCommandFailure(req, cmd, err)
 	}
 	result, err := owner.ApplySkillCommands(ctx, cmd)
 	if err != nil {
-		return ownerBlockedResult(cmd, planError(cmd.Operation, err))
+		return skillCommandFailure(req, cmd, planError(cmd.Operation, err))
 	}
 	return alignedcmd.Result{
 		Handled:         true,
@@ -293,16 +301,16 @@ func applySkillCommandOwner(ctx context.Context, req alignedcmd.Request, cmd Com
 	}
 }
 
-// applySkillCommandDefaultsOwner clears every persisted per-skill command
+// applySkillCommandDefaultsOwner clears the active command page
 // (op332 "全部默认") and answers with the reference's one-byte success body.
 func applySkillCommandDefaultsOwner(ctx context.Context, req alignedcmd.Request, cmd Command) alignedcmd.Result {
 	owner, err := NewOwner(req.Repositories)
 	if err != nil {
-		return ownerBlockedResult(cmd, err)
+		return skillCommandFailure(req, cmd, err)
 	}
 	result, err := owner.ClearSkillCommands(ctx, cmd)
 	if err != nil {
-		return ownerBlockedResult(cmd, planError(cmd.Operation, err))
+		return skillCommandFailure(req, cmd, planError(cmd.Operation, err))
 	}
 	return alignedcmd.Result{
 		Handled:         true,

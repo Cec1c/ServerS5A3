@@ -25,6 +25,7 @@ type currentAmplifyItemConfig struct {
 	RarityWeight    map[int64]float64
 	Purify          map[int64]int64
 	Clear           map[int64]int64
+	GoldClear       map[int64]int64
 	Invest          map[int64]currentAmplifyMaterialOption
 	Reinvest        map[int64]currentAmplifyMaterialOption
 	PureGold        map[int64]currentAmplifyMaterialOption
@@ -56,7 +57,7 @@ func (s *Service) alignedAmplifyItemResolverForCommand(opcode dnfenum.CmdPacket)
 	}, nil
 }
 
-func currentAmplifyItemConfigFromSource(source dnfpvf.Source) (*currentAmplifyItemConfig, error) {
+func currentAmplifyItemDocument(source dnfpvf.Source) (*dnfpvf.Document, error) {
 	if source == nil {
 		return nil, dnfpvf.ErrSourceRequired
 	}
@@ -67,6 +68,14 @@ func currentAmplifyItemConfigFromSource(source dnfpvf.Source) (*currentAmplifyIt
 	document, err := dnfpvf.Parse(currentAmplifyItemPVFPath, text)
 	if err != nil {
 		return nil, fmt.Errorf("parse %s: %w", currentAmplifyItemPVFPath, err)
+	}
+	return document, nil
+}
+
+func currentAmplifyItemConfigFromSource(source dnfpvf.Source) (*currentAmplifyItemConfig, error) {
+	document, err := currentAmplifyItemDocument(source)
+	if err != nil {
+		return nil, err
 	}
 	config, err := parseCurrentAmplifyItemConfig(document)
 	if err != nil {
@@ -85,6 +94,7 @@ func parseCurrentAmplifyItemConfig(document *dnfpvf.Document) (*currentAmplifyIt
 		RarityWeight:    make(map[int64]float64),
 		Purify:          make(map[int64]int64),
 		Clear:           make(map[int64]int64),
+		GoldClear:       make(map[int64]int64),
 		Invest:          make(map[int64]currentAmplifyMaterialOption),
 		Reinvest:        make(map[int64]currentAmplifyMaterialOption),
 		PureGold:        make(map[int64]currentAmplifyMaterialOption),
@@ -131,6 +141,8 @@ func parseCurrentAmplifyItemConfig(document *dnfpvf.Document) (*currentAmplifyIt
 			parseCurrentAmplifyItemCounts(tokens, config.Purify)
 		case "purify only material", "purify only cera material":
 			parseCurrentAmplifyItemCounts(tokens, config.Clear)
+		case "gold purify material":
+			parseCurrentAmplifyItemCounts(tokens, config.GoldClear)
 		case "invest option":
 			parseCurrentAmplifyMaterialOptions(tokens, config.OptionMapping, config.Invest)
 		case "reinvest option":
@@ -152,7 +164,7 @@ func parseCurrentAmplifyItemConfig(document *dnfpvf.Document) (*currentAmplifyIt
 			return nil, fmt.Errorf("missing positive [rarity weight] for rarity %d", rarity)
 		}
 	}
-	if len(config.Purify)+len(config.Clear)+len(config.Invest)+len(config.Reinvest)+len(config.PureGold) == 0 {
+	if len(config.Purify)+len(config.Clear)+len(config.GoldClear)+len(config.Invest)+len(config.Reinvest)+len(config.PureGold) == 0 {
 		return nil, fmt.Errorf("no amplification materials")
 	}
 	return config, nil
@@ -187,6 +199,7 @@ func resolveCurrentAmplifyItemMetadata(catalog *pvfDungeonDropCatalog, source dn
 		}
 		resolution.TargetMinimumLevel = minimumLevel
 		resolution.TargetRarity = rarity
+		resolution.TargetAmplifyForbidden = targetDefinition.AmplifyForbidden
 		initialValues, err := currentAmplifyInitialValues(config, rarity)
 		if err != nil {
 			return alignedcmd.AmplifyItemResolution{}, fmt.Errorf("amplification target item=%d path=%s: %w", targetItemID, targetDefinition.PVFPath, err)
@@ -207,6 +220,7 @@ func resolveCurrentAmplifyItemMetadata(catalog *pvfDungeonDropCatalog, source dn
 	resolution.MaterialPVFPath = materialDefinition.PVFPath
 	resolution.PurifyMaterialCount = config.Purify[materialItemID]
 	resolution.ClearMaterialCount = config.Clear[materialItemID]
+	resolution.GoldClearMaterialCount = config.GoldClear[materialItemID]
 	if option, ok := config.Invest[materialItemID]; ok {
 		resolution.InvestOption = option.Option
 		resolution.InvestMaterialCount = option.Count

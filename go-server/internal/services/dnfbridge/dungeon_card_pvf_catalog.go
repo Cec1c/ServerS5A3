@@ -1,10 +1,12 @@
 package dnfbridge
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
 	dnfpvf "longheng.io/server/internal/modules/dnf/pvf"
+	platformpvf "longheng.io/server/internal/platform/pvf"
 )
 
 const (
@@ -17,6 +19,12 @@ var (
 	errDungeonCardPVFSectionMissing = errors.New("dungeon card PVF section is missing")
 	errDungeonCardPVFSectionShape   = errors.New("dungeon card PVF section shape is invalid")
 )
+
+// The reward catalog is a small immutable projection of two static PVF tables.
+// Keep at most the current archive and coalesce concurrent cold loads. Raw PVF
+// documents are deliberately never retained here because callers parse many
+// unrelated item documents through parseDungeonCardPVFDocument.
+var dungeonCardRewardCatalogCache archiveCatalogCache[*pvfDungeonCardRewardCatalog]
 
 // dungeonCardPVFGoldReference preserves one exact three-column row from the
 // real [gold drop ref table]. All three values remain opaque until the current
@@ -64,6 +72,15 @@ func newPVFDungeonCardRewardCatalog(source dnfpvf.Source) (*pvfDungeonCardReward
 	if source == nil {
 		return nil, errDungeonCardPVFSourceRequired
 	}
+	if archive, ok := source.(*platformpvf.Archive); ok && archive != nil {
+		return dungeonCardRewardCatalogCache.get(context.Background(), archive, func(_ context.Context, current *platformpvf.Archive) (*pvfDungeonCardRewardCatalog, error) {
+			return newPVFDungeonCardRewardCatalogUncached(current)
+		})
+	}
+	return newPVFDungeonCardRewardCatalogUncached(source)
+}
+
+func newPVFDungeonCardRewardCatalogUncached(source dnfpvf.Source) (*pvfDungeonCardRewardCatalog, error) {
 	goldDocument, err := parseDungeonCardPVFDocument(source, dungeonCardGoldReferencePath)
 	if err != nil {
 		return nil, err

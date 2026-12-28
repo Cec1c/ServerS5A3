@@ -215,22 +215,24 @@ type AmplifyWeightedLevel struct {
 // amplification attributes and 5 means the client-selected [all] family.
 // InitialValues is keyed by the final client amplification attribute 1..4.
 type AmplifyItemResolution struct {
-	TargetKind            string
-	TargetPVFPath         string
-	TargetMinimumLevel    int64
-	TargetRarity          int64
-	EquipLevelConst       int64
-	PurifyMaterialCount   int64
-	ClearMaterialCount    int64
-	InvestOption          byte
-	InvestMaterialCount   int64
-	ReinvestOption        byte
-	ReinvestMaterialCount int64
-	PureGoldOption        byte
-	PureGoldMaterialCount int64
-	InitialValues         map[byte]uint16
-	PureGoldLevels        []AmplifyWeightedLevel
-	MaterialPVFPath       string
+	TargetKind             string
+	TargetPVFPath          string
+	TargetAmplifyForbidden bool
+	TargetMinimumLevel     int64
+	TargetRarity           int64
+	EquipLevelConst        int64
+	PurifyMaterialCount    int64
+	ClearMaterialCount     int64
+	GoldClearMaterialCount int64
+	InvestOption           byte
+	InvestMaterialCount    int64
+	ReinvestOption         byte
+	ReinvestMaterialCount  int64
+	PureGoldOption         byte
+	PureGoldMaterialCount  int64
+	InitialValues          map[byte]uint16
+	PureGoldLevels         []AmplifyWeightedLevel
+	MaterialPVFPath        string
 }
 
 // AmplifyItemResolver resolves the real material and target templates through

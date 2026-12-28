@@ -3410,6 +3410,12 @@ func updateStackRawAmount(stack *dnfrepo.ItemStack) {
 	}
 }
 
+// AmplifyTypeOfStack uses the same instance aliases and wire fallbacks as upgrades.
+func AmplifyTypeOfStack(stack dnfrepo.ItemStack) byte {
+	kind, _ := upgradeAmplifyState(stack)
+	return kind
+}
+
 func upgradeAmplifyState(stack dnfrepo.ItemStack) (byte, int64) {
 	ampType := byte(firstExtraInt(stack.Extra, 0, "amplify_type", "amplification_type", "amplify_attr", "amplification_attr", "byte_13", "value_13", "value_c"))
 	ampValue := firstExtraInt(stack.Extra, 0, "amplify_value", "amplification_value", "amplify_bonus", "amplification_bonus", "marker_16", "marker16", "value_d")

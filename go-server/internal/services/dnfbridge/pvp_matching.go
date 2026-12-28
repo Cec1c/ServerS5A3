@@ -10,6 +10,7 @@ import (
 
 	// ★ pvp-matching-actor-visibility：自动匹配路径补发对方 op3 用户状态要用的枚举。
 	"longheng.io/server/internal/modules/dnf/dnfenum"
+	"golang.org/x/text/encoding/simplifiedchinese"
 )
 
 // DNF sub_39E90B0/sub_39E9410: integrated=1, personVsPerson=0.
@@ -83,16 +84,102 @@ func currentPVPStandaloneRoomPosition(position currentTownPositionSnapshot) bool
 	return position.PositionValid && position.TownID == 10 && position.AreaID == 0
 }
 
-func (s *Service) cancelCurrentPVPMatchingLocked(session *gameSession) {
+func (s *Service) cancelCurrentPVPMatchingLocked(session *gameSession) bool {
+	removed := false
 	for i := len(s.pvpMatching) - 1; i >= 0; i-- {
 		if s.pvpMatching[i].member.session == session {
 			s.pvpMatching = append(s.pvpMatching[:i], s.pvpMatching[i+1:]...)
+			removed = true
+		}
+	}
+	return removed
+}
+
+func (s *Service) cancelCurrentPVPMatchingOnAreaMove(session *gameSession) {
+	if s == nil || session == nil {
+		return
+	}
+	s.pvpMu.Lock()
+	removed := s.cancelCurrentPVPMatchingLocked(session)
+	s.pvpMu.Unlock()
+	if removed {
+		s.logGameEvent(session, "game-pvp-matching-cancelled-area-move")
+		if err := s.sendGameUpperRawClass(session, 506, []byte{1}, 0); err != nil {
+			s.logGameEvent(session, "game-pvp-matching-area-cancel-write-failed", "error", err)
 		}
 	}
 }
 
+func (s *Service) handleCurrentPVPMatchingUserCount(session *gameSession, body []byte) error {
+	if session == nil || session.selectedCharacterID == 0 {
+		return nil
+	}
+	s.pvpMu.Lock()
+	q0, q7 := 0, 0
+	for _, queued := range s.pvpMatching {
+		if queued.gameType == 7 {
+			q7++
+		} else {
+			q0++
+		}
+	}
+	s.pvpMu.Unlock()
+	crowd := func(n int) byte {
+		if n >= 6 {
+			return 3
+		}
+		if n >= 2 {
+			return 2
+		}
+		return 1
+	}
+	// 0x01A9D720 (op572 class 0): u16 count, then repeated (u16 gameType, u8 crowdLevel).
+	var w packetWriter
+	w.writeUint16(2)
+	w.writeUint16(0)
+	w.writeByte(crowd(q0))
+	w.writeUint16(7)
+	w.writeByte(crowd(q7))
+	if err := s.sendGameUpperRawClass(session, 572, w.bytes(), 0); err != nil {
+		return err
+	}
+	// 真实客户端收到 op509 (0x1FD) 会提前实例化 CNRDMatchingController 单例并注册 op520 观察者，
+	// 从而让点击“开始游戏”后客户端原生弹出屏幕上方匹配中浮动条 (UI 0x6C) 及停止匹配状态。
+	s.sendPVPMatchingControllerInit(session)
+	return nil
+}
+
+func (s *Service) handleCurrentPVPMatchingChangeMode(session *gameSession, body []byte) error {
+	if session == nil || session.selectedCharacterID == 0 || !isPVPChannel(session.channel) || session.channel.Type != 8 {
+		return nil
+	}
+	// 0x021474B9 (op571): u8 bound, u16 gameType
+	if len(body) != 3 {
+		return nil
+	}
+	gameType := binary.LittleEndian.Uint16(body[1:3])
+	if !currentPVPMatchingGameTypeAllowed(session, gameType) {
+		return nil
+	}
+	previous := currentPVPMatchingGameType(session)
+	atomic.StoreUint32(&session.pvpClientGameType, uint32(gameType))
+	if previous != gameType {
+		return s.sendCurrentPVPDailyState(session)
+	}
+	return nil
+}
+
 func (s *Service) handleCurrentPVPMatching(session *gameSession, opcode uint16, body []byte) error {
-	if session == nil || !isPVPChannel(session.channel) || session.channel.Type != 8 {
+	if session == nil {
+		return nil
+	}
+	if !isPVPChannel(session.channel) || session.channel.Type != 8 {
+		if isPVPChannel(session.channel) && session.channel.Type == 24 && opcode == 520 {
+			if encoded, err := simplifiedchinese.GBK.NewEncoder().Bytes([]byte("当前为自由决斗频道，请切换至排位决斗频道后再开始自动匹配。")); err == nil {
+				_ = s.sendGameUpperRawClass(session, currentAreaChatNotifyOpcode, buildBroadcastSystemNoticeBody(encoded), 0)
+			}
+			return s.sendGameUpperFailure(session, opcode, 1)
+		}
 		return nil
 	}
 	if opcode == 570 {
@@ -107,12 +194,15 @@ func (s *Service) handleCurrentPVPMatching(session *gameSession, opcode uint16, 
 		if room := session.pvpRoom; room != nil && room.matchingToken != 0 && room.started {
 			return s.sendGameUpperFailure(session, opcode, 1)
 		}
-		s.cancelCurrentPVPMatchingLocked(session)
+		wasQueued := s.cancelCurrentPVPMatchingLocked(session)
 		if err := s.sendGameUpperSuccess(session, opcode, nil); err != nil {
 			return err
 		}
 		if room := session.pvpRoom; room != nil && room.matchingToken != 0 && !room.started {
 			s.closeCurrentPVPMatchingLocked(room, nil)
+		}
+		if wasQueued {
+			s.sendPVPMatchingSystemNotice(session, "[决斗匹配] 已退出排位匹配队列。")
 		}
 		s.logGameEvent(session, "game-pvp-matching-cancelled")
 		return nil
@@ -122,6 +212,7 @@ func (s *Service) handleCurrentPVPMatching(session *gameSession, opcode uint16, 
 	// 放在 parse / 排队之前，避免把玩家塞进队列再撤回。
 	if currentPVPStandaloneRoomRequest(session) {
 		s.logGameEvent(session, "game-pvp-matching-rejected-standalone-room")
+		s.guideCurrentPVPPlaza(session)
 		return s.sendGameUpperFailure(session, opcode, 1)
 	}
 	request, err := parseCurrentPVPMatchingRequest(body)
@@ -135,7 +226,16 @@ func (s *Service) handleCurrentPVPMatching(session *gameSession, opcode uint16, 
 	}
 	for _, queued := range s.pvpMatching {
 		if queued.member.session == session {
-			return s.sendGameUpperSuccess(session, 520, []byte{1, byte(queued.gameType), 0, queued.option})
+			if err := s.sendGameUpperSuccess(session, 520, []byte{1, byte(queued.gameType), 0, queued.option}); err != nil {
+				return err
+			}
+			waiting := s.countPVPMatchingQueueLocked(queued.gameType)
+			modeLabel := "1v1 排位"
+			if queued.gameType == 7 {
+				modeLabel = "车轮战"
+			}
+			s.sendPVPMatchingSystemNotice(session, fmt.Sprintf("[决斗匹配] 当前已在 %s 匹配队列中（等待 %d 人），正为您寻找对手；双人排位需另一账号同时点开始游戏，单人体验可点【决斗练习】或【开始执行】任务。", modeLabel, waiting))
+			return nil
 		}
 	}
 	identity, _ := s.boundGameSessionCharacterSnapshot(session)
@@ -158,6 +258,8 @@ func (s *Service) handleCurrentPVPMatching(session *gameSession, opcode uint16, 
 	}
 	previousMode := currentPVPMatchingGameType(session)
 	atomic.StoreUint32(&session.pvpClientGameType, uint32(request.gameType))
+	// 确保客户端在收到 op520 成功回包前已初始化 CNRDMatchingController (op509)，从而弹出顶部匹配条 UI 0x6C。
+	s.sendPVPMatchingControllerInit(session)
 	if err := s.sendGameUpperSuccess(session, 520, []byte{1, byte(request.gameType), 0, request.option}); err != nil {
 		return err
 	}
@@ -212,8 +314,50 @@ func (s *Service) handleCurrentPVPMatching(session *gameSession, opcode uint16, 
 		return s.pairCurrentPVPMatchingLocked(queued, &request)
 	}
 	s.pvpMatching = append(s.pvpMatching, &request)
-	s.logGameEvent(session, "game-pvp-matching-queued", "bound", 1, "game_type", request.gameType)
+	waiting := s.countPVPMatchingQueueLocked(request.gameType)
+	modeLabel := "1v1 排位"
+	if request.gameType == 7 {
+		modeLabel = "车轮战"
+	}
+	s.sendPVPMatchingSystemNotice(session, fmt.Sprintf("[决斗匹配] 已进入 %s 匹配队列（当前等待 %d 人），正在寻找对手...", modeLabel, waiting))
+	s.logGameEvent(session, "game-pvp-matching-queued", "bound", 1, "game_type", request.gameType, "waiting", waiting)
 	return nil
+}
+
+func (s *Service) countPVPMatchingQueueLocked(gameType uint16) int {
+	n := 0
+	for _, queued := range s.pvpMatching {
+		if queued.gameType == gameType {
+			n++
+		}
+	}
+	return n
+}
+
+func (s *Service) sendPVPMatchingControllerInit(session *gameSession) {
+	if s == nil || session == nil || session.conn == nil || session.ctx == nil {
+		return
+	}
+	// DNF.exe 0x02147830 (op509 / 0x1FD, class 0):
+	// u32 reserved + u8 count + repeated (u32 gameType, u32 estWaitSec)
+	// 每条循环都会调用 0x020C6120() 实例化 CNRDMatchingController 单例，使其注册到 op520 匹配事件总线。
+	var w packetWriter
+	w.writeUint32(0)
+	w.writeByte(2)
+	w.writeUint32(0)
+	w.writeUint32(30)
+	w.writeUint32(7)
+	w.writeUint32(30)
+	_ = s.sendGameUpperRawClass(session, 509, w.bytes(), 0)
+}
+
+func (s *Service) sendPVPMatchingSystemNotice(session *gameSession, msg string) {
+	if s == nil || session == nil || session.conn == nil || session.ctx == nil || msg == "" {
+		return
+	}
+	if encoded, err := simplifiedchinese.GBK.NewEncoder().Bytes([]byte(msg)); err == nil {
+		_ = s.sendGameUpperRawClass(session, currentAreaChatNotifyOpcode, buildBroadcastSystemNoticeBody(encoded), 0)
+	}
 }
 
 func (request *currentPVPMatchingRequest) excludes(member *currentPVPMember) bool {
@@ -432,7 +576,14 @@ func (s *Service) completeCurrentPVPMatching(session *gameSession, body []byte) 
 }
 
 func (s *Service) closeCurrentPVPMatchingLocked(room *currentPVPRoom, disconnected *gameSession) {
-	if room != nil && s.partyUDPRelay != nil {
+	if room == nil || s.forfeitCurrentPVPLocked(room, disconnected, true) {
+		return
+	}
+	var offline [currentPVPRoomSeatCount]bool
+	if room.match != nil {
+		offline = room.match.disconnected
+	}
+	if s.partyUDPRelay != nil {
 		s.partyUDPRelay.closePVPRoom(room.id)
 	}
 	completed := room.match != nil && room.match.resultSent
@@ -451,7 +602,7 @@ func (s *Service) closeCurrentPVPMatchingLocked(room *currentPVPRoom, disconnect
 		}
 		room.members[seat] = nil
 		member.session.pvpRoom = nil
-		if member.session == disconnected {
+		if member.session == disconnected || offline[seat] {
 			continue
 		}
 		// Leave the map while the native room still exists, then clear its

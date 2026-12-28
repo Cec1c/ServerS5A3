@@ -41,10 +41,12 @@ func TestCurrentPVPDailyWireAndRestore(t *testing.T) {
 	cert, wire := splitCurrentGameServerUpperPacketAuto(t, wire)
 	wallet, wire := splitCurrentGameServerUpperPacketAuto(t, wire)
 	list, wire := splitCurrentGameServerUpperPacketAuto(t, wire)
+	colosseum, wire := splitCurrentGameServerUpperPacketAuto(t, wire)
 	if len(wire) != 0 || cert.Header.MsgID != 48 || len(cert.Body) != 51 || binary.LittleEndian.Uint32(cert.Body[12:]) != 0 || binary.LittleEndian.Uint32(cert.Body[16:]) != 12000 ||
 		wallet.Header.MsgID != 14 || len(wallet.Body) != 122 || binary.LittleEndian.Uint16(wallet.Body[3:]) != 2 || binary.LittleEndian.Uint32(wallet.Body[5:]) != 2 ||
-		list.Header.MsgID != 323 || len(list.Body) != 31 || list.Body[0] != 3 || binary.LittleEndian.Uint16(list.Body[1:]) != 113 || binary.LittleEndian.Uint32(list.Body[7:]) != 3 {
-		t.Fatalf("cert=%+v list=%+v", cert, list)
+		list.Header.MsgID != 323 || len(list.Body) != 31 || list.Body[0] != 3 || binary.LittleEndian.Uint16(list.Body[1:]) != 113 || binary.LittleEndian.Uint32(list.Body[7:]) != 3 ||
+		colosseum.Header.MsgID != 609 || len(colosseum.Body) != 18 {
+		t.Fatalf("cert=%+v list=%+v colosseum=%+v tail=%d", cert, list, colosseum, len(wire))
 	}
 	repos, _ := s.repositoryGroup()
 	c, _, _ := repos.Character.Load(context.Background(), "29")
@@ -382,6 +384,53 @@ func TestPVPDailyResultPublicationRetry(t *testing.T) {
 		if !reflect.DeepEqual(ids, []uint16{48, 323, 47, 48, 578}) {
 			t.Fatalf("native order/retry ids=%v", ids)
 		}
+	}
+}
+
+func TestCurrentPVPGradeRefreshOwnerChannel(t *testing.T) {
+	for _, tc := range []struct {
+		channelID int
+		wantOwner byte
+		skipInfo  bool
+	}{
+		{channelID: 191, wantOwner: 191},
+		{channelID: 10, wantOwner: 10},
+		{channelID: 255, wantOwner: 255},
+		{channelID: 256, skipInfo: true},
+		{channelID: 508, skipInfo: true},
+		{channelID: 0, wantOwner: 17},
+	} {
+		t.Run(strconv.Itoa(tc.channelID), func(t *testing.T) {
+			s := pvpRoomTestService(t)
+			repos, _ := s.repositoryGroup()
+			ch, found, err := repos.Character.Load(context.Background(), "29")
+			if err != nil || !found {
+				t.Fatalf("load character: found=%v err=%v", found, err)
+			}
+			conn := &bufferConn{}
+			g := &gameSession{conn: conn, accountID: ch.AccountID, selectedCharacterID: 29, townActorOwnerChannel: 17}
+			g.channel.ID = tc.channelID
+			if err := s.sendCurrentPVPGradeRefresh(g, ch); err != nil {
+				t.Fatal(err)
+			}
+			quest, rest := splitCurrentGameServerUpperPacketAuto(t, conn.write.Bytes())
+			if quest.Header.Classification != 0 || quest.Header.MsgID != 574 {
+				t.Fatalf("expected quest snapshot first, got %+v", quest.Header)
+			}
+			if tc.skipInfo {
+				if len(rest) != 0 {
+					t.Fatalf("unexpected %d bytes after op574 on oversized channel", len(rest))
+				}
+				return
+			}
+			info, rest := splitCurrentGameServerUpperPacketAuto(t, rest)
+			if info.Header.Classification != 0 || info.Header.MsgID != 2 || len(info.Body) < 5 || info.Body[0] != 3 || len(rest) != 0 {
+				t.Fatalf("expected one mode 3 UserInfo, got header=%+v bodyLen=%d rest=%d", info.Header, len(info.Body), len(rest))
+			}
+			if got := info.Body[4]; got != tc.wantOwner {
+				t.Fatalf("mode 3 ownerChannel=%d, want %d", got, tc.wantOwner)
+			}
+		})
 	}
 }
 

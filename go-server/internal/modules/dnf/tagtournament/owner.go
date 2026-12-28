@@ -497,7 +497,7 @@ func (o *Owner) Settle(ctx context.Context, r *Run) (Settlement, error) {
 			attachments := make([]repo.MailAttachment, 0, len(rewards))
 			for _, row := range rewards {
 				if row.Count > 0 {
-					attachments = append(attachments, repo.MailAttachment{ItemID: int64(row.ItemID), Count: int64(row.Count), Bind: true})
+					attachments = append(attachments, repo.MailAttachment{ItemID: int64(row.ItemID), Count: int64(row.Count), Bind: false})
 				}
 			}
 			key := fmt.Sprintf("tag/%s/%d/%s/%d/%s", a.accountID, state.ServiceDay, state.ConfigHash, state.Mode, label)

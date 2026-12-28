@@ -301,6 +301,13 @@ func (o *Owner) ApplyFinishSettlement(
 		if !definitionKnown {
 			return ErrQuestDefinitionMissing
 		}
+		if isActiveQuestStatus(state.Status) && isPVPRank(definition) {
+			if !rankSatisfied(definition, character.Stats["pvp_grade"]) {
+				return ErrFinishQuestNotPending
+			}
+			// Also reconcile a historical active row that missed its promotion.
+			state = projectRank(state, definition, character.Stats["pvp_grade"], input.CommittedAt.UTC())
+		}
 		if catalog.IsStoryBookQuest(input.QuestID) && input.SingleQuestCoupon != nil {
 			return ErrCouponClearUnavailable
 		}
@@ -427,7 +434,7 @@ func (o *Owner) ApplyFinishSettlement(
 			return fmt.Errorf("%w: grow_type=%d", ErrQuestNotAcceptable, growTypeValue)
 		}
 		growType := int(growTypeValue)
-		eligibility := CharacterEligibility{Level: character.Level, Job: int(jobValue), GrowType: growType}
+		eligibility := EligibilityForCharacter(character, int(jobValue), growType)
 		mainQuestExperience := isMainQuestExperienceDefinition(catalog, definition)
 		percentageMainQuestExperience := mainQuestExperiencePercent > 0 &&
 			isPercentMainQuestExperienceDefinition(definition)

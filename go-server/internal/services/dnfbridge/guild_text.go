@@ -119,11 +119,12 @@ func (s *Service) refreshCurrentGuildText(ctx context.Context, guildID uint32, s
 		s.logGameEvent(source.session, "game-guild-text-refresh-failed", "error", err)
 		return
 	}
+	members := r.Members(guildID)
 	var shared *guildPresenceReadCache
 	if !notice {
-		shared = &guildPresenceReadCache{}
+		shared = &guildPresenceReadCache{memberCount: len(members)}
 	}
-	for _, member := range r.Members(guildID) {
+	for _, member := range members {
 		id, err := strconv.ParseUint(member.CharacterID, 10, 16)
 		if err != nil || id == 0 {
 			continue
@@ -199,5 +200,5 @@ func (s *Service) refreshCurrentGuildTextPeerShared(ctx context.Context, guildID
 	if source.session == nil {
 		trigger = "presence"
 	}
-	return s.handleCurrentGuildMemberListObservedBoundShared(peer, guildID, uint16(dnfenum.CmdPacketGuildAllMemberList), trigger, shared)
+	return s.handleCurrentGuildMemberListObservedBoundShared(peer, guildID, currentGuildSubscribedOpcode(peer.session), trigger, shared)
 }

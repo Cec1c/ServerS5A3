@@ -156,7 +156,7 @@ func (s *mysqlSkillStore) SaveFields(ctx context.Context, record repository.Skil
 func loadSkillStates(ctx context.Context, router mysqlRouter, table, characterID string) (map[int64]repository.SkillState, error) {
 	rows, err := router.db.QueryContext(
 		ctx,
-		router.selectQuery("SELECT skill_id, skill_level, enabled FROM "+table+" WHERE character_id = ? ORDER BY skill_id"),
+		router.selectQuery("SELECT skill_id, skill_level, enabled, steel_paid_from FROM "+table+" WHERE character_id = ? ORDER BY skill_id"),
 		characterID,
 	)
 	if err != nil {
@@ -167,7 +167,7 @@ func loadSkillStates(ctx context.Context, router mysqlRouter, table, characterID
 	{
 		var skillID int64
 		var state repository.SkillState
-		dest := []any{&skillID, &state.Level, &state.Enabled}
+		dest := []any{&skillID, &state.Level, &state.Enabled, &state.SteelPaidFrom}
 		for rows.Next() {
 			state = repository.SkillState{}
 			if err := rows.Scan(dest...); err != nil {
@@ -257,11 +257,11 @@ func replaceSkillStates(ctx context.Context, database SQLDB, table, characterID 
 	if _, err := database.ExecContext(ctx, "DELETE FROM "+table+" WHERE character_id = ?", characterID); err != nil {
 		return err
 	}
-	query := "INSERT INTO " + table + " (character_id, skill_id, skill_level, enabled) VALUES (?, ?, ?, ?)"
+	query := "INSERT INTO " + table + " (character_id, skill_id, skill_level, enabled, steel_paid_from) VALUES (?, ?, ?, ?, ?)"
 	ids := sortedInt64Keys(values)
 	for _, skillID := range ids {
 		state := values[skillID]
-		if _, err := database.ExecContext(ctx, query, characterID, skillID, state.Level, state.Enabled); err != nil {
+		if _, err := database.ExecContext(ctx, query, characterID, skillID, state.Level, state.Enabled, state.SteelPaidFrom); err != nil {
 			return err
 		}
 	}

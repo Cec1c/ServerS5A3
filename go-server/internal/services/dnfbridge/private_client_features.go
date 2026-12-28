@@ -39,7 +39,7 @@ func privateFeatureSlot(slot uint16) bool {
 	}
 	return false
 }
-func privateFeatureFingerprint(e currentItemListEntry, avatar bool) string {
+func privateFeatureFingerprint(e currentItemListEntry, slot uint16) string {
 	b := e.data
 	// Location, current durability, transient lock/use time and appearance rental
 	// countdown do not identify a physical instance. All affix/socket/rune bytes
@@ -47,7 +47,11 @@ func privateFeatureFingerprint(e currentItemListEntry, avatar bool) string {
 	b[0] = 0
 	b[1] = 0
 	b[0x60] = 0
-	if avatar {
+	b[0x16] = 0 // 背包的 Buff 换装登记槽
+	if slot == 26 {
+		clear(b[0x18:0x1c])
+	} // 仅宠物的剩余秒数
+	if slot <= 10 {
 		for i := 6; i < 10; i++ {
 			b[i] = 0
 		}
@@ -69,7 +73,7 @@ func privateFeatureWorn(r repo.EquipmentRecord, now time.Time) map[uint16]privat
 		if !ok {
 			continue
 		}
-		out[uint16(slot)] = privateFeatureItem{uint16(slot), uint32(e.ItemID), privateFeatureFingerprint(row, slot <= 10)}
+		out[uint16(slot)] = privateFeatureItem{uint16(slot), uint32(e.ItemID), privateFeatureFingerprint(row, uint16(slot))}
 	}
 	return out
 }
@@ -97,7 +101,7 @@ func privateFeatureResolve(wanted privateFeatureItem, equipment repo.EquipmentRe
 			}
 		}
 		row := currentItemListEntryFromStack(l, s, item)
-		if privateFeatureFingerprint(row, wanted.Slot <= 10) != wanted.Fingerprint {
+		if privateFeatureFingerprint(row, wanted.Slot) != wanted.Fingerprint {
 			continue
 		}
 		count++
@@ -147,12 +151,38 @@ func privateFeatureSkyIDs(catalog *pvfDungeonDropCatalog, eq repo.EquipmentRecor
 	return ids, true
 }
 
+func (s *Service) privateFeatureSkyIDs(catalog *pvfDungeonDropCatalog, eq repo.EquipmentRecord, now time.Time) ([8]uint32, bool) {
+	var ids [8]uint32
+	worn := privateFeatureWorn(eq, now)
+	for slot := uint16(0); slot < 8; slot++ {
+		item, ok := worn[slot]
+		if !ok {
+			return [8]uint32{}, false
+		}
+		def, err := catalog.ResolveItem(item.ID)
+		if err != nil || def.Grade != 3 || def.Rarity != 2 ||
+			s.famePartSetID(catalog, def) != 3 {
+			return [8]uint32{}, false
+		}
+		rule, valid := currentEquipmentPlacementRuleForPVFType(def.EquipmentType)
+		if !valid || rule.targetSlot != int16(slot) {
+			return [8]uint32{}, false
+		}
+		ids[slot] = item.ID
+	}
+	return ids, true
+}
+
 func (s *Service) handlePrivateClientFeatures(p *gameSession, class byte, q []byte) error {
 	if len(q) == 24 && q[6] == 6 {
 		return s.handlePrivateCombatInspection(p, class, q)
 	}
 	if p == nil || class != 1 || len(q) != 24 || string(q[:4]) != "CFQ1" || (binary.LittleEndian.Uint16(q[4:]) != 1 && binary.LittleEndian.Uint16(q[4:]) != 2) || q[6] > 5 || q[7] >= 6 {
 		return nil
+	}
+	// 后续解析请求覆盖上一次提示，失败或已穿戴时不允许沿用旧目标。
+	if q[6] == 2 {
+		p.quickSwapTarget.Store(nil)
 	}
 	version := binary.LittleEndian.Uint16(q[4:])
 	if version == 1 && q[6] > 2 {
@@ -298,7 +328,13 @@ func (s *Service) handlePrivateClientFeatures(p *gameSession, class byte, q []by
 				if !s.boundGameSessionCharacterCurrent(identity) {
 					return nil
 				}
-				return s.sendGameUpperRawClass(p, privateClientFeaturesOpcode, b, 0)
+				if err := s.sendGameUpperRawClass(p, privateClientFeaturesOpcode, b, 0); err != nil {
+					return err
+				}
+				if status == 1 {
+					p.quickSwapTarget.Store(&pendingQuickSwapTarget{owner: identity, list: l, source: sl, dest: wanted.Slot, itemID: wanted.ID, issuedAt: s.gameplayNow()})
+				}
+				return nil
 			}
 		}
 	}
@@ -328,7 +364,7 @@ func (s *Service) handlePrivateClientFeatures(p *gameSession, class byte, q []by
 	// Only the eight main costume parts count. Skin/aura/title/pet cannot supply
 	// missing pieces. Mixed generations of genuine rare avatars are supported.
 	if catalog, e := s.currentPVFItemCatalog(); e == nil {
-		if ids, complete := privateFeatureSkyIDs(catalog, eq, now); complete {
+		if ids, complete := s.privateFeatureSkyIDs(catalog, eq, now); complete {
 			for i, id := range ids {
 				put32(48+i*4, id)
 			}
@@ -358,9 +394,17 @@ func (s *Service) fillPrivateCombatSnapshot(ctx context.Context, p *gameSession,
 	}
 	put16 := func(off int, v uint16) { binary.LittleEndian.PutUint16(b[off:], v) }
 	put32 := func(off int, v uint32) { binary.LittleEndian.PutUint32(b[off:], v) }
-	character, exists, e := g.Character.Load(ctx, id)
+	mirror, exists, e := repo.LoadCharacterMirrorStats(ctx, g.Character, id, repo.CharacterGrowTypeStatKey)
 	if e != nil {
 		return e
+	}
+	character := repo.CharacterRecord{
+		CharacterID: mirror.CharacterID,
+		AccountID:   mirror.AccountID,
+		Name:        mirror.Name,
+		Job:         mirror.Job,
+		Level:       mirror.Level,
+		Stats:       mirror.Stats,
 	}
 	if currentDungeonSceneActive(p) {
 		put16(142, binary.LittleEndian.Uint16(b[142:])|2)
@@ -467,20 +511,32 @@ func (s *Service) handlePrivateCombatInspection(p *gameSession, class byte, q []
 		return nil
 	}
 	targetID := binary.LittleEndian.Uint16(q[16:])
+	// 无法查看时也要结束客户端的等待，所有拒绝路径只回传请求标识。
+	denied := func() error {
+		if !s.boundGameSessionCharacterCurrent(viewer) {
+			return nil
+		}
+		b := make([]byte, 512)
+		copy(b, "CFR1")
+		copy(b[4:16], q[4:16])
+		binary.LittleEndian.PutUint32(b[16:], uint32(targetID))
+		binary.LittleEndian.PutUint16(b[20:], 2)
+		return s.sendGameUpperRawClass(p, privateClientFeaturesOpcode, b, 0)
+	}
 	actor, ok := s.onlineGameSessionCharacterSnapshot(targetID)
-	if !ok || targetID == 0 || actor.character == viewer.character {
-		return nil
+	if !ok || targetID == 0 || actor.character == viewer.character || currentTownPresenceChannelID(p) != currentTownPresenceChannelID(actor.session) {
+		return denied()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), createWriteTimeout)
 	defer cancel()
 	if !s.currentPeerProfileSceneAllowed(ctx, p, actor.session, viewer.character, targetID) &&
 		!s.currentDungeonPeerUserInfoAllowed(ctx, p, actor.session, viewer.character, targetID) &&
 		!s.currentCrossSceneProfileAllowed(ctx, p, actor.session, viewer.character, targetID) {
-		return nil
+		return denied()
 	}
 	g, ok := s.repositoryGroup()
 	if !ok || g.Equipment == nil {
-		return nil
+		return denied()
 	}
 	id := strconv.Itoa(int(targetID))
 	now := s.gameplayNow()
@@ -497,7 +553,7 @@ func (s *Service) handlePrivateCombatInspection(p *gameSession, class byte, q []
 			copy(cached[6:16], q[6:16])
 			binary.LittleEndian.PutUint32(cached[16:], uint32(targetID))
 			if !s.boundGameSessionCharacterCurrent(viewer) || !s.boundGameSessionCharacterCurrent(actor) {
-				return nil
+				return denied()
 			}
 			return s.sendGameUpperRawClass(p, privateClientFeaturesOpcode, cached, 0)
 		}
@@ -515,7 +571,7 @@ func (s *Service) handlePrivateCombatInspection(p *gameSession, class byte, q []
 		return err
 	}
 	if !s.boundGameSessionCharacterCurrent(viewer) || !s.boundGameSessionCharacterCurrent(actor) {
-		return nil
+		return denied()
 	}
 	if cacheTTL > 0 {
 		s.privateCombatCache.put(peerCacheKey, b, now, cacheTTL)

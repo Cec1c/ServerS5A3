@@ -88,7 +88,7 @@ func (s *Service) acceptCurrentHellPartyStartCommand(
 	if !runtime.HellRoomSet || len(runtime.HellPartyWaves) == 0 {
 		return false, nil
 	}
-	scene, hasScene := runtime.Session.Scene()
+	scene, hasScene := runtime.Session.RuntimeScene()
 	if !hasScene || scene.Map.Map.ID != runtime.HellRoom.MapID {
 		return false, nil
 	}

@@ -165,6 +165,7 @@ type Map struct {
 	// 仅目录内部使用；公开查询仍返回完整且独立的 SourceSections。
 	compactSourceTokens map[int][]compactMapToken
 	compactSourceTexts  []string
+	runtimeReadOnly     bool
 
 	ID   int64  `json:"id"`
 	Path string `json:"path"`
@@ -212,10 +213,16 @@ type Map struct {
 	JumpPowerRate          OptionalInt `json:"jump_power_rate"`
 	Flags                  MapFlags    `json:"flags"`
 
-	DungeonStartArea       []int64     `json:"dungeon_start_area,omitempty"`
-	ScreenPosition         []int64     `json:"screen_position,omitempty"`
-	MonsterTeam            []int64     `json:"monster_team,omitempty"`
-	MonsterFollowType      []string    `json:"monster_follow_type,omitempty"`
+	DungeonStartArea  []int64  `json:"dungeon_start_area,omitempty"`
+	ScreenPosition    []int64  `json:"screen_position,omitempty"`
+	MonsterTeam       []int64  `json:"monster_team,omitempty"`
+	MonsterFollowType []string `json:"monster_follow_type,omitempty"`
+	// Frequently-read map policy values are parsed once and kept as scalars so
+	// runtime room readers do not scan the archival SourceSections token tree.
+	APCFollow              bool        `json:"apc_follow,omitempty"`
+	AgitwarAreaIndex       *int64      `json:"agitwar_area_index,omitempty"`
+	AgitObjectsXPosReverse *int64      `json:"agit_objects_x_pos_reverse,omitempty"`
+	AgitPracticeMalformed  bool        `json:"agit_practice_malformed,omitempty"`
 	PVPPracticeStartArea   []int64     `json:"pvp_practice_start_area,omitempty"`
 	VirtualMovableArea     []int64     `json:"virtual_movable_area,omitempty"`
 	OpeningBGM             []string    `json:"opening_bgm,omitempty"`

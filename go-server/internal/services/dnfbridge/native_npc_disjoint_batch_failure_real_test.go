@@ -204,9 +204,18 @@ func TestRealPVFNativeNPCBatchSettlement(t *testing.T) {
 			if !reflect.DeepEqual(gains, actual) {
 				t.Fatal("真实产物总量与应答不符", gains, actual)
 			}
-			after, _, _ := repos.Character.Load(ctx, "19")
-			if !reflect.DeepEqual(after, character) {
-				t.Fatal("NPC分解改变了角色或副职业经验")
+			after, found, err := repos.Character.Load(ctx, "19")
+			if err != nil || !found || after.UpdatedAt.IsZero() {
+				t.Fatalf("结算后角色读回失败: found=%t err=%v", found, err)
+			}
+			// Equipment disjoint credits one kind-17 event per consumed item.
+			// The NPC must not grant expert job experience or alter any other field.
+			want := dnfrepo.CloneCharacter(character)
+			want.UpdatedAt = after.UpdatedAt
+			key := fmt.Sprintf("%s%s:17:-1", dnfrepo.BattlePassCounterPrefix, dnfrepo.ActivityDay(after.UpdatedAt))
+			want.Stats[key] += int64(count)
+			if !reflect.DeepEqual(after, want) {
+				t.Fatalf("NPC分解计数或角色状态不符，实际 %v，预期 %v", after.Stats, want.Stats)
 			}
 			t.Logf("真实PVF：%d件、单事务、%d条ACK、产物/资产一致；NPC不授予副职业经验", count, acks)
 		})

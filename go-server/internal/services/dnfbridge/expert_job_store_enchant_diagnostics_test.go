@@ -47,7 +47,7 @@ func TestEnchant601EarlyRejectDiagnostics(t *testing.T) {
 			if test.areaMismatch {
 				service.expertJobStores = map[uint16]*currentExpertJobStore{test.owner: {
 					Kind: currentExpertJobEnchantStoreKind, OwnerCharacterID: test.owner,
-					OwnerSession: &gameSession{selectedCharacterID: test.owner}, TownID: 2, AreaID: 6,
+					OwnerSession: &gameSession{selectedCharacterID: test.owner}, Endurance: 100, TownID: 2, AreaID: 6,
 				}}
 				service.expertJobVisitors = map[*gameSession]uint16{session: test.owner}
 				service.expertJobStores[test.owner].AreaID = 5

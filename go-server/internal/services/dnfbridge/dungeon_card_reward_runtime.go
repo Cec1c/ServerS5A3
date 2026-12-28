@@ -118,7 +118,7 @@ func (s *Service) freezeCurrentDungeonCardRewardStateLocked(
 		// idle followers do not all receive the same free/paid reward pair.
 		rng = newCurrentDungeonDropLCG(runtime.Seed ^ (uint32(session.selectedCharacterID) * 0x9E3779B9) ^ 0x43415244)
 	} else if runtime.Session != nil {
-		if scene, ok := runtime.Session.Scene(); ok {
+		if scene, ok := runtime.Session.RuntimeScene(); ok {
 			if ownedVisit, visitErr := runtime.currentDungeonRoomVisit(scene); visitErr == nil {
 				visit = ownedVisit
 				rng = newCurrentDungeonDropLCG(ownedVisit.DropRNG)

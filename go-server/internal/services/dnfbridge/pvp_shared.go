@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"golang.org/x/text/encoding/simplifiedchinese"
 	"sort"
 	"strconv"
 
@@ -62,6 +63,14 @@ func (room *currentPVPRoom) isPractice() bool {
 	return room.battleMode == 6 || room.battleMode == 10
 }
 
+func (room *currentPVPRoom) isAPC() bool {
+	return room.battleMode == 9
+}
+
+func (room *currentPVPRoom) isSolo() bool {
+	return room.isPractice() || room.isAPC()
+}
+
 func (room *currentPVPRoom) seatFor(session *gameSession) int {
 	for seat, member := range room.members {
 		if member != nil && member.session == session {
@@ -102,6 +111,25 @@ func (s *Service) loadCurrentPVPMember(session *gameSession) (*currentPVPMember,
 	session.townMu.Lock()
 	position := session.townPositionSnapshot
 	session.townMu.Unlock()
+	if position.CharacterID == charID && !position.PositionValid && position.TownID == 10 {
+		// 刚切入决斗场区域（广场/道场）尚未发送首条 op35 移动包时，用已落盘坐标或区域入口坐标补齐，
+		// 避免玩家直接点“开始任务/决斗练习/开始决斗”时静默报错无响应。
+		px := statU32(character, "position_x", 0)
+		py := statU32(character, "position_y", 0)
+		dir := byte(statU32(character, "direction", 5))
+		if px == 0 && py == 0 {
+			if a, ok := s.townArea(int64(position.TownID), int64(position.AreaID)); ok && a.Gate != nil {
+				px = uint32(max(a.Gate.X, 0))
+				py = uint32(max(a.Gate.Y, 0))
+			} else {
+				px, py = 474, 234
+			}
+		}
+		position.PositionX = uint16(px)
+		position.PositionY = uint16(py)
+		position.MovementCode = dir
+		position.PositionValid = true
+	}
 	if !position.PositionValid || position.CharacterID != charID {
 		return nil, fmt.Errorf("PVP character %d has no committed town position", charID)
 	}
@@ -130,7 +158,7 @@ func (s *Service) sendCurrentPVPDirectory(session *gameSession) error {
 	s.pvpSubscribers[session] = session.channel.ID
 	ids := make([]int, 0, len(s.pvpRooms))
 	for id, room := range s.pvpRooms {
-		if room.channelID == session.channel.ID && room.matchingToken == 0 && !room.isPractice() {
+		if room.channelID == session.channel.ID && room.matchingToken == 0 && !room.isSolo() {
 			ids = append(ids, int(id))
 		}
 	}
@@ -146,7 +174,7 @@ func (s *Service) sendCurrentPVPDirectory(session *gameSession) error {
 }
 
 func (s *Service) broadcastCurrentPVPPacketLocked(room *currentPVPRoom, exclude *gameSession, msgID uint16, body []byte) {
-	if room.matchingToken != 0 || room.isPractice() {
+	if room.matchingToken != 0 || room.isSolo() {
 		for _, member := range room.members {
 			if member != nil && member.session != exclude {
 				if err := s.sendPVPClass0Packet(member.session, msgID, body, "pvp_matching_update"); err != nil {
@@ -304,14 +332,15 @@ func (s *Service) handleMakePVPRoom(session *gameSession, body []byte, transport
 	session.townMu.Lock()
 	position := session.townPositionSnapshot
 	session.townMu.Unlock()
-	inDojo := position.PositionValid && position.CharacterID == session.selectedCharacterID && position.TownID == 10 && position.AreaID == 4
-	// ★ 独立房间（area 0）不允许开房：在那里开出来的房间进决斗看不到对方。
-	// 与匹配路径同一套判据，见 `currentPVPStandaloneRoomRequest`。
-	if currentPVPStandaloneRoomPosition(position) {
+	inDojo := position.CharacterID == session.selectedCharacterID && position.TownID == 10 && position.AreaID == 4
+	// ★ 独立房间（area 0）仅屏蔽多人手动开房（specialBattleMode=0）：在那里开多人房会看不到对方；
+	// 单人决斗练习（1）、单人 APC 对战（2）、单人道场街机（3）不依赖多人同步，直接放行。
+	if request.specialBattleMode == 0 && currentPVPStandaloneRoomPosition(position) {
 		s.logGameEvent(session, "game-pvp-make-room-rejected-standalone-room", "transport", transport)
+		s.guideCurrentPVPPlaza(session)
 		return s.sendGameUpperFailure(session, uint16(dnfenum.CmdPacketMakePVPRoom), 19)
 	}
-	if (request.specialBattleMode != 0 && request.specialBattleMode != 1 && request.specialBattleMode != 3) ||
+	if (request.specialBattleMode != 0 && request.specialBattleMode != 1 && request.specialBattleMode != 2 && request.specialBattleMode != 3) ||
 		(request.specialBattleMode == 3 && !inDojo) ||
 		(request.specialBattleMode == 0 && (!isPVPChannel(session.channel) || session.channel.Type == 8)) ||
 		(!isPVPChannel(session.channel) && !inDojo) {
@@ -324,15 +353,20 @@ func (s *Service) handleMakePVPRoom(session *gameSession, body []byte, transport
 	s.pvpMu.Lock()
 	defer s.pvpMu.Unlock()
 	if session.pvpRoom != nil || hasMultiMemberRuntimeParty(session) {
-		return nil
+		return s.sendGameUpperFailure(session, uint16(dnfenum.CmdPacketMakePVPRoom), 19)
 	}
 	// 玩家在选图界面选「随机」时 mapIndex 也是 0，与自动匹配同样的问题：
 	// op41 报 0 客户端不预加载，op45 才报真实图 → 进房看不到对方。
 	// 这里统一在建房时落定，op41/op42/op45 报同一个索引。
 	request.mapIndex = s.resolveCurrentPVPRoomMapIndexLocked(request.mapIndex)
-	for _, queued := range s.pvpMatching {
-		if queued.member.session == session {
-			return s.sendGameUpperFailure(session, uint16(dnfenum.CmdPacketMakePVPRoom), 19)
+	if request.specialBattleMode == 1 || request.specialBattleMode == 2 || request.specialBattleMode == 3 {
+		// 启动单人练习、APC 匹配或道场任务时自动取消遗留的排位队列，避免误报错误码 19 卡死入口。
+		s.cancelCurrentPVPMatchingLocked(session)
+	} else {
+		for _, queued := range s.pvpMatching {
+			if queued.member.session == session {
+				return s.sendGameUpperFailure(session, uint16(dnfenum.CmdPacketMakePVPRoom), 19)
+			}
 		}
 	}
 	if s.pvpRooms == nil {
@@ -378,7 +412,7 @@ func (s *Service) handleEnterPVPRoom(session *gameSession, body []byte) error {
 	s.pvpMu.Lock()
 	defer s.pvpMu.Unlock()
 	room := s.pvpRooms[binary.LittleEndian.Uint16(body)]
-	if room == nil || room.matchingToken != 0 || room.isPractice() || room.channelID != session.channel.ID || session.pvpRoom != nil || room.started {
+	if room == nil || room.matchingToken != 0 || room.isSolo() || room.channelID != session.channel.ID || session.pvpRoom != nil || room.started {
 		return s.sendGameUpperFailure(session, uint16(dnfenum.CmdPacketEnterPVPRoom), 19)
 	}
 	if room.request.hasPassword && !bytes.Equal(password, room.request.password) {
@@ -447,7 +481,10 @@ func (s *Service) removeCurrentPVPMemberLocked(session *gameSession, notifySelf 
 	if seat < 0 {
 		return
 	}
-	if room.isPractice() {
+	if room.isSolo() {
+		if room.match != nil && room.match.resultSent {
+			s.ensureGameplayTimeQueue().Cancel(currentPVPResultTimerName(room, room.match))
+		}
 		if notifySelf {
 			// Keep the owner in the room until both private teardown packets
 			// have been sent, clearing the native pointer before destruction.
@@ -459,7 +496,10 @@ func (s *Service) removeCurrentPVPMemberLocked(session *gameSession, notifySelf 
 		delete(s.pvpRooms, room.id)
 		return
 	}
-	if room.started {
+	if s.forfeitCurrentPVPLocked(room, session, !notifySelf) {
+		return
+	}
+	if room.started && room.combatant(seat) {
 		if room.match != nil && room.match.total != nil {
 			s.ensureGameplayTimeQueue().Cancel(currentPVPTotalPhaseTimerName(room, room.match))
 		}
@@ -520,7 +560,7 @@ func (s *Service) closeCurrentPVPSession(session *gameSession) {
 }
 
 func (s *Service) handleSetPVPSeatState(session *gameSession, body []byte, transport string) error {
-	if session == nil || len(body) != 2 || body[0] >= currentPVPRoomSeatCount || (body[1] != 0xfe && body[1] > 4) {
+	if session == nil || len(body) != 2 || body[0] >= currentPVPRoomSeatCount || (body[1] != 0xfe && body[1] != 0xff && body[1] > 4) {
 		return nil
 	}
 	s.pvpMu.Lock()
@@ -534,14 +574,49 @@ func (s *Service) handleSetPVPSeatState(session *gameSession, body []byte, trans
 
 func (s *Service) setPVPSeatStateLocked(session *gameSession, body []byte, transport string) (*currentPVPMember, error) {
 	room := session.pvpRoom
-	if room == nil || (!isPVPChannel(session.channel) && !room.isPractice()) {
+	if room == nil || (!isPVPChannel(session.channel) && !room.isSolo()) {
 		return nil, nil
 	}
 	seat := room.seatFor(session)
-	if seat < 0 || (body[1] != 0xfe && int(body[0]) != seat) {
+	targetSeat := int(body[0])
+	if seat < 0 || (body[1] != 0xfe && body[1] != 0xff && targetSeat != seat) {
+		return nil, nil
+	}
+	if body[1] == 0xff {
+		// 房主开关空座位状态（关位/开位）
+		if room.started || room.matchingToken != 0 || room.isSolo() || seat != int(room.manager) || room.members[targetSeat] != nil {
+			return nil, nil
+		}
+		nextState := byte(0xff)
+		if room.seatState[targetSeat] == 0xfe {
+			nextState = 0xff
+		} else {
+			nextState = 0xfe
+		}
+		room.seatState[targetSeat] = nextState
+		s.broadcastCurrentPVPPacketLocked(room, nil, currentPVPSeatStateMsgID, buildCurrentPVPSeatStateBody(room.id, room.battleMode, byte(targetSeat), nextState, 0xffff))
 		return nil, nil
 	}
 	if body[1] == 0xfe {
+		if targetSeat != seat {
+			// 房主踢出其他座位成员（修复原代码误把房主自己踢出的缺陷）
+			if room.started || room.matchingToken != 0 || room.isSolo() || seat != int(room.manager) {
+				return nil, nil
+			}
+			target := room.members[targetSeat]
+			if target == nil {
+				return nil, nil
+			}
+			if err := s.returnCurrentPVPMemberToTown(target); err != nil {
+				return nil, err
+			}
+			s.removeCurrentPVPMemberLocked(target.session, true)
+			s.logGameEvent(session, "game-pvp-kick-member-complete", "room_id", room.id, "kicked_seat", targetSeat, "kicked_char", target.characterID, "transport", transport)
+			return nil, nil
+		}
+		if s.forfeitCurrentPVPLocked(room, session, false) {
+			return nil, nil
+		}
 		if room.matchingToken != 0 {
 			s.closeCurrentPVPMatchingLocked(room, nil)
 			return nil, nil
@@ -558,7 +633,7 @@ func (s *Service) setPVPSeatStateLocked(session *gameSession, body []byte, trans
 		}
 		return nil, nil
 	}
-	if room.started || room.matchingToken != 0 || room.isPractice() {
+	if room.started || room.matchingToken != 0 || room.isSolo() {
 		return nil, nil
 	}
 	room.seatState[seat] = room.seatStateForMode(seat, body[1])
@@ -574,7 +649,7 @@ func (s *Service) handleSetPVPTeamMode(session *gameSession, body []byte, transp
 	s.pvpMu.Lock()
 	defer s.pvpMu.Unlock()
 	room := session.pvpRoom
-	if room == nil || room.started || room.matchingToken != 0 || room.isPractice() || room.seatFor(session) != int(room.manager) {
+	if room == nil || room.started || room.matchingToken != 0 || room.isSolo() || room.seatFor(session) != int(room.manager) {
 		return nil
 	}
 	if room.battleMode == body[0] {
@@ -699,4 +774,14 @@ func (s *Service) handleSetPVPMapIndex(session *gameSession, body []byte, transp
 	room.request.mapIndex = int16(binary.LittleEndian.Uint16(body))
 	s.broadcastCurrentPVPPacketLocked(room, nil, currentPVPRoomStateMsgID, buildCurrentPVPRoomStateBody(room.id, 1, room.manager, room.request.mapIndex, room.battleMode, 0))
 	return nil
+}
+
+func (s *Service) guideCurrentPVPPlaza(g *gameSession) {
+	encoded, err := simplifiedchinese.GBK.NewEncoder().Bytes([]byte("请先走到决斗场广场（区域 1），再匹配或创建房间。"))
+	if err == nil {
+		err = s.sendGameUpperRawClass(g, currentAreaChatNotifyOpcode, buildBroadcastSystemNoticeBody(encoded), 0)
+	}
+	if err != nil {
+		s.logGameEvent(g, "game-pvp-plaza-notice-failed", "error", err)
+	}
 }

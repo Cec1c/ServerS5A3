@@ -57,7 +57,7 @@ func TestHandlerAmplifySuccessUsesOnlySelfContainedACK(t *testing.T) {
 	ctx := context.Background()
 	t.Run("op204", func(t *testing.T) {
 		repos := dnfrepomemory.NewMemoryGroup()
-		saveAmplifyFixture(t, ctx, repos, unidentifiedAmplifyFlag, 0, 0, 1183, 1)
+		saveAmplifyFixture(t, ctx, repos, UnidentifiedAmplifyFlag, 0, 0, 1183, 1)
 		resolution := validAmplifyResolution()
 		resolution.PurifyMaterialCount = 1
 		got := handleAmplifyRequest(t, repos, dnfenum.CmdPacketPurifyItem, purifyRequestBody(9, 700, 12, 1183), staticAmplifyResolver(resolution))

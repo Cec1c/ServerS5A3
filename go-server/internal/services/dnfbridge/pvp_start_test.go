@@ -11,9 +11,9 @@ import (
 func TestPVPHostReadyStartsNativeMatch(t *testing.T) {
 	for _, route := range []string{"legacy", "upper"} {
 		t.Run(route, func(t *testing.T) {
-			s := pvpChannelInfoTestService(t)
-			owner := &gameSession{conn: &bufferConn{}, selectedCharacterID: 29, channel: s.catalog.Channels()[1]}
-			peer := &gameSession{conn: &bufferConn{}, selectedCharacterID: 30, channel: owner.channel}
+			s := pvpRoomTestService(t)
+			owner := &gameSession{conn: &bufferConn{}, accountID: "pvp-29", selectedCharacterID: 29, channel: s.catalog.Channels()[1]}
+			peer := &gameSession{conn: &bufferConn{}, accountID: "pvp-30", selectedCharacterID: 30, channel: owner.channel}
 			viewer := &gameSession{conn: &bufferConn{}, selectedCharacterID: 31, channel: owner.channel}
 			seedPVPRoomTestSession(s, owner)
 			room := owner.pvpRoom

@@ -13,7 +13,7 @@ import (
 	repo "longheng.io/server/internal/modules/dnf/repository"
 )
 
-const PrivateCharacterKey = "pvp_private_character"
+const PrivateCharacterKey = repo.PVPPrivateCharacterKey
 
 type PrivateCreateError byte
 
@@ -35,7 +35,7 @@ type PrivateCreation struct {
 }
 
 func IsPrivateCharacter(character repo.CharacterRecord) bool {
-	return character.Stats[PrivateCharacterKey] == 1
+	return repo.IsPVPPrivateCharacter(character)
 }
 
 func LoadPrivateCreation(source pvf.Source, job, grow byte) (*PrivateCreation, error) {

@@ -160,7 +160,7 @@ func (s *Service) commitCurrentEpicEntryLocked(session *gameSession, runtime *ru
 	if old := session.dungeon.runtime; old != nil && old.Session != nil && old.Session.Snapshot().Run.Status == worldmap.DungeonRunActive {
 		return errDungeonAlreadyActive
 	}
-	scene, ok := runtime.Session.Scene()
+	scene, ok := runtime.Session.RuntimeScene()
 	if !ok {
 		return errDungeonWorldMapUnavailable
 	}

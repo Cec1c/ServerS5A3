@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"longheng.io/server/internal/modules/dnf/characterdata"
+	dnfpvp "longheng.io/server/internal/modules/dnf/pvp"
 	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 )
 
@@ -33,6 +34,13 @@ func (s *Service) listCharacters(ctx context.Context, repos dnfrepo.Group, accou
 					return nil, err
 				}
 				records[idx].Roster.PVPEntryQuestCompleted = status == "done" || status == "cleared" || status == "completed"
+				if !records[idx].Roster.PVPEntryQuestCompleted {
+					completed, err := convertedPrivatePVPEntryQuestCompleted(ctx, repos.Quest, records[idx])
+					if err != nil {
+						return nil, err
+					}
+					records[idx].Roster.PVPEntryQuestCompleted = completed
+				}
 				continue
 			}
 			q, ok, err := repos.Quest.Load(ctx, records[idx].CharacterID)
@@ -49,9 +57,27 @@ func (s *Service) listCharacters(ctx context.Context, repos dnfrepo.Group, accou
 					records[idx].Roster.PVPEntryQuestCompleted = true
 				}
 			}
+			if !records[idx].Roster.PVPEntryQuestCompleted {
+				completed, err := convertedPrivatePVPEntryQuestCompleted(ctx, repos.Quest, records[idx])
+				if err != nil {
+					return nil, err
+				}
+				records[idx].Roster.PVPEntryQuestCompleted = completed
+			}
 		}
 	}
 	return records, nil
+}
+
+func convertedPrivatePVPEntryQuestCompleted(ctx context.Context, quests dnfrepo.QuestRepository, character dnfrepo.CharacterRecord) (bool, error) {
+	if quests == nil || character.Stats[dnfpvp.PrivateConvertedKey] != 1 {
+		return false, nil
+	}
+	record, found, err := quests.Load(ctx, character.CharacterID)
+	if err != nil || !found {
+		return false, err
+	}
+	return dnfpvp.ArcadeTrainingCompleted(character, record), nil
 }
 
 func (s *Service) characterNameExists(ctx context.Context, repos dnfrepo.Group, records []dnfrepo.CharacterRecord, name string) (bool, error) {

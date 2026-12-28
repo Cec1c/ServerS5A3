@@ -24,6 +24,7 @@ var (
 	ErrSkillNotFound                  = errors.New("job-scoped skill is not present in PVF")
 	ErrSkillDelta                     = errors.New("skill level delta is invalid")
 	ErrSkillLevel                     = errors.New("skill level rule rejected mutation")
+	ErrSteelQuestRequired             = errors.New("steel learning requires completed quest 355")
 	ErrSkillGrowType                  = errors.New("skill grow type rule rejected mutation")
 	ErrSkillPrerequisite              = errors.New("skill prerequisite rule rejected mutation")
 	ErrSkillPointLedger               = errors.New("skill point ledger is invalid or stale")
@@ -286,6 +287,7 @@ func (o *Owner) sweepExpiredOverSkill(ctx context.Context, cmd Command, characte
 	}
 	characterID := strconv.FormatUint(uint64(cmd.SelectedCharacterID), 10)
 	characterLevel := int(character.Level)
+	growType, _ := dnfrepo.CharacterGrowType(character)
 	swept := false
 	err := o.skillTx.WithinCharacterSkill(ctx, characterID, func(repo dnfrepo.SkillRepository) error {
 		record, exists, err := repo.Load(ctx, characterID)
@@ -312,7 +314,14 @@ func (o *Owner) sweepExpiredOverSkill(ctx context.Context, cmd Command, characte
 				if !ok {
 					continue
 				}
-				if int(definition.RequiredLevel) > characterLevel || skillPrerequisitesBroken(record.Skills, definition) {
+				if state.Level <= o.initial[uint16(rawID)] {
+					continue
+				}
+				required := definition.RequiredLevel
+				if state.SteelPaidFrom == 1 {
+					required = definition.RequiredLevelForGrowType(growType)
+				}
+				if required > characterLevel || skillPrerequisitesBroken(record.Skills, definition) {
 					offender = rawID
 					break
 				}
@@ -368,7 +377,7 @@ func (o *Owner) unlearnSkillToFloor(record *dnfrepo.SkillRecord, job byte, skill
 	if state.Level <= floor {
 		return nil
 	}
-	pointDelta, err := mutationPointDelta(definition, state.Level, floor)
+	pointDelta, err := mutationPointDelta(definition, state.Level, floor, state.SteelPaidFrom)
 	if err != nil {
 		return err
 	}
@@ -513,29 +522,49 @@ func (o *Owner) ApplyBuy(ctx context.Context, cmd Command) (MutationResult, erro
 	// 收水（见 refund_water.go 的现场与厂商 9.16 证据），只有回退开关
 	// DNFBRIDGE_SKILL_REFUND_REQUIRE_WATER=1 才恢复该门槛；遗忘河水契约
 	// (premium type 33) 在任何档位下都让退款免费。
-	if cmd.RefundCount > 0 && refundRequiresForgetRiverWater() && !o.premiumActive(ctx, character.AccountID, premium.TypeLethe) {
+	needsWater := cmd.RefundCount > 0 && refundRequiresForgetRiverWater() && !o.premiumActive(ctx, character.AccountID, premium.TypeLethe)
+	needsUnlock := false
+	for _, entry := range cmd.BuyEntries {
+		if def, ok := o.catalog.Find(job, entry.SkillID); ok && entry.SignedDelta() > 0 && def.IsSteelLearningForGrowType(growType) {
+			needsUnlock = true
+			break
+		}
+	}
+	if needsWater || needsUnlock {
 		if o.settlement == nil {
+			if needsUnlock {
+				return MutationResult{}, ErrSteelQuestRequired
+			}
 			return MutationResult{}, ErrSkillRefundUnavailable
 		}
 		err = o.settlement.WithinCharacterSettlement(ctx, characterID, func(group dnfrepo.Group) error {
-			if group.Skill == nil || group.Inventory == nil {
+			if group.Skill == nil || (needsWater && group.Inventory == nil) {
 				return ErrSkillRefundUnavailable
 			}
-			mutation, err := o.applyBuyMutation(ctx, cmd, character, job, growType, growTypePresent, effectiveLevel, tree, group.Skill, func() error {
-				slot, err := consumeForgetRiverWater(ctx, group.Inventory, characterID)
-				if err != nil {
+			if needsUnlock {
+				if err := requireSteelQuest(ctx, group, character, growType); err != nil {
 					return err
 				}
-				result.ConsumedRefundItemSlot = slot
-				return nil
-			})
+			}
+			var consume func() error
+			if needsWater {
+				consume = func() error {
+					slot, err := consumeForgetRiverWater(ctx, group.Inventory, characterID)
+					if err != nil {
+						return err
+					}
+					result.ConsumedRefundItemSlot = slot
+					result.ConsumedRefundItem = true
+					return nil
+				}
+			}
+			mutation, err := o.applyBuyMutation(ctx, cmd, character, job, growType, growTypePresent, effectiveLevel, tree, group.Skill, consume)
 			if err != nil {
 				return err
 			}
 			result.Points = mutation.Points
 			result.Entries = mutation.Entries
 			result.AppliedRefund = mutation.AppliedRefund
-			result.ConsumedRefundItem = true
 			if !dnfrepo.SeriaWelcomeActiveAt(character, time.Now()) {
 				return nil
 			}
@@ -583,6 +612,39 @@ func (o *Owner) ApplyBuy(ctx context.Context, cmd Command) (MutationResult, erro
 		return MutationResult{}, err
 	}
 	return result, nil
+}
+
+// Read the unlock in the same settlement as the page mutation, including
+// the independent duel/dojo view. A pending reward is not a cleared quest.
+func requireSteelQuest(ctx context.Context, tx dnfrepo.Group, character dnfrepo.CharacterRecord, growType int) error {
+	if tx.Quest == nil || tx.Character == nil {
+		return ErrSteelQuestRequired
+	}
+	id := character.CharacterID
+	live, found, err := tx.Character.Load(ctx, id)
+	if err != nil {
+		return err
+	}
+	growth, _ := dnfrepo.CharacterGrowType(live)
+	if !found || live.CharacterID != id || live.AccountID != character.AccountID || live.Job != character.Job || growth != growType || live.Level != character.Level {
+		return ErrCharacterOwner
+	}
+	headers, found, err := dnfrepo.LoadQuestStatesByIDs(ctx, tx.Quest, id, 355)
+	if err != nil {
+		return err
+	}
+	if !found || headers.CharacterID != id {
+		return ErrSteelQuestRequired
+	}
+	state, ok := headers.States[355]
+	if !ok {
+		state = headers.Progress[355]
+	}
+	switch strings.ToLower(strings.TrimSpace(state.Status)) {
+	case "complete", "completed", "cleared", "finished", "done":
+		return nil
+	}
+	return ErrSteelQuestRequired
 }
 
 // applyBuyMutation runs one validated buy/refund batch against the scoped
@@ -646,8 +708,9 @@ func (o *Owner) applyBuyMutation(
 		if !ok {
 			return MutationResult{}, fmt.Errorf("%w: job=%d skill=%d", ErrSkillNotFound, job, entry.SkillID)
 		}
-		if effectiveLevel < int(definition.RequiredLevel) {
-			return MutationResult{}, fmt.Errorf("%w: skill=%d character=%d effective=%d required=%d", ErrSkillLevel, entry.SkillID, character.Level, effectiveLevel, definition.RequiredLevel)
+		required := definition.RequiredLevelForGrowType(growType)
+		if entry.SignedDelta() > 0 && effectiveLevel < required {
+			return MutationResult{}, fmt.Errorf("%w: skill=%d character=%d effective=%d required=%d", ErrSkillLevel, entry.SkillID, character.Level, effectiveLevel, required)
 		}
 		if !definition.SupportsCharacterGrowth(growType) {
 			return MutationResult{}, fmt.Errorf("%w: skill=%d grow=%d%s", ErrSkillGrowType, entry.SkillID, growType, growTypeDetail)
@@ -677,7 +740,10 @@ func (o *Owner) applyBuyMutation(
 				return MutationResult{}, fmt.Errorf("%w: skill=%d current=%d target=%d max_learnable=%d max_level=%d", ErrSkillLevel, entry.SkillID, currentLevel, targetLevel, maxLearnable, definition.MaximumLevel)
 			}
 		}
-		pointDelta, err := mutationPointDelta(definition, currentLevel, targetLevel)
+		if targetLevel > currentLevel && definition.IsSteelLearningForGrowType(growType) && state.SteelPaidFrom == 0 {
+			state.SteelPaidFrom = currentLevel + 1
+		}
+		pointDelta, err := mutationPointDelta(definition, currentLevel, targetLevel, state.SteelPaidFrom)
 		if err != nil {
 			return MutationResult{}, err
 		}
@@ -712,7 +778,11 @@ func (o *Owner) applyBuyMutation(
 			delete(record.Skills, int64(entry.SkillID))
 			delete(layout, slot)
 		} else {
-			record.Skills[int64(entry.SkillID)] = dnfrepo.SkillState{Level: targetLevel, Enabled: true}
+			state.Level, state.Enabled = targetLevel, true
+			if targetLevel < state.SteelPaidFrom {
+				state.SteelPaidFrom = 0
+			}
+			record.Skills[int64(entry.SkillID)] = state
 		}
 		if entry.RefundFlag != 0 && targetLevel < currentLevel {
 			hasEffectiveRefund = true
@@ -1319,7 +1389,7 @@ func learnedPointCost(catalog *dnfskill.Table, job byte, initial map[uint16]int,
 		if state.Level < floor {
 			return 0, 0, fmt.Errorf("%w: skill=%d level=%d floor=%d", ErrSkillLevel, skillID, state.Level, floor)
 		}
-		cost, err := mutationPointDelta(definition, floor, state.Level)
+		cost, err := mutationPointDelta(definition, floor, state.Level, state.SteelPaidFrom)
 		if err != nil {
 			return 0, 0, err
 		}
@@ -1344,11 +1414,11 @@ func clonePointBaseline(points *dnfrepo.SkillPointState) *dnfrepo.SkillPointStat
 	return &copy
 }
 
-func mutationPointDelta(definition dnfskill.Skill, currentLevel int, targetLevel int) (int, error) {
+func mutationPointDelta(definition dnfskill.Skill, currentLevel, targetLevel, steelPaidFrom int) (int, error) {
 	total := 0
 	if targetLevel > currentLevel {
 		for level := currentLevel; level < targetLevel; level++ {
-			cost := definition.LevelCost(level)
+			cost := definition.PaidLevelCost(level, steelPaidFrom)
 			if cost < 0 {
 				return 0, fmt.Errorf("%w: skill=%d level=%d cost=%d", ErrSkillPointLedger, definition.ID, level, cost)
 			}
@@ -1357,7 +1427,7 @@ func mutationPointDelta(definition dnfskill.Skill, currentLevel int, targetLevel
 		return total, nil
 	}
 	for level := currentLevel - 1; level >= targetLevel; level-- {
-		cost := definition.LevelCost(level)
+		cost := definition.PaidLevelCost(level, steelPaidFrom)
 		if cost < 0 {
 			return 0, fmt.Errorf("%w: skill=%d level=%d cost=%d", ErrSkillPointLedger, definition.ID, level, cost)
 		}

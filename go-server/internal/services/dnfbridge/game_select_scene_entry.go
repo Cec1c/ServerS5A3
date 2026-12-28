@@ -2,6 +2,8 @@ package dnfbridge
 
 import (
 	"context"
+	"longheng.io/server/internal/modules/dnf/dnfenum"
+	dnfpvp "longheng.io/server/internal/modules/dnf/pvp"
 	dnfrepo "longheng.io/server/internal/modules/dnf/repository"
 	"strconv"
 	"time"
@@ -46,6 +48,15 @@ func (s *Service) sendUpperCSharpSelectInit(session *gameSession, request []byte
 	}
 	if !s.currentLukeChannelSelectionAllowed(ctx, session, selectedCharacter) {
 		return s.rejectCurrentLukeChannelSelection(session, selectedCharacter)
+	}
+	if dnfpvp.IsPrivateCharacter(selectedCharacter) && !isPVPChannel(session.channel) {
+		// 原版 90CN 客户端（0x036D3935 -> 0x036D3C91）在普通频道选中决斗专属角色时，
+		// 会先将切线自动进场状态机 [0x56A3080] 置为 3、向旧频道发 op4、再于下一帧发 op3 切向决斗频道。
+		// 严禁此处回发 op7（0x01FB92A5 会调用 0x01FA27A0(0,-1) 清零 [0x56A3080]，打断自动进场）；
+		// 改为记录待切线标记并返回 op4 静默失败 [0, 0]，让客户端顺利完成 op3 -> 决斗频道 op1 -> 自动 op4 进场。
+		session.pendingPVPPrivateChannelSwitch = true
+		s.logGameEvent(session, "game-pvp-private-select-non-pvp-channel-redirect", "character_id", selectedCharacter.CharacterID, "channel_id", session.channel.ID)
+		return s.sendGameUpperFailure(session, uint16(dnfenum.UpperMsgSelectCharacter), 0)
 	}
 	s.bindGameSessionCharacter(session, charID)
 	if !s.currentRenameSelectionStillCurrent(ctx, session, selectedCharacter) {
