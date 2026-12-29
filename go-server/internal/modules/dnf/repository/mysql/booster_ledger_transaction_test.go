@@ -13,7 +13,7 @@ import (
 func TestBoosterLedgerMySQLUsesOneLockedTransaction(t *testing.T) {
 	for _, mode := range []string{"success", "scope", "late_abort", "write_failure", "commit_failure", "panic", "cancel", "late_write"} {
 		t.Run(mode, func(t *testing.T) {
-			state := &epicBookSQLState{accountMailSQLState: accountMailSQLState{scenario: mode}}
+			state := &epicBookSQLState{accountMailSQLState: accountMailSQLState{scenario: mode, rollbackDone: make(chan struct{})}}
 			db := sql.OpenDB(epicBookSQLConnector{state})
 			defer db.Close()
 			u := &mysqlAccountCharacterAssetUnitOfWork{router: mysqlRouter{db: SQLDBAdapter{DB: db}, readDBs: []string{"readonly"}, writeDBs: []string{"shard_a", "shard_b"}, tablePrefix: "dnf_", now: time.Now}}
@@ -51,6 +51,9 @@ func TestBoosterLedgerMySQLUsesOneLockedTransaction(t *testing.T) {
 					return nil
 				})
 			}()
+			if mode == "cancel" {
+				state.awaitRollback(t)
+			}
 			if mode == "success" {
 				if err != nil || state.begins != 1 || state.commits != 1 || state.rollbacks != 0 {
 					t.Fatal("礼包未在单个事务提交", err, state)

@@ -13,7 +13,7 @@ import (
 func TestMySQLRaidRewardMailboxOnePhysicalTransaction(t *testing.T) {
 	for _, mode := range []string{"success", "foreign_owner", "account_scope", "character_scope", "inventory_scope", "equipment_scope", "mail_scope", "late_abort", "write_failure", "commit_failure", "panic", "cancel"} {
 		t.Run(mode, func(t *testing.T) {
-			state := &accountMailSQLState{scenario: mode}
+			state := newAccountMailSQLState(mode)
 			db := sql.OpenDB(accountMailSQLConnector{state})
 			defer db.Close()
 			u := &mysqlAccountCharacterAssetUnitOfWork{router: mysqlRouter{db: SQLDBAdapter{DB: db}, readDBs: []string{"readonly"}, writeDBs: []string{"shard_a", "shard_b"}, tablePrefix: "dnf_", now: time.Now}}
@@ -77,6 +77,9 @@ func TestMySQLRaidRewardMailboxOnePhysicalTransaction(t *testing.T) {
 					return nil
 				})
 			}()
+			if mode == "cancel" {
+				state.awaitRollback(t)
+			}
 			if state.begins != 1 {
 				t.Fatal("not one physical transaction", state.begins)
 			}
