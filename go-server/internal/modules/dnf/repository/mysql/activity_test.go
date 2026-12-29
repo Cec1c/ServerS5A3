@@ -68,7 +68,7 @@ func TestMySQLActivityTransactionRoutingReplayAndRollback(t *testing.T) {
 	for _, mode := range []string{"success", "duplicate", "conflict", "foreign_owner", "counter_failure", "write_failure", "late_abort", "commit_failure", "cancel", "panic"} {
 		t.Run(mode, func(t *testing.T) {
 			e := repo.ActivityEvent{ID: "run:19:fatigue:0:0", AccountID: "a", CharacterID: "19", Metric: repo.ActivityFatigue, Amount: 1, OccurredAt: time.Now().UTC(), DungeonID: 310, Source: "dungeon_room"}
-			state := &activitySQLState{accountMailSQLState: accountMailSQLState{scenario: mode}, event: e}
+			state := &activitySQLState{accountMailSQLState: accountMailSQLState{scenario: mode, rollbackDone: make(chan struct{})}, event: e}
 			db := sql.OpenDB(activitySQLConnector{state})
 			defer db.Close()
 			u := &mysqlCharacterSettlementUnitOfWork{router: mysqlRouter{db: SQLDBAdapter{DB: db}, readDBs: []string{"readonly"}, writeDBs: []string{"shard_a", "shard_b"}, tablePrefix: "dnf_", now: time.Now}}
@@ -98,6 +98,9 @@ func TestMySQLActivityTransactionRoutingReplayAndRollback(t *testing.T) {
 					return nil
 				})
 			}()
+			if mode == "cancel" {
+				state.awaitRollback(t)
+			}
 			if mode == "success" || mode == "duplicate" {
 				if got != nil || state.commits != 1 || state.rollbacks != 0 {
 					t.Fatalf("正常事务错误：%v %+v", got, state)

@@ -34,7 +34,7 @@ func (c equipmentSQLConn) QueryContext(ctx context.Context, q string, args []dri
 func TestMySQLEquipmentServicesOneTransactionAcrossOwners(t *testing.T) {
 	for _, scenario := range []string{"success", "foreign_owner", "account_missing", "callback_failure", "write_failure", "commit_failure", "panic", "cancel"} {
 		t.Run(scenario, func(t *testing.T) {
-			s := &accountMailSQLState{scenario: scenario}
+			s := &accountMailSQLState{scenario: scenario, rollbackDone: make(chan struct{})}
 			db := sql.OpenDB(equipmentSQLConnector{s})
 			defer db.Close()
 			u := &mysqlMailboxAssetUnitOfWork{router: mysqlRouter{db: SQLDBAdapter{DB: db}, readDBs: []string{"readonly"}, writeDBs: []string{"shard_a", "shard_b"}, tablePrefix: "dnf_", now: time.Now}}
@@ -88,6 +88,9 @@ func TestMySQLEquipmentServicesOneTransactionAcrossOwners(t *testing.T) {
 					return nil
 				})
 			}()
+			if scenario == "cancel" {
+				s.awaitRollback(t)
+			}
 			if scenario == "success" {
 				if err != nil || s.commits != 1 || s.begins != 1 {
 					t.Fatal(err, s)
