@@ -904,8 +904,21 @@ func newBackToVillageRuntimeAtOrigin(
 	positionY uint16,
 ) (*Service, *gameSession, *runtimeDungeonState) {
 	t.Helper()
+	return newBackToVillageRuntimeAtOriginWithRepositories(t, positionX, positionY, nil)
+}
+
+func newBackToVillageRuntimeAtOriginWithRepositories(
+	t *testing.T,
+	positionX uint16,
+	positionY uint16,
+	wrapRepositories func(dnfrepo.Group) dnfrepo.Group,
+) (*Service, *gameSession, *runtimeDungeonState) {
+	t.Helper()
 	table, resolver, monsters := loadBridgeDungeonStaticData(t, bridgeDungeonPVF(false))
 	repositories := dnfrepomemory.NewMemoryGroup()
+	if wrapRepositories != nil {
+		repositories = wrapRepositories(repositories)
+	}
 	if err := repositories.Character.Save(context.Background(), dnfrepo.CharacterRecord{
 		CharacterID: "99",
 		AccountID:   "account-1",

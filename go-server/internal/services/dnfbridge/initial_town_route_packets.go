@@ -164,7 +164,7 @@ func (s *Service) sendCurrentInitialTownActorRoutePacketsWithOptionsLocked(
 			session.characterOptionNoticeSent = true
 		}
 	}
-	if err := s.sendCurrentTownActorPrerequisitesLocked(session, characterID, objectBody, prerequisiteMode1Body); err != nil {
+	if err := s.sendCurrentTownActorPrerequisitesLocked(session, characterID, objectBody, prerequisiteMode1Body, true); err != nil {
 		return err
 	}
 	// 现用普通房间入口先给已绑定角色安装位置，再激活场景和加载整批角色资料。
@@ -246,7 +246,10 @@ func (s *Service) sendCurrentTownActorRoutePacketsLocked(
 	mode1Body []byte,
 	transitionBody []byte,
 ) error {
-	if err := s.sendCurrentTownActorPrerequisitesLocked(session, characterID, objectBody, mode1Body); err != nil {
+	// 通关回城路线不在此处（op24 之前）回放配对 Buff：客户端收到随后的 op24
+	// 会重建城镇角色并清空此前投影。回放改由 op24 之后确实必需的触发点补发
+	// （dungeon_return_town.go 的 route_committed、town_move.go 的 area_commit）。
+	if err := s.sendCurrentTownActorPrerequisitesLocked(session, characterID, objectBody, mode1Body, false); err != nil {
 		return err
 	}
 	if session.initialTownRouteStage == currentInitialTownRouteActorBound {
@@ -289,6 +292,7 @@ func (s *Service) sendCurrentTownActorPrerequisitesLocked(
 	characterID uint16,
 	objectBody []byte,
 	mode1Body []byte,
+	replayPairedAfterMode1 bool,
 ) error {
 	if session == nil || characterID == 0 ||
 		session.initialTownRouteCharacterID != characterID ||
@@ -330,7 +334,7 @@ func (s *Service) sendCurrentTownActorPrerequisitesLocked(
 			// 记账：这一帧 mode1 已经发出，行数从**已发出的包体**里读回
 			// （`login_mode1_last_before_commit.go`）。
 			s.noteLoginMode1Send(session, mode1Body, "initial_town_actor_prerequisites_mode1_before_player_state")
-			if s.currentClientLoadoutOwnsBuffSwap1428() && buffGroupSyncEnabled() {
+			if replayPairedAfterMode1 && s.currentClientLoadoutOwnsBuffSwap1428() && buffGroupSyncEnabled() {
 				if err := s.sendBuffSwapReapply(session, "initial_town_prerequisite_paired_after_mode1"); err != nil {
 					return err
 				}
